@@ -11,6 +11,8 @@ func stringVar(s string) *string { return &s } // want `stringVar can be an inli
 
 func varOf[T any](x T) *T { return &x } // want `varOf can be an inlinable wrapper around new\(expr\)` varOf:"newlike"
 
+func variadic[T any](x ...T) *[]T { return &x } // nope: reject variadic functions
+
 var (
 	s struct {
 		int
@@ -26,4 +28,5 @@ var (
 	_ = varOf[int64](123) // nope: implicit conversion from untyped int to int64
 	_ = varOf(            // want `call of varOf\(x\) can be simplified to new\(x\)`
 		varOf(123)) // want `call of varOf\(x\) can be simplified to new\(x\)`
+	_ = variadic[int]() // nope: reject variadic function calls
 )
