@@ -1,0 +1,28 @@
+# Test that the -tags flag is honored when loading packages.
+#
+# File slashes assume non-Windows.
+skip GOOS=windows
+
+# Without -tags, p/tagged.go is excluded by its build constraint,
+# so the package contains no symbol to rename.
+checker -rename example.com/p
+exit 0
+
+# With -tags, p/tagged.go becomes part of the package.
+checker -tags=tagtest -rename example.com/p
+stderr p/tagged.go:5:6: renaming "bar" to "baz"
+exit 3
+
+-- go.mod --
+module example.com
+go 1.22
+
+-- p/p.go --
+package p
+
+-- p/tagged.go --
+//go:build tagtest
+
+package p
+
+func bar() {}
