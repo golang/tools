@@ -70,7 +70,7 @@ When a client receives a `CodeAction` containing a command that supports interac
 
 The server responds with `ExecuteCommandParams` that may include a `formFields` property. If `formFields` is present and non-empty, it indicates that the command requires user inputs. The client must not proceed with command execution, but must instead present the questions from `formFields` to the user to collect answers. The `formFields` array contains `FormField` objects, each describing a unique ID, prompt, expected type, whether it is required, and optional default value.
 
-Once the user provides answers, the client sends another `command/resolve` request to the server, populating the `formAnswers` property in the `ExecuteCommandParams` and omitting the `formFields` property. Answers are linked to their respective questions using the field's unique `id`. The list must not contain duplicate IDs, and each answer's ID must correspond to a field ID defined in `formFields`. The client must include answers for all required fields (where `required` is true). Answers for optional fields may be omitted or included as available.
+Once the user provides answers, the client sends another `command/resolve` request to the server, populating the `formAnswers` property in the `ExecuteCommandParams` and omitting the `formFields` property. Answers are linked to their respective questions using the field's unique `id`. The list must not contain duplicate IDs, and each answer's ID must correspond to a field ID defined in `formFields`. The client must include an answer for every field in `formFields`; if the user provides no answer for an optional field (where `required` is false), the client must include an answer whose value is `null`.
 
 Upon receiving `formAnswers`, the server validates the input. If the input is invalid, the server returns `ExecuteCommandParams` with `formFields` again, populating the `error` property on the fields that failed validation (identified by matching `id`). The client can then choose to re-render the UI to display these errors and allow the user to correct their input for a retry, or it may abort the operation entirely.
 
@@ -106,9 +106,12 @@ export interface InteractiveParams {
 	// `id` rather than their array index. The list must not contain duplicate IDs,
 	// and each answer's ID must correspond to a field ID defined in `formFields`.
 	//
-	// The client must include answers for all required fields (where `required`
-	// is true). Answers for optional fields (where `required` is false)
-	// may be omitted if no answer was provided, or included if an answer is available.
+	// The client must include an answer for every field in `formFields`. If the
+	// user provides no answer for an optional field (where `required` is false),
+	// the client must include an answer whose value is null. This allows the
+	// server to distinguish a question the user chose not to answer (answer
+	// present with a null value) from a question that has not been presented to
+	// the user (answer absent from `formAnswers`).
 	formAnswers?: FormAnswer[];
 }
 
@@ -125,6 +128,9 @@ export interface FormField {
 	type: FormFieldType;
 
 	// Required specifies whether an answer is required for this field.
+	// The user may leave an optional field (where `required` is false)
+	// unanswered, in which case the client must answer it with a null value.
+	// See `InteractiveParams.formAnswers`.
 	required: boolean;
 
 	// Default specifies an optional initial value for the answer.
@@ -141,7 +147,8 @@ export interface FormAnswer {
 	// The ID of the FormField being answered.
 	id: string;
 
-	// The user's answer value.
+	// The user's answer value, or null if the user provided no answer for an
+	// optional field.
 	value: any;
 }
 
