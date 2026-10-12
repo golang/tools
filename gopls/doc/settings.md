@@ -212,7 +212,9 @@ Default: `{"generate":true,"regenerate_cgo":true,"run_govulncheck":true,"tidy":t
 
 semanticTokens determines whether gopls will return a
 SemanticTokensProvider at initialization, or respond
-to requests for semantic tokens.
+to requests for semantic tokens. This applies to Go files
+and to template files whose extensions are configured by
+templateExtensions.
 
 This setting being `false` won't necessary disable the client's calls
 for semantic tokens. If you want that, it would need to be configured in
