@@ -513,11 +513,11 @@ func (st *falconState) expr(e ast.Expr) (res any) { // = types.TypeAndValue | as
 				if kX != nil {
 					// string
 					x = st.toExpr(kX)
-				} else if arr, ok := typeparams.CoreType(typeparams.Deref(st.info.TypeOf(e.X))).(*types.Array); ok {
-					// array, *array
+				} else if n, ok := minArrayLen(st.info.TypeOf(e.X)); ok {
+					// array, *array (or a type parameter including them)
 					x = &ast.CompositeLit{
 						Type: &ast.ArrayType{
-							Len: makeIntLit(arr.Len()),
+							Len: makeIntLit(n),
 							Elt: makeIdent(st.int),
 						},
 					}
@@ -578,11 +578,11 @@ func (st *falconState) expr(e ast.Expr) (res any) { // = types.TypeAndValue | as
 		if kX != nil {
 			// string
 			x = st.toExpr(kX)
-		} else if arr, ok := typeparams.CoreType(typeparams.Deref(st.info.TypeOf(e.X))).(*types.Array); ok {
-			// array, *array
+		} else if n, ok := minArrayLen(st.info.TypeOf(e.X)); ok {
+			// array, *array (or a type parameter including them)
 			x = &ast.CompositeLit{
 				Type: &ast.ArrayType{
-					Len: makeIntLit(arr.Len()),
+					Len: makeIntLit(n),
 					Elt: makeIdent(st.int),
 				},
 			}

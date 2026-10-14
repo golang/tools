@@ -422,3 +422,27 @@ func TestFalconMisc(t *testing.T) {
 		},
 	})
 }
+
+func TestFalconTypeParamArrayIndex(t *testing.T) {
+	// A constant index into an operand whose type is a type parameter
+	// must be less than the length of every array (or *array) in its
+	// type set, even if the type set has no core type.
+	runTests(t, []testcase{
+		{
+			"Index of mixed array/slice type parameter (in range).",
+			`func f[P *[4]int | []int | A5](p P, i int) int { return p[i] }; type A5 [5]int`,
+			`func _() { var a *[4]int; f[*[4]int](a, 3) }`,
+			`func _() { var a *[4]int; _ = (*[4]int)(a)[3] }`,
+		},
+		{
+			"Index of mixed array/slice type parameter (out of range).",
+			`func f[P *[4]int | []int | A5](p P, i int) int { return p[i] }; type A5 [5]int`,
+			`func _() { var a *[4]int; f[*[4]int](a, 4) }`,
+			`func _() {
+	var a *[4]int
+	i := 4
+	_ = (*[4]int)(a)[i]
+}`,
+		},
+	})
+}

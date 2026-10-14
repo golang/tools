@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"golang.org/x/tools/internal/typeparams"
+	"golang.org/x/tools/internal/typesinternal"
 )
 
 func is[T any](x any) bool {
@@ -28,6 +29,19 @@ func btoi(b bool) int {
 	} else {
 		return 0
 	}
+}
+
+// minArrayLen returns the minimum length of the array and
+// pointer-to-array types in the type set of t, and reports whether
+// there are any. Constant indices of an operand of type t must be
+// less than this length.
+func minArrayLen(t types.Type) (n int64, ok bool) {
+	for u := range typeparams.TypeSetOf(t).UnderlyingTypes() {
+		if arr, isArr := typesinternal.Unpointer(u).Underlying().(*types.Array); isArr && (!ok || arr.Len() < n) {
+			n, ok = arr.Len(), true
+		}
+	}
+	return
 }
 
 func offsetOf(fset *token.FileSet, pos token.Pos) int {
