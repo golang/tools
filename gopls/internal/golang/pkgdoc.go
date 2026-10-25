@@ -466,28 +466,39 @@ window.addEventListener('load', function() {
 	// index of functions
 	fmt.Fprintf(&buf, "<optgroup label='Functions'>\n")
 	for _, fn := range docpkg.Funcs {
-		option(scope.Lookup(fn.Name), "")
+		if obj, ok := scope.Lookup(fn.Name).(*types.Func); ok {
+			option(obj, "")
+		}
 	}
 	fmt.Fprintf(&buf, "</optgroup>\n")
 
 	// index of types
 	fmt.Fprintf(&buf, "<optgroup label='Types'>\n")
 	for _, doctype := range docpkg.Types {
-		option(scope.Lookup(doctype.Name), "")
+		if tname, ok := scope.Lookup(doctype.Name).(*types.TypeName); ok {
+			option(tname, "")
+		}
 	}
 	fmt.Fprintf(&buf, "</optgroup>\n")
 
 	// index of constructors and methods of each type
 	for _, doctype := range docpkg.Types {
-		tname := scope.Lookup(doctype.Name).(*types.TypeName)
+		tname, ok := scope.Lookup(doctype.Name).(*types.TypeName)
+		if !ok {
+			continue
+		}
 		if len(doctype.Funcs)+len(doctype.Methods) > 0 {
 			fmt.Fprintf(&buf, "<optgroup label='type %s'>\n", doctype.Name)
 			for _, docfn := range doctype.Funcs {
-				option(scope.Lookup(docfn.Name), "")
+				if fn, ok := scope.Lookup(docfn.Name).(*types.Func); ok {
+					option(fn, "")
+				}
 			}
 			for _, docmethod := range doctype.Methods {
 				method, _, _ := types.LookupFieldOrMethod(tname.Type(), true, tname.Pkg(), docmethod.Name)
-				option(method, doctype.Name)
+				if fn, ok := method.(*types.Func); ok {
+					option(fn, doctype.Name)
+				}
 			}
 			fmt.Fprintf(&buf, "</optgroup>\n")
 		}
@@ -565,6 +576,12 @@ window.addEventListener('load', function() {
 					// (Failure means the AST has been corrupted.)
 					if !to.IsValid() {
 						bug.Reportf("invalid Pos")
+					}
+					if pos >= to {
+						// A parser-synthesized phantom "_" identifier has
+						// End() == Pos() + 1 even though it occupies 0 bytes in
+						// the source file, which can advance pos past to.
+						return
 					}
 					text, err := file.PosText(pos, to)
 					if err != nil {
@@ -725,12 +742,16 @@ window.addEventListener('load', function() {
 		fmt.Fprintf(&buf, "<li><a href='#hdr-Variables'>Variables</a></li>\n")
 	}
 	for _, fn := range docpkg.Funcs {
-		obj := scope.Lookup(fn.Name).(*types.Func)
-		fmt.Fprintf(&buf, "<li><a href='#%s'>%s</a>%s</li>\n",
-			obj.Name(), escape(fnString(obj)), deprecatedHTML(fn.Decl.Doc))
+		if obj, ok := scope.Lookup(fn.Name).(*types.Func); ok {
+			fmt.Fprintf(&buf, "<li><a href='#%s'>%s</a>%s</li>\n",
+				obj.Name(), escape(fnString(obj)), deprecatedHTML(fn.Decl.Doc))
+		}
 	}
 	for _, doctype := range docpkg.Types {
-		tname := scope.Lookup(doctype.Name).(*types.TypeName)
+		tname, ok := scope.Lookup(doctype.Name).(*types.TypeName)
+		if !ok {
+			continue
+		}
 		fmt.Fprintf(&buf, "<li><a href='#%[1]s'>type %[1]s</a>%[2]s</li>\n",
 			tname.Name(), deprecatedHTML(typeDoc(doctype)...))
 
@@ -739,18 +760,21 @@ window.addEventListener('load', function() {
 
 			// constructors
 			for _, docfn := range doctype.Funcs {
-				obj := scope.Lookup(docfn.Name).(*types.Func)
-				fmt.Fprintf(&buf, "<li><a href='#%s'>%s</a>%s</li>\n",
-					docfn.Name, escape(fnString(obj)), deprecatedHTML(docfn.Decl.Doc))
+				if obj, ok := scope.Lookup(docfn.Name).(*types.Func); ok {
+					fmt.Fprintf(&buf, "<li><a href='#%s'>%s</a>%s</li>\n",
+						docfn.Name, escape(fnString(obj)), deprecatedHTML(docfn.Decl.Doc))
+				}
 			}
 			// methods
 			for _, docmethod := range doctype.Methods {
-				method, _, _ := types.LookupFieldOrMethod(tname.Type(), true, tname.Pkg(), docmethod.Name)
-				fmt.Fprintf(&buf, "<li><a href='#%s.%s'>%s</a>%s</li>\n",
-					doctype.Name,
-					docmethod.Name,
-					escape(fnString(method.(*types.Func))),
-					deprecatedHTML(docmethod.Decl.Doc))
+				obj, _, _ := types.LookupFieldOrMethod(tname.Type(), true, tname.Pkg(), docmethod.Name)
+				if method, ok := obj.(*types.Func); ok {
+					fmt.Fprintf(&buf, "<li><a href='#%s.%s'>%s</a>%s</li>\n",
+						doctype.Name,
+						docmethod.Name,
+						escape(fnString(method)),
+						deprecatedHTML(docmethod.Decl.Doc))
+				}
 			}
 			fmt.Fprintf(&buf, "</ul>\n")
 		}
@@ -808,7 +832,10 @@ window.addEventListener('load', function() {
 	// possibly organized beneath the type they construct.
 	funcs := func(funcs []*doc.Func) {
 		for _, docfn := range funcs {
-			obj := scope.Lookup(docfn.Name).(*types.Func)
+			obj, ok := scope.Lookup(docfn.Name).(*types.Func)
+			if !ok {
+				continue
+			}
 
 			fmt.Fprintf(&buf, "<h3 id='%s'>func %s%s %s</h3>\n",
 				docfn.Name, objHTML(pkg.FileSet(), web, obj), deprecatedHTML(docfn.Decl.Doc), addedInHTML(obj))
@@ -826,7 +853,10 @@ window.addEventListener('load', function() {
 	// types and their subelements
 	fmt.Fprintf(&buf, "<h2 id='hdr-Types'>Types</h2>\n")
 	for _, doctype := range docpkg.Types {
-		tname := scope.Lookup(doctype.Name).(*types.TypeName)
+		tname, ok := scope.Lookup(doctype.Name).(*types.TypeName)
+		if !ok {
+			continue
+		}
 
 		// title and source link
 		fmt.Fprintf(&buf, "<h3 id='%s'>type %s%s %s</h3>\n",
@@ -848,7 +878,11 @@ window.addEventListener('load', function() {
 
 		// methods on T
 		for _, docmethod := range doctype.Methods {
-			method, _, _ := types.LookupFieldOrMethod(tname.Type(), true, tname.Pkg(), docmethod.Name)
+			obj, _, _ := types.LookupFieldOrMethod(tname.Type(), true, tname.Pkg(), docmethod.Name)
+			method, ok := obj.(*types.Func)
+			if !ok {
+				continue
+			}
 			fmt.Fprintf(&buf, "<h4 id='%s.%s'>func (%s) %s%s %s</h4>\n",
 				doctype.Name, docmethod.Name,
 				docmethod.Orig, // T or *T

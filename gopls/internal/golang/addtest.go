@@ -313,7 +313,10 @@ func AddTestForFunc(ctx context.Context, snapshot *cache.Snapshot, loc protocol.
 		return nil, nil, fmt.Errorf("no enclosing function")
 	}
 
-	fn := pkg.TypesInfo().Defs[decl.Name].(*types.Func)
+	fn, ok := pkg.TypesInfo().Defs[decl.Name].(*types.Func)
+	if !ok {
+		return nil, nil, fmt.Errorf("missing type information for %s", decl.Name.Name)
+	}
 	sig := fn.Signature()
 
 	testPGF, err := snapshot.ParseGo(ctx, testFH, parsego.Header)

@@ -157,6 +157,7 @@ Outer:
 		stmtOK      bool // ok to use ":=" instead of var/const decl?
 	)
 	if funcDecl, _ := cursorutil.FirstEnclosing[*ast.FuncDecl](visible); funcDecl != nil &&
+		funcDecl.Body != nil &&
 		astutil.NodeContainsPos(funcDecl.Body, start) {
 
 		beforePos, err := stmtToInsertVarBefore(visible, variables)

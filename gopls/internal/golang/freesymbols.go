@@ -138,8 +138,10 @@ func FreeSymbolsHTML(viewID string, pkg *cache.Package, pgf *parsego.File, start
 		for pkgPath, refs := range moremaps.Sorted(imported) {
 			var syms []string
 			for _, ref := range refs {
-				// strip package name (bytes.Buffer.Len -> Buffer.Len)
-				syms = append(syms, ref.dotted[len(ref.objects[0].Name())+len("."):])
+				if len(ref.objects) > 1 {
+					// strip package name (bytes.Buffer.Len -> Buffer.Len)
+					syms = append(syms, ref.dotted[len(ref.objects[0].Name())+len("."):])
+				}
 			}
 			sort.Strings(syms)
 			const max = 4

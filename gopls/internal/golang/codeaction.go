@@ -28,6 +28,7 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/protocol/command"
 	"golang.org/x/tools/gopls/internal/settings"
+	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/analysis/intconv"
 	"golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/cursorutil"
@@ -55,11 +56,13 @@ func CodeActions(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, 
 		return nil, err
 	}
 
+	hasParseErr := hasParseError(pgf, start, end)
+
 	// Scan to see if any enabled producer needs type information.
 	var enabledMemo [len(codeActionProducers)]bool
 	needTypes := false
 	for i, p := range codeActionProducers {
-		if enabled(p.kind) {
+		if (!p.noParseError || !hasParseErr) && enabled(p.kind) {
 			enabledMemo[i] = true
 			if p.needPkg {
 				needTypes = true
@@ -120,6 +123,45 @@ func CodeActions(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, 
 
 	// Return code actions in the order their providers are listed.
 	return actions, nil
+}
+
+// hasParseError reports whether any top-level declaration overlapping
+// [start, end] (or [start, end] itself if outside any declaration) contains
+// a syntax error. Code-rewriting refactorings are suppressed in ranges that
+// failed to parse cleanly.
+func hasParseError(pgf *parsego.File, start, end token.Pos) bool {
+	if pgf.ParseErr == nil {
+		return false
+	}
+	if pgf.Fixed() {
+		// parsego modified the source or AST during recovery, so pgf.Src and
+		// pgf.Mapper may no longer correspond to the real buffer and
+		// pgf.ParseErr offsets may not align with pgf.Tok.
+		return true
+	}
+
+	// Expand [start, end] to cover any overlapping top-level declarations.
+	checkRange := astutil.RangeOf(start, end)
+	for _, decl := range pgf.File.Decls {
+		if !decl.Pos().IsValid() {
+			continue
+		}
+		overlaps := decl.Pos() < end && start < decl.End()
+		if start == end {
+			overlaps = decl.Pos() <= start && start <= decl.End()
+		}
+		if overlaps {
+			checkRange.Start = min(checkRange.Start, decl.Pos())
+			checkRange.EndPos = max(checkRange.EndPos, decl.End())
+		}
+	}
+
+	for _, err := range pgf.ParseErr {
+		if pos, pErr := safetoken.Pos(pgf.Tok, err.Pos.Offset); pErr == nil && checkRange.ContainsPos(pos) {
+			return true
+		}
+	}
+	return false
 }
 
 // A codeActionsRequest is passed to each function
@@ -229,9 +271,10 @@ func (req *codeActionsRequest) lazyInit[P interface {
 // of a particular kind.
 // The function is only called if that kind is enabled.
 type codeActionProducer struct {
-	kind    protocol.CodeActionKind
-	fn      func(ctx context.Context, req *codeActionsRequest) error
-	needPkg bool // fn needs type information (req.pkg)
+	kind         protocol.CodeActionKind
+	fn           func(ctx context.Context, req *codeActionsRequest) error
+	needPkg      bool // fn needs type information (req.pkg)
+	noParseError bool // skip if enclosing declaration has syntax errors
 }
 
 // Code Actions are returned in the order their producers are listed below.
@@ -246,29 +289,29 @@ var codeActionProducers = [...]codeActionProducer{
 	{kind: settings.GoSplitPackage, fn: goSplitPackage, needPkg: true},
 	{kind: settings.GoTest, fn: goTest, needPkg: true},
 	{kind: settings.GoToggleCompilerOptDetails, fn: toggleCompilerOptDetails},
-	{kind: settings.RefactorExtractFunction, fn: refactorExtractFunction},
-	{kind: settings.RefactorExtractMethod, fn: refactorExtractMethod},
+	{kind: settings.RefactorExtractFunction, fn: refactorExtractFunction, noParseError: true},
+	{kind: settings.RefactorExtractMethod, fn: refactorExtractMethod, noParseError: true},
 	{kind: settings.RefactorExtractToNewFile, fn: refactorExtractToNewFile},
-	{kind: settings.RefactorExtractConstant, fn: refactorExtractVariable, needPkg: true},
-	{kind: settings.RefactorExtractVariable, fn: refactorExtractVariable, needPkg: true},
-	{kind: settings.RefactorExtractConstantAll, fn: refactorExtractVariableAll, needPkg: true},
-	{kind: settings.RefactorExtractVariableAll, fn: refactorExtractVariableAll, needPkg: true},
-	{kind: settings.RefactorInlineCall, fn: refactorInlineCall, needPkg: true},
-	{kind: settings.RefactorInlineVariable, fn: refactorInlineVariable, needPkg: true},
-	{kind: settings.RefactorMoveDeclaration, fn: refactorMoveDeclaration, needPkg: true},
-	{kind: settings.RefactorRewriteChangeQuote, fn: refactorRewriteChangeQuote},
-	{kind: settings.RefactorRewriteFillStruct, fn: refactorRewriteFillStruct, needPkg: true},
-	{kind: settings.RefactorRewriteFillSwitch, fn: refactorRewriteFillSwitch, needPkg: true},
-	{kind: settings.RefactorRewriteImplementInterface, fn: refactorRewriteImplementInterface, needPkg: true},
-	{kind: settings.RefactorRewriteInvertIf, fn: refactorRewriteInvertIf},
-	{kind: settings.RefactorRewriteJoinLines, fn: refactorRewriteJoinLines, needPkg: true},
-	{kind: settings.RefactorRewriteRemoveUnusedParam, fn: refactorRewriteRemoveUnusedParam, needPkg: true},
-	{kind: settings.RefactorRewriteMoveParamLeft, fn: refactorRewriteMoveParamLeft, needPkg: true},
-	{kind: settings.RefactorRewriteMoveParamRight, fn: refactorRewriteMoveParamRight, needPkg: true},
-	{kind: settings.RefactorRewriteSplitLines, fn: refactorRewriteSplitLines, needPkg: true},
-	{kind: settings.RefactorRewriteEliminateDotImport, fn: refactorRewriteEliminateDotImport, needPkg: true},
-	{kind: settings.RefactorRewriteAddTags, fn: refactorRewriteAddStructTags, needPkg: true},
-	{kind: settings.RefactorRewriteRemoveTags, fn: refactorRewriteRemoveStructTags, needPkg: true},
+	{kind: settings.RefactorExtractConstant, fn: refactorExtractVariable, needPkg: true, noParseError: true},
+	{kind: settings.RefactorExtractVariable, fn: refactorExtractVariable, needPkg: true, noParseError: true},
+	{kind: settings.RefactorExtractConstantAll, fn: refactorExtractVariableAll, needPkg: true, noParseError: true},
+	{kind: settings.RefactorExtractVariableAll, fn: refactorExtractVariableAll, needPkg: true, noParseError: true},
+	{kind: settings.RefactorInlineCall, fn: refactorInlineCall, needPkg: true, noParseError: true},
+	{kind: settings.RefactorInlineVariable, fn: refactorInlineVariable, needPkg: true, noParseError: true},
+	{kind: settings.RefactorMoveDeclaration, fn: refactorMoveDeclaration, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteChangeQuote, fn: refactorRewriteChangeQuote, noParseError: true},
+	{kind: settings.RefactorRewriteFillStruct, fn: refactorRewriteFillStruct, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteFillSwitch, fn: refactorRewriteFillSwitch, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteImplementInterface, fn: refactorRewriteImplementInterface, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteInvertIf, fn: refactorRewriteInvertIf, noParseError: true},
+	{kind: settings.RefactorRewriteJoinLines, fn: refactorRewriteJoinLines, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteRemoveUnusedParam, fn: refactorRewriteRemoveUnusedParam, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteMoveParamLeft, fn: refactorRewriteMoveParamLeft, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteMoveParamRight, fn: refactorRewriteMoveParamRight, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteSplitLines, fn: refactorRewriteSplitLines, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteEliminateDotImport, fn: refactorRewriteEliminateDotImport, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteAddTags, fn: refactorRewriteAddStructTags, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteRemoveTags, fn: refactorRewriteRemoveStructTags, needPkg: true, noParseError: true},
 	{kind: settings.GoplsDragonSlayer, fn: goplsDragonSlayer},
 	{kind: settings.GoplsDocFeatures, fn: goplsDocFeatures}, // offer this one last (#72742)
 

@@ -981,9 +981,13 @@ func implFuncs(pkg *cache.Package, curSel inspector.Cursor, start, end token.Pos
 				// Report uses of corresponding function types.
 				switch n := n.(type) {
 				case *ast.FuncDecl:
-					return funcUses(pkg, info.Defs[n.Name].Type())
+					if obj := info.Defs[n.Name]; obj != nil {
+						return funcUses(pkg, obj.Type())
+					}
 				case *ast.FuncLit:
-					return funcUses(pkg, info.TypeOf(n.Type))
+					if t := info.TypeOf(n.Type); t != nil {
+						return funcUses(pkg, t)
+					}
 				}
 			}
 
@@ -991,7 +995,9 @@ func implFuncs(pkg *cache.Package, curSel inspector.Cursor, start, end token.Pos
 			if n.Func.IsValid() && inToken(n.Func, "func", start, end) && !beneathFuncDef(cur) {
 				// Case 2a: function type.
 				// Report declarations of corresponding concrete functions.
-				return funcDefs(pkg, info.TypeOf(n))
+				if t := info.TypeOf(n); t != nil {
+					return funcDefs(pkg, t)
+				}
 			}
 
 		case *ast.CallExpr:
@@ -1070,7 +1076,9 @@ func funcDefs(pkg *cache.Package, t types.Type) ([]protocol.Location, error) {
 			var ftyp types.Type
 			switch fn := fn.(type) {
 			case *ast.FuncDecl:
-				ftyp = pkg.TypesInfo().Defs[fn.Name].Type()
+				if obj := pkg.TypesInfo().Defs[fn.Name]; obj != nil {
+					ftyp = obj.Type()
+				}
 			case *ast.FuncLit:
 				ftyp = pkg.TypesInfo().TypeOf(fn)
 			}

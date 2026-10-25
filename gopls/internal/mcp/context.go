@@ -225,7 +225,7 @@ func writeFileSummary(ctx context.Context, snapshot *cache.Snapshot, f protocol.
 
 				if decl.Recv != nil && len(decl.Recv.List) > 0 {
 					_, rname, _ := astutil.UnpackRecv(decl.Recv.List[0].Type)
-					if !rname.IsExported() {
+					if rname == nil || !rname.IsExported() {
 						continue
 					}
 				}
