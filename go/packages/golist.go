@@ -6,6 +6,7 @@ package packages
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -282,7 +283,7 @@ func (state *golistState) runContainsQueries(response *responseDeduper, queries 
 			len(dirResponse.Packages[0].Errors) == 1 {
 			var queryErr error
 			if dirResponse, queryErr = state.adhocPackage(pattern, query); queryErr != nil {
-				return err // return the original error
+				return cmp.Or(err, queryErr) // return the original error if non-nil
 			}
 		}
 		isRoot := make(map[string]bool, len(dirResponse.Roots))

@@ -2055,6 +2055,13 @@ func testAdHocContainsNonGoFile(t *testing.T, exporter packagestest.Exporter) {
 			}
 		}
 	}
+
+	// A query that fails in the adhocPackage fallback (a NUL byte causes
+	// os/exec to fail with EINVAL on all platforms and Go versions) should
+	// return queryErr even when the directory query succeeds with err == nil.
+	if _, err := packages.Load(exported.Config, "file=a\x00b"); err == nil {
+		t.Fatal(`Load("file=a\x00b") succeeded, want error`)
+	}
 }
 
 func TestCgoNoCcompiler(t *testing.T) { testAllOrModulesParallel(t, testCgoNoCcompiler) }
