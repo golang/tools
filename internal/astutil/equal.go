@@ -10,9 +10,15 @@ import (
 	"reflect"
 )
 
+var (
+	posType             = reflect.TypeFor[token.Pos]()
+	commentGroupPtrType = reflect.TypeFor[*ast.CommentGroup]()
+	fileCommentsIdx     = fieldIndex(fileStructType, "Comments")
+)
+
 // Equal reports whether two nodes are structurally equal,
 // ignoring fields of type [token.Pos], [ast.Object],
-// and [ast.Scope], and comments.
+// [ast.Scope], [ast.File.Unresolved], and comments.
 //
 // The operands x and y may be nil.
 // A nil slice is not equal to an empty slice.
@@ -41,18 +47,16 @@ func equal(x, y reflect.Value, identical func(x, y *ast.Ident) bool) bool {
 	}
 	switch x.Kind() {
 	case reflect.Pointer:
+		if x.Type() == commentGroupPtrType {
+			return true
+		}
 		if x.IsNil() || y.IsNil() {
 			return x.IsNil() == y.IsNil()
 		}
-		switch t := x.Interface().(type) {
-		// Skip fields of types potentially involved in cycles.
-		case *ast.Object, *ast.Scope, *ast.CommentGroup:
-			return true
-		case *ast.Ident:
-			return identical(t, y.Interface().(*ast.Ident))
-		default:
-			return equal(x.Elem(), y.Elem(), identical)
+		if x.Type() == identPtrType {
+			return identical(x.Interface().(*ast.Ident), y.Interface().(*ast.Ident))
 		}
+		return equal(x.Elem(), y.Elem(), identical)
 
 	case reflect.Interface:
 		if x.IsNil() || y.IsNil() {
@@ -61,12 +65,20 @@ func equal(x, y reflect.Value, identical func(x, y *ast.Ident) bool) bool {
 		return equal(x.Elem(), y.Elem(), identical)
 
 	case reflect.Struct:
+		isFile := x.Type() == fileStructType
 		for i := range x.NumField() {
+			// Skip deprecated Scope and Unresolved fields on ast.File
+			// (which may contain cycles or be mutated concurrently by
+			// lazy syntactic resolution) and Comments (ignored by Equal).
+			if isFile && (i == fileScopeIdx || i == fileUnresolvedIdx || i == fileCommentsIdx) {
+				continue
+			}
 			xf := x.Field(i)
 			yf := y.Field(i)
-			// Skip position fields.
-			if xpos, ok := reflect.TypeAssert[token.Pos](xf); ok {
-				ypos := yf.Interface().(token.Pos)
+			// Skip position fields, checking Type() rather than boxing with Interface().
+			if xf.Type() == posType {
+				xpos := token.Pos(xf.Int())
+				ypos := token.Pos(yf.Int())
 				// Numeric value of a Pos is not significant but its "zeroness" is,
 				// because it is often significant, e.g. CallExpr.Variadic(Ellipsis), ChanType.Arrow.
 				if xpos.IsValid() != ypos.IsValid() {
