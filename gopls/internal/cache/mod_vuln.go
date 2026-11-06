@@ -30,27 +30,21 @@ import (
 // ModVuln returns import vulnerability analysis for the given go.mod URI.
 // Concurrent requests are combined into a single command.
 func (s *Snapshot) ModVuln(ctx context.Context, modURI protocol.DocumentURI) (*vulncheck.Result, error) {
-	s.mu.Lock()
-	entry, hit := s.modVulnPromises.Get(modURI)
-	s.mu.Unlock()
-
 	type modVuln struct {
 		result *vulncheck.Result
 		err    error
 	}
 
-	// Cache miss?
+	s.mu.Lock()
+	entry, hit := s.modVulnPromises.Get(modURI)
 	if !hit {
-		promise := memoize.NewPromise("modVuln", func(ctx context.Context, arg any) any {
+		entry = memoize.NewPromise("modVuln", func(ctx context.Context, arg any) any {
 			result, err := modVulnImpl(ctx, arg.(*Snapshot))
 			return modVuln{result, err}
 		})
-
-		entry = promise
-		s.mu.Lock()
 		s.modVulnPromises.Set(modURI, entry, nil)
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 
 	// Await result.
 	v, err := s.awaitPromise(ctx, entry)

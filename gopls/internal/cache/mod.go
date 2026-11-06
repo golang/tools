@@ -35,28 +35,23 @@ type ParsedModule struct {
 func (s *Snapshot) ParseMod(ctx context.Context, fh file.Handle) (*ParsedModule, error) {
 	uri := fh.URI()
 
-	s.mu.Lock()
-	entry, hit := s.parseModPromises.Get(uri)
-	s.mu.Unlock()
-
 	type parseModKey file.Identity
 	type parseModResult struct {
 		parsed *ParsedModule
 		err    error
 	}
 
-	// cache miss?
+	s.mu.Lock()
+	entry, hit := s.parseModPromises.Get(uri)
 	if !hit {
-		promise, release := s.store.Promise(parseModKey(fh.Identity()), func(ctx context.Context, _ any) any {
+		var release func()
+		entry, release = s.store.Promise(parseModKey(fh.Identity()), func(ctx context.Context, _ any) any {
 			parsed, err := parseModImpl(ctx, fh)
 			return parseModResult{parsed, err}
 		})
-
-		entry = promise
-		s.mu.Lock()
 		s.parseModPromises.Set(uri, entry, func(_, _ any) { release() })
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 
 	// Await result.
 	v, err := s.awaitPromise(ctx, entry)
