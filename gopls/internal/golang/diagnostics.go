@@ -6,6 +6,7 @@ package golang
 
 import (
 	"context"
+	"slices"
 
 	"golang.org/x/tools/gopls/internal/cache"
 	"golang.org/x/tools/gopls/internal/cache/metadata"
@@ -108,7 +109,11 @@ func CombineDiagnostics(tdiags []*cache.Diagnostic, adiags []*cache.Diagnostic) 
 			for _, i := range indices {
 				copy := new(*tdiags[i])
 				copy.SuggestedFixes = diag.SuggestedFixes
-				copy.Tags = diag.Tags
+				// Preserve the type checker's tags (e.g. Unnecessary for
+				// unused variables) as well as the analyzer's.
+				tags := slices.Concat(copy.Tags, diag.Tags)
+				slices.Sort(tags)
+				copy.Tags = slices.Compact(tags)
 				combined[i] = copy
 			}
 			continue
