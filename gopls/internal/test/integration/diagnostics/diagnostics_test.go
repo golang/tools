@@ -2563,3 +2563,38 @@ func f() {
 		)
 	})
 }
+
+// Test for go.dev/issue/82961: "declared and not used" was reported twice
+// when the file is also compiled into the test variant of the package,
+// because the type-error analyzer's diagnostic was merged into only
+// one of the two (otherwise identical) type checker diagnostics.
+func TestIssue82961(t *testing.T) {
+	const files = `
+-- go.mod --
+module example.com/dup
+
+go 1.22
+-- a.go --
+package main
+
+func f1() (int, error) {
+	return 0, nil
+}
+func f() {
+	x, err := f1()
+}
+-- a_test.go --
+package main
+`
+	Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("a.go")
+		var d protocol.PublishDiagnosticsParams
+		env.AfterChange(ReadDiagnostics("a.go", &d))
+		if len(d.Diagnostics) != 2 {
+			for _, diag := range d.Diagnostics {
+				t.Logf("%v: %q tags=%v", diag.Range, diag.Message, diag.Tags)
+			}
+			t.Errorf("got %d diagnostics, want 2", len(d.Diagnostics))
+		}
+	})
+}
