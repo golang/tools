@@ -32,7 +32,7 @@ package src
 func Helper() int { return 1 } //@codeaction(re"Helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2x/src/src_test.go"}`, result=n2x)
 
 // Used is used by non-test code (User() in this file), which cannot import the external test package.
-func Used() int { return 2 } //@codeaction(re"Used", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2x/src/src_test.go"}`, err=re"import cycle")
+func Used() int { return 2 } //@codeaction(re"Used", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2x/src/src_test.go"}`, err=re"remaining code in package src refers to the moving declarations, which are not visible")
 
 func User() int { return Used() }
 
@@ -51,7 +51,7 @@ func TestHelper(t *testing.T) { _ = src.Helper() }
 package src
 
 // Used is used by non-test code (User() in this file), which cannot import the external test package.
-func Used() int { return 2 } //@codeaction(re"Used", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2x/src/src_test.go"}`, err=re"import cycle")
+func Used() int { return 2 } //@codeaction(re"Used", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2x/src/src_test.go"}`, err=re"remaining code in package src refers to the moving declarations, which are not visible")
 
 func User() int { return Used() }
 
@@ -298,3 +298,292 @@ import "testing"
 func helper2() int { return 1 }
 
 func TestHelper(t *testing.T) { _ = helper() }
+-- n2i/src/src.go --
+package src
+
+func Common() int { return 1 }
+
+func Main() int { return Common() }
+
+// Helper moves alone: Common is visible from the test file, and Main still uses it.
+func Helper() int { return Common() } //@codeaction(re"Helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2i/src/src_test.go"}`, result=n2i)
+
+// Used cannot move: non-test code (Caller) cannot see declarations in test files.
+func Used() int { return 2 } //@codeaction(re"Used", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2i/src/src_test.go"}`, err=re"remaining code in package src refers to the moving declarations, which are not visible")
+
+func Caller() int { return Used() }
+
+-- n2i/src/src_test.go --
+package src
+
+import "testing"
+
+func TestHelper(t *testing.T) { _ = Helper() }
+
+-- @n2i/n2i/src/src.go --
+package src
+
+func Common() int { return 1 }
+
+func Main() int { return Common() }
+
+// Used cannot move: non-test code (Caller) cannot see declarations in test files.
+func Used() int { return 2 } //@codeaction(re"Used", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2i/src/src_test.go"}`, err=re"remaining code in package src refers to the moving declarations, which are not visible")
+
+func Caller() int { return Used() }
+
+-- @n2i/n2i/src/src_test.go --
+package src
+
+import "testing"
+
+func TestHelper(t *testing.T) { _ = Helper() }
+
+// Helper moves alone: Common is visible from the test file, and Main still uses it.
+func Helper() int { return Common() } //@codeaction(re"Helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2i/src/src_test.go"}`, result=n2i)
+-- i2nimport/src/src.go --
+package src
+
+import "fmt"
+
+func Base() { fmt.Println() }
+
+-- i2nimport/src/src_test.go --
+package src
+
+// helper's dependency Base is already declared in the destination file, so
+// it must not be treated as a moving declaration: doing so would delete the
+// fmt import that Base needs.
+func helper() { Base() } //@codeaction(re"helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/i2nimport/src/src.go"}`, result=i2nimport)
+
+-- @i2nimport/i2nimport/src/src.go --
+package src
+
+import "fmt"
+
+func Base() { fmt.Println() }
+
+// helper's dependency Base is already declared in the destination file, so
+// it must not be treated as a moving declaration: doing so would delete the
+// fmt import that Base needs.
+func helper() { Base() } //@codeaction(re"helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/i2nimport/src/src.go"}`, result=i2nimport)
+-- @i2nimport/i2nimport/src/src_test.go --
+package src
+
+-- i2inew/src/src.go --
+package src
+
+func Prod() int { return 1 }
+
+func Main() int { return Prod() }
+
+-- i2inew/src/a_test.go --
+package src
+
+import "testing"
+
+// helper moves alone to a new test file; Prod stays in src.go.
+func helper() int { return Prod() } //@codeaction(re"helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/i2inew/src/b_test.go"}`, result=i2inew)
+
+func TestHelper(t *testing.T) { _ = helper() }
+
+-- @i2inew/i2inew/src/a_test.go --
+package src
+
+import "testing"
+
+func TestHelper(t *testing.T) { _ = helper() }
+
+-- @i2inew/i2inew/src/b_test.go --
+package src
+
+// helper moves alone to a new test file; Prod stays in src.go.
+func helper() int { return Prod() } //@codeaction(re"helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/i2inew/src/b_test.go"}`, result=i2inew)
+-- xpkg/src/src.go --
+package src
+
+// Helper cannot move into dest's test file, where Caller cannot see it.
+func Helper() int { return 1 } //@codeaction(re"Helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/xpkg/dest/dest_test.go"}`, err=re"remaining code in package src refers to the moving declarations, which are not visible")
+
+func Caller() int { return Helper() }
+
+-- xpkg/dest/dest.go --
+package dest
+
+-- xpkg/dest/dest_test.go --
+package dest
+
+-- i2x/src/src.go --
+package src
+
+-- i2x/src/a_test.go --
+package src
+
+import "testing"
+
+// Helper cannot move into the external test package: TestA, in the internal
+// test package, cannot see declarations in package src_test.
+func Helper() int { return 1 } //@codeaction(re"Helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/i2x/src/x_test.go"}`, err=re"remaining code in package src refers to the moving declarations, which are not visible")
+
+func TestA(t *testing.T) { _ = Helper() }
+
+-- i2x/src/x_test.go --
+package src_test
+
+-- otherpkgtest/p/p.go --
+package p
+
+-- otherpkgtest/p/p_test.go --
+package p
+
+-- otherpkgtest/q/q.go --
+package q
+
+-- otherpkgtest/q/q_test.go --
+package q
+
+import "testing"
+
+// Helper cannot move into a test file of another package: TestQ, in q's
+// tests, cannot see declarations in p's test files.
+func Helper() int { return 1 } //@codeaction(re"Helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/otherpkgtest/p/p_test.go"}`, err=re"remaining code in package q refers to the moving declarations, which are not visible")
+
+func TestQ(t *testing.T) { _ = Helper() }
+
+-- otherpkgx2i/p/p.go --
+package p
+
+-- otherpkgx2i/p/p_test.go --
+package p
+
+-- otherpkgx2i/q/q.go --
+package q
+
+-- otherpkgx2i/q/q_test.go --
+package q_test
+
+import "testing"
+
+// Helper cannot move from q's external test package into a test file of
+// another package: TestQ, in package q_test, cannot see declarations in p's
+// test files.
+func Helper() int { return 1 } //@codeaction(re"Helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/otherpkgx2i/p/p_test.go"}`, err=re"remaining code in package q_test refers to the moving declarations, which are not visible")
+
+func TestQ(t *testing.T) { _ = Helper() }
+
+-- otherpkgx2x/p/p.go --
+package p
+
+-- otherpkgx2x/p/p_test.go --
+package p_test
+
+-- otherpkgx2x/q/q.go --
+package q
+
+-- otherpkgx2x/q/q_test.go --
+package q_test
+
+import "testing"
+
+// Helper cannot move from q's external test package into p's external test
+// package: TestQ, in package q_test, cannot import package p_test.
+func Helper() int { return 1 } //@codeaction(re"Helper", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/otherpkgx2x/p/p_test.go"}`, err=re"remaining code in package q_test refers to the moving declarations, which are not visible")
+
+func TestQ(t *testing.T) { _ = Helper() }
+
+-- newpkgtest/src/src.go --
+package src
+
+// Used cannot move into a test file of a new package, which no other package
+// can import.
+func Used() int { return 1 } //@codeaction(re"Used", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/newpkgtest/fresh/fresh_test.go"}`, err=re"remaining code in package src refers to the moving declarations, which are not visible")
+
+func User() int { return Used() }
+
+-- n2iiota/src/src.go --
+package src
+
+// Moving A must move the entire iota group; splitting leaves `const ( B )` uncompilable.
+const (
+	A = iota //@codeaction(re"A", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2iiota/src/src_test.go"}`, result=n2iiota)
+	B
+)
+
+-- n2iiota/src/src_test.go --
+package src
+
+import "testing"
+
+func TestAB(t *testing.T) { _, _ = A, B }
+
+-- @n2iiota/n2iiota/src/src.go --
+package src
+
+-- @n2iiota/n2iiota/src/src_test.go --
+package src
+
+import "testing"
+
+func TestAB(t *testing.T) { _, _ = A, B }
+
+// Moving A must move the entire iota group; splitting leaves `const ( B )` uncompilable.
+const (
+	A = iota //@codeaction(re"A", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2iiota/src/src_test.go"}`, result=n2iiota)
+	B
+)
+-- n2imethod/src/src.go --
+package src
+
+// T and its method M are only used by tests, so moving T should move M with it.
+type T struct{} //@codeaction(re"T", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2imethod/src/src_test.go"}`, result=n2imethod)
+
+func (T) M() {}
+
+-- n2imethod/src/src_test.go --
+package src
+
+import "testing"
+
+func TestT(t *testing.T) { T{}.M() }
+
+-- @n2imethod/n2imethod/src/src.go --
+package src
+
+-- @n2imethod/n2imethod/src/src_test.go --
+package src
+
+import "testing"
+
+func TestT(t *testing.T) { T{}.M() }
+
+// T and its method M are only used by tests, so moving T should move M with it.
+type T struct{} //@codeaction(re"T", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/n2imethod/src/src_test.go"}`, result=n2imethod)
+
+func (T) M() {}
+-- methodindest/src/src.go --
+package src
+
+// T's method M is already declared in dest.go, so M must not be treated as
+// moving (which would drop dest.go's fmt import).
+type T struct{} //@codeaction(re"T", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/methodindest/src/dest.go"}`, result=methodindest)
+
+-- methodindest/src/dest.go --
+package src
+
+import "fmt"
+
+func (T) M() { fmt.Println() }
+
+-- @methodindest/methodindest/src/src.go --
+package src
+
+-- @methodindest/methodindest/src/dest.go --
+package src
+
+import "fmt"
+
+func (T) M() { fmt.Println() }
+
+// T's method M is already declared in dest.go, so M must not be treated as
+// moving (which would drop dest.go's fmt import).
+type T struct{} //@codeaction(re"T", "refactor.move.moveDeclaration", answers=`{"file":"file://$WORKDIR/methodindest/src/dest.go"}`, result=methodindest)
