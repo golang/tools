@@ -34,6 +34,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,6 +91,48 @@ func TestProfileFlags(t *testing.T) {
 	res.checkExit(true)
 	if info, err := os.Stat(cpuProfile); err != nil || info.Size() == 0 {
 		t.Errorf("expected non-empty profile file %s, got err=%v", cpuProfile, err)
+	}
+}
+
+func TestSubcommandTelemetry(t *testing.T) {
+	t.Parallel()
+	tree := writeTree(t, "")
+
+	for _, tc := range []struct {
+		args []string
+		want string // empty expects no gopls/subcommand: counter
+	}{
+		{[]string{"version"}, "gopls/subcommand:version"},
+		// Argument validation happens inside Run, so missing-arg errors still count.
+		{[]string{"definition"}, "gopls/subcommand:definition"},
+		{[]string{"inspect"}, "gopls/subcommand:inspect"},
+		{[]string{"references"}, "gopls/subcommand:references"},
+		{[]string{"remote", "debug", "a", "b"}, "gopls/subcommand:remote-debug"},
+		{[]string{"nosuchcmd"}, ""},
+		{[]string{"remote", "nosuchsubcmd"}, ""},
+		{[]string{"version", "-h"}, ""},
+		{[]string{"version", "-nosuchflag"}, ""},
+		{[]string{"serve", "extra"}, ""},
+	} {
+		t.Run(strings.Join(tc.args, "_"), func(t *testing.T) {
+			t.Parallel()
+			res := goplsWithEnv(t, tree, []string{"GODEBUG=countertrace=1"}, tc.args...)
+			var got []string
+			for line := range strings.Lines(res.stderr) {
+				if name, ok := strings.CutPrefix(line, `counter: Add "`); ok {
+					if name, ok := strings.CutSuffix(name, "\" += 1\n"); ok && strings.HasPrefix(name, "gopls/subcommand:") {
+						got = append(got, name)
+					}
+				}
+			}
+			var want []string
+			if tc.want != "" {
+				want = []string{tc.want}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("subcommand counters = %v, want %v\nstderr:\n%s", got, want, res.stderr)
+			}
+		})
 	}
 }
 

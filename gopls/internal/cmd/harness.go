@@ -112,6 +112,7 @@ func Main() {
 
 		ctx = debug.WithInstance(ctx, app.OTel)
 
+		countSubcommand(cmd)
 		return cmd.Run(ctx, cmdFlags.Args()...)
 	})
 	if err != nil {

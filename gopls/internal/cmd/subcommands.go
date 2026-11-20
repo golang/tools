@@ -35,6 +35,7 @@ func (s subcommands) Run(ctx context.Context, args ...string) error {
 	for _, c := range s {
 		if c.Name() == command {
 			fs := parseFlags(c, args)
+			countSubcommand(c)
 			return c.Run(ctx, fs.Args()...)
 		}
 	}
