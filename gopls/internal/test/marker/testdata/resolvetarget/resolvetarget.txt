@@ -23,6 +23,10 @@ go 1.25
 //@resolvetarget("mod.test/resolvetarget/a.InterfaceA.MethodOne", "", InterfaceA_MethodOne)
 //@resolvetarget("InterfaceA.MethodOne", "mod.test/resolvetarget/a", InterfaceA_MethodOne)
 //@resolvetarget("mod.test/resolvetarget/b.localStructB.bar", "", localStructB_bar)
+//@resolvetarget("mod.test/resolvetarget/a.InnerA.InnerMethod", "", InnerA_InnerMethod)
+// A method promoted from an embedded type declared in another package
+// resolves to its declaration there.
+//@resolvetarget("mod.test/resolvetarget/b.OuterB.InnerMethod", "", InnerA_InnerMethod)
 
 // Package not found errors
 //@resolvetarget("mod.test/resolvetarget/notfound", "", err="target mod.test/resolvetarget/notfound is invalid, as it is only a pkg path")
@@ -33,8 +37,9 @@ go 1.25
 // Target not found errors
 //@resolvetarget("mod.test/resolvetarget/b.NotFound", "", err="target NotFound not found in mod.test/resolvetarget/b")
 //@resolvetarget("NotFound", "mod.test/resolvetarget/b", err="target NotFound not found in mod.test/resolvetarget/b")
-//@resolvetarget("mod.test/resolvetarget/a.InterfaceA.NotFound", "", err="method NotFound not found in InterfaceA")
-//@resolvetarget("mod.test/resolvetarget/b.localStructB.NotFound", "", err="field NotFound not found in localStructB")
+//@resolvetarget("mod.test/resolvetarget/a.InterfaceA.NotFound", "", err="InterfaceA has no field or method NotFound")
+//@resolvetarget("mod.test/resolvetarget/b.localStructB.NotFound", "", err="localStructB has no field or method NotFound")
+//@resolvetarget("mod.test/resolvetarget/a.BothA.Dup", "", err="ambiguous selector BothA.Dup")
 
 -- a/a.go --
 package a
@@ -45,6 +50,24 @@ type InterfaceA interface { //@target(InterfaceA, "mod.test/resolvetarget/a", "I
 	MethodOne() int //@target(InterfaceA_MethodOne, "mod.test/resolvetarget/a", "MethodOne", "MethodOne")
 }
 
+type InnerA struct{}
+
+func (*InnerA) InnerMethod() {} //@target(InnerA_InnerMethod, "mod.test/resolvetarget/a", "InnerMethod", "InnerMethod")
+
+// BothA has two Dup methods at the same depth.
+type BothA struct {
+	Left
+	Right
+}
+
+type Left struct{}
+
+func (Left) Dup() {} //@target(Left_Dup, "mod.test/resolvetarget/a", "Dup", "Dup")
+
+type Right struct{}
+
+func (Right) Dup() {}
+
 -- a/a_test.go --
 package a
 
@@ -54,6 +77,10 @@ var ATest = "a" //@target(ATest, "mod.test/resolvetarget/a", "ATest", "ATest")
 -- b/b.go --
 package b
 
+import "mod.test/resolvetarget/a"
+
 type localStructB struct {  //@target(localStructB, "mod.test/resolvetarget/b", "localStructB", "localStructB")
 	bar int  //@target(localStructB_bar, "mod.test/resolvetarget/b", "bar", "bar")
 }
+
+type OuterB struct{ a.InnerA }

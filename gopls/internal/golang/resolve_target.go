@@ -9,7 +9,6 @@ import (
 	"context"
 	"fmt"
 	"go/build"
-	"go/token"
 	"go/types"
 	"path"
 	"path/filepath"
@@ -29,8 +28,10 @@ import (
 // The package is given by the pkgScope, by the target string as
 // `<package_path>.<target>`, or by the location of params.TextDocument; see
 // [getPackagesAndTarget]. `target` can be a top level symbol in a package or a
-// symbol nested within a type, e.g. a field in a struct or a method on an
-// interface.
+// symbol nested within one, e.g. a field of a struct or a method of a type,
+// including fields and methods promoted from embedded types (which may be
+// declared in other packages). If a symbol in the path is a variable or
+// constant, the next part is looked up in its type.
 //
 // TODO(aputman): Add additional package path resolution logic:
 //   - Support standard library packages (e.g. `fmt` in `fmt.Println`, etc.)
@@ -38,7 +39,6 @@ import (
 //     is only a pkg name (no directory info given), we could look across the workspace
 //     for all pkgs of that name.
 //
-// TODO(aputman): Support methods on types as nested symbols.
 // TODO(aputman): Allow for packages to be the target themselves
 // TODO(aputman): Allow for Regex in `ResolveTargetParams.Target`
 // TODO(aputman): Apply resolution restriction: `ResolveTargetParams.Range`
@@ -62,7 +62,10 @@ func ResolveTarget(ctx context.Context, snapshot *cache.Snapshot, params command
 			lastErr = err
 			continue
 		}
-		loc, err := objLSPLocation(pkg, obj)
+		// obj may be declared in another package (e.g. a method promoted
+		// from an embedded type), so use ObjectLocation, which can find
+		// files outside pkg.
+		loc, err := ObjectLocation(ctx, pkg.FileSet(), snapshot, obj)
 		if err != nil {
 			lastErr = err
 			continue
@@ -70,9 +73,17 @@ func ResolveTarget(ctx context.Context, snapshot *cache.Snapshot, params command
 		if !seen.Insert(loc) {
 			continue // Skip duplicate matches (e.g. test variants)
 		}
+		// Handle objects with a nil Pkg. Objects in the universe scope have a
+		// nil Pkg, but they can't reach here. The Error method is not in the
+		// universe scope, but it has a nil Pkg, so we default to "builtin" for
+		// the package path.
+		pkgpath := "builtin"
+		if obj.Pkg() != nil {
+			pkgpath = obj.Pkg().Path() // the declaring package
+		}
 		matches = append(matches, command.TargetMatch{
 			Name:     obj.Name(),
-			Package:  pkgType.Path(),
+			Package:  pkgpath,
 			Location: loc,
 		})
 	}
@@ -310,13 +321,27 @@ func resolveTarget(pkgType *types.Package, target string) (types.Object, error) 
 	scope := pkgType.Scope()
 	parts := strings.Split(target, ".")
 	var obj types.Object
-	var err error
 	for i, part := range parts {
 		if i == 0 {
 			// First, look up the top-level symbol in the package scope.
 			obj = scope.Lookup(part)
-		} else if obj, err = descend(obj, part); err != nil {
-			return nil, err
+		} else {
+			// Find the field or method named target of obj's type, including
+			// promoted (embedded) fields and methods, and methods with pointer receivers.
+			//
+			// Unexported names are matched as if the selector were written in pkgType,
+			// the package being searched, following Go's visibility rules: an unexported
+			// field or method is found only if it is declared in pkgType.
+			sel, index, _ := types.LookupFieldOrMethod(obj.Type(), true, pkgType, part)
+			if sel != nil {
+				obj = sel
+			} else if index != nil {
+				// A non-nil index here means that the target is found more than once at
+				// the same embedding depth.
+				return nil, fmt.Errorf(`ambiguous selector %s.%s`, obj.Name(), part)
+			} else {
+				return nil, fmt.Errorf(`%s has no field or method %s`, obj.Name(), part)
+			}
 		}
 		if obj == nil {
 			return nil, fmt.Errorf(`target %s not found in %s`, part, qualifiedTargetPath(pkgType, parts[:i]))
@@ -333,40 +358,6 @@ func typecheckedPkgs(ctx context.Context, snapshot *cache.Snapshot, mps []*metad
 	return snapshot.TypeCheck(ctx, ids...)
 }
 
-func descend(obj types.Object, target string) (types.Object, error) {
-	// TODO(aputman): Potentially descend down more types
-	switch t := obj.Type().Underlying(); t := t.(type) {
-	case *types.Struct:
-		for field := range t.Fields() {
-			if field.Name() == target {
-				return field, nil
-			}
-		}
-		return nil, fmt.Errorf(`field %s not found in %s`, target, obj.Name())
-	case *types.Interface:
-		for method := range t.Methods() {
-			if method.Name() == target {
-				return method, nil
-			}
-		}
-		return nil, fmt.Errorf(`method %s not found in %s`, target, obj.Name())
-	default:
-		return nil, fmt.Errorf(`target resolution not supported for type %T`, t)
-	}
-}
-
 func qualifiedTargetPath(pkgType *types.Package, parts []string) string {
 	return strings.Join(append([]string{pkgType.Path()}, parts...), ".")
-}
-
-func objLSPLocation(pkg *cache.Package, obj types.Object) (protocol.Location, error) {
-	// Get the parsed go file that contains this object
-	pgf, err := pkg.FileEnclosing(obj.Pos())
-	if err != nil {
-		return protocol.Location{}, err
-	}
-
-	// Convert the token.Pos to a protocol.Location.
-	// We calculate the end position by adding the length of the object's name.
-	return pgf.PosLocation(obj.Pos(), obj.Pos()+token.Pos(len(obj.Name())))
 }

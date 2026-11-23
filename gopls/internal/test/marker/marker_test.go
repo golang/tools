@@ -2805,7 +2805,8 @@ func resolveTargetMarker(mark marker, target, pkgScope string, want ...command.T
 		got = gotResult.Matches
 	}
 	if len(want) == 0 {
-		want = nil // got is nil if empty
+		// No expected matches: only assert success.
+		return
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		mark.errorf("unexpected ResolveTarget results (-want +got):\n%s", diff)

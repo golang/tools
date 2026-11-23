@@ -298,7 +298,8 @@ Here is the list of supported action markers:
     executes a gopls.resolve_target command for the current document (or
     directory) with the given target and pkgScope, and checks that the
     resulting matches equal want. Each element of want is the name of a @target
-    marker. If err is set, the command must fail with the expected error.
+    marker. If want is empty, the command need only succeed. If err is set, the
+    command must fail with the expected error.
 
     The arguments are given directly to the resolve_target command, so to see
     the allowed formats of `target` and `pkgScope`, refer to the documentation
