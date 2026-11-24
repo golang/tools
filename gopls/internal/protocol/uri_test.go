@@ -131,3 +131,22 @@ func TestParseDocumentURI(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentURIDir(t *testing.T) {
+	for _, test := range []struct {
+		uri         protocol.DocumentURI
+		wantDir     protocol.DocumentURI
+		wantDirPath string
+	}{
+		{"", "", ""},
+		{"file:///a/b/c.go", "file:///a/b", "/a/b"},
+		{"file:///a.go", "file:///", "/"},
+	} {
+		if got := test.uri.DirPath(); got != test.wantDirPath {
+			t.Errorf("DocumentURI(%q).DirPath() = %q, want %q", test.uri, got, test.wantDirPath)
+		}
+		if got := test.uri.Dir(); got != test.wantDir {
+			t.Errorf("DocumentURI(%q).Dir() = %q, want %q", test.uri, got, test.wantDir)
+		}
+	}
+}

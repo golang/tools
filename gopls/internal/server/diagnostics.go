@@ -27,6 +27,7 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/settings"
 	"golang.org/x/tools/gopls/internal/template"
+	"golang.org/x/tools/gopls/internal/util/bug"
 	"golang.org/x/tools/gopls/internal/work"
 	"golang.org/x/tools/internal/collection/set"
 	"golang.org/x/tools/internal/event"
@@ -613,6 +614,10 @@ func (s *server) compilerOptDetailsDiagnostics(ctx context.Context, snapshot *ca
 // This can be used for ensuring gopls publishes diagnostics after certain file
 // events.
 func (s *server) mustPublishDiagnostics(uri protocol.DocumentURI) {
+	if uri == "" {
+		bug.Reportf("mustPublishDiagnostics: empty URI")
+		return
+	}
 	s.diagnosticsMu.Lock()
 	defer s.diagnosticsMu.Unlock()
 
@@ -727,6 +732,10 @@ func (s *server) updateDiagnostics(ctx context.Context, snapshot *cache.Snapshot
 
 	seen := make(set.Set[protocol.DocumentURI])
 	for uri, diags := range diagnostics {
+		if uri == "" {
+			bug.Reportf("updateDiagnostics: empty URI for %d diagnostics", len(diags))
+			continue
+		}
 		f, ok := s.diagnostics[uri]
 		if !ok {
 			f = new(fileDiagnostics)
@@ -774,6 +783,10 @@ func (s *server) updateOrphanedFileDiagnostics(ctx context.Context, modID uint64
 	defer s.diagnosticsMu.Unlock()
 
 	for uri, diags := range diagnostics {
+		if uri == "" {
+			bug.Reportf("updateOrphanedFileDiagnostics: empty URI for %d diagnostics", len(diags))
+			continue
+		}
 		f, ok := s.diagnostics[uri]
 		if !ok {
 			f = new(fileDiagnostics)
@@ -816,6 +829,9 @@ func (s *server) updateOrphanedFileDiagnostics(ctx context.Context, modID uint64
 //
 // If the publication succeeds, it updates f.publishedHash and f.mustPublish.
 func (s *server) publishFileDiagnosticsLocked(ctx context.Context, views viewSet, uri protocol.DocumentURI, version int32, f *fileDiagnostics) error {
+	if uri == "" {
+		return bug.Errorf("publishFileDiagnosticsLocked: empty URI")
+	}
 	// We add a disambiguating suffix (e.g. " [darwin,arm64]") to
 	// each diagnostic that doesn't occur in the default view;
 	// see golang/go#65496.
