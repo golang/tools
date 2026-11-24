@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/tools/gopls/internal/protocol"
 	protocolcommand "golang.org/x/tools/gopls/internal/protocol/command"
@@ -23,33 +24,35 @@ type moveDecl struct {
 
 func (m *moveDecl) Name() string   { return "move_decl" }
 func (m *moveDecl) Parent() string { return m.app.Name() }
-func (m *moveDecl) Usage() string  { return "[move_decl-flags] <target> <file>" }
+func (m *moveDecl) Usage() string  { return "[move_decl-flags] <target>... <file>" }
 func (m *moveDecl) ShortHelp() string {
-	return "move the target's declaration to another file"
+	return "move the targets' declarations to another file"
 }
 func (m *moveDecl) DetailedHelp(f *flag.FlagSet) {
 	fmt.Fprint(f.Output(), `
-Moves the declaration of the target (a top-level func, type, method, var, or const)
+Moves the declaration of each target (a top-level func, type, method, var, or const)
 to the specified file, along with any dependent declarations that must move with
-it, and updates references and imports accordingly. The destination file and its
-package are created if they do not exist. Unlike other commands that
-edit files, move_decl does not support the -write, -diff, and -list
-flags; it always writes the edited files directly.
+them, and updates references and imports accordingly. All targets must be declared
+in the same package. The destination file and its package are created if they do
+not exist. Unlike other commands that edit files, move_decl does not support the
+-write, -diff, and -list flags; it always writes the edited files directly.
 
 Examples:
 	$ gopls move_decl example.com/a.Foo b/b.go
 	$ gopls move_decl -pkg example.com/a Foo b/b.go
+	$ gopls move_decl example.com/a.Foo example.com/a.Bar b/b.go
 
 move_decl-flags:
 `)
 	printFlagDefaults(f)
 }
 
-// Run moves the target declaration, updating the file(s) in place.
+// Run moves the target declarations, updating the file(s) in place.
 func (m *moveDecl) Run(ctx context.Context, args ...string) error {
-	if len(args) != 2 {
-		return commandLineErrorf("move_decl expects 2 arguments (move target, destination file)")
+	if len(args) < 2 {
+		return commandLineErrorf("move_decl expects at least 2 arguments (move target(s), destination file)")
 	}
+	targets, destArg := args[:len(args)-1], args[len(args)-1]
 	m.app.editFlags = &EditFlags{Write: true}
 
 	cli, _, err := m.app.connect(ctx)
@@ -62,21 +65,29 @@ func (m *moveDecl) Run(ctx context.Context, args ...string) error {
 	if err != nil {
 		return fmt.Errorf("finding workdir: %v", err)
 	}
-	target, err := resolveSingleTarget(ctx, cli, m.TargetQueryFlags, root, args[0])
-	if err != nil {
-		return err
+	var (
+		locs  []protocol.Location
+		names []string
+	)
+	for _, query := range targets {
+		target, err := resolveSingleTarget(ctx, cli, m.TargetQueryFlags, root, query)
+		if err != nil {
+			return err
+		}
+		locs = append(locs, target.loc)
+		names = append(names, target.qualifiedName())
 	}
-	dest, err := filepath.Abs(args[1])
+	dest, err := filepath.Abs(destArg)
 	if err != nil {
-		return fmt.Errorf("invalid destination file %q: %v", args[1], err)
+		return fmt.Errorf("invalid destination file %q: %v", destArg, err)
 	}
 
 	cmd := protocolcommand.NewMoveDeclarationCommand("move declaration", protocolcommand.MoveDeclarationArgs{
-		Locations:   []protocol.Location{target.loc},
+		Locations:   locs,
 		Destination: protocol.URIFromPath(dest),
 	})
 	if _, err := executeCommand(ctx, cli.server, cmd); err != nil {
-		return fmt.Errorf("moving %s: %v", target.qualifiedName(), err)
+		return fmt.Errorf("moving %s: %v", strings.Join(names, ", "), err)
 	}
 	return nil
 }

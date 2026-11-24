@@ -1586,7 +1586,7 @@ var _ = a.Foo()
 		tree := writeTree(t, archive)
 		res := gopls(t, tree, "move_decl", "example.com/a.Foo")
 		res.checkExit(false)
-		res.checkStderr(regexp.QuoteMeta(`move_decl expects 2 arguments (move target, destination file)`))
+		res.checkStderr(regexp.QuoteMeta(`move_decl expects at least 2 arguments (move target(s), destination file)`))
 	}
 	// resolve target error
 	{
@@ -1669,6 +1669,136 @@ func useBar() int { return e.Bar() }
 		checkContent(t, filepath.Join(tree, "e/e.go"), `package e
 
 func Bar() int { return 2 }
+`)
+	}
+	// several targets: Foo (with its dependency helper) and Bar both move,
+	// and references to them are updated.
+	{
+		tree := writeTree(t, archive)
+		res := gopls(t, tree, "move_decl", "example.com/a.Foo", "example.com/a.Bar", "d/d.go")
+		res.checkExit(true)
+		checkContent(t, filepath.Join(tree, "a/a.go"), `package a
+
+`)
+		checkContent(t, filepath.Join(tree, "a/b.go"), `package a
+
+import "example.com/d"
+
+func useBar() int { return d.Bar() }
+
+`)
+		checkContent(t, filepath.Join(tree, "d/d.go"), `package d
+
+func Foo() int { return helper() }
+
+func helper() int { return 1 }
+
+func Bar() int { return 2 }
+`)
+	}
+	// several targets must be declared in the same package
+	{
+		tree := writeTree(t, `
+-- go.mod --
+module example.com
+go 1.18
+
+-- a/a.go --
+package a
+
+func A() {}
+
+-- b/b.go --
+package b
+
+func B() {}
+`)
+		res := gopls(t, tree, "move_decl", "example.com/a.A", "example.com/b.B", "c/c.go")
+		res.checkExit(false)
+		res.checkStderr("cannot move declarations from more than one package")
+	}
+	// several targets in different files of the same package: useBar (in
+	// b.go) brings its dependency Bar (in a.go) along.
+	{
+		tree := writeTree(t, archive)
+		res := gopls(t, tree, "move_decl", "example.com/a.Foo", "example.com/a.useBar", "d/d.go")
+		res.checkExit(true)
+		checkContent(t, filepath.Join(tree, "a/a.go"), `package a
+
+`)
+		checkContent(t, filepath.Join(tree, "a/b.go"), `package a
+
+`)
+		checkContent(t, filepath.Join(tree, "d/d.go"), `package d
+
+func Foo() int { return helper() }
+
+func helper() int { return 1 }
+
+func Bar() int { return 2 }
+
+func useBar() int { return Bar() }
+`)
+	}
+	// several targets in a non-test file and an internal test file of the
+	// same package: both belong to the test variant "a [a.test]".
+	{
+		tree := writeTree(t, `
+-- go.mod --
+module example.com
+go 1.18
+
+-- a/a.go --
+package a
+
+func Normal() int { return 1 }
+
+-- a/a_test.go --
+package a
+
+import "testing"
+
+func helper() int { return Normal() + 1 }
+
+func TestHelper(t *testing.T) { _ = helper() }
+`)
+		res := gopls(t, tree, "move_decl", "example.com/a.Normal", "example.com/a.helper", "a/dest_test.go")
+		res.checkExit(true)
+		checkContent(t, filepath.Join(tree, "a/dest_test.go"), `package a
+
+func Normal() int { return 1 }
+
+func helper() int { return Normal() + 1 }
+`)
+	}
+	// method target
+	{
+		const methods = `
+-- go.mod --
+module example.com
+go 1.18
+
+-- a/a.go --
+package a
+
+type T struct{}
+
+func (T) M() int { return 1 }
+
+func (T) N() int { return 2 }
+`
+		// To another package, the method brings its receiver type, and the
+		// type brings its other methods.
+		tree := writeTree(t, methods)
+		res := gopls(t, tree, "move_decl", "example.com/a.T.M", "d/d.go")
+		res.checkExit(true)
+		checkContent(t, filepath.Join(tree, "d/d.go"), `package d
+
+type T struct{}
+
+func (T) M() int { return 1 }
+
+func (T) N() int { return 2 }
 `)
 	}
 }
