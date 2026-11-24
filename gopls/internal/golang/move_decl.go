@@ -90,12 +90,38 @@ type moveDest struct {
 	pkgName metadata.PackageName
 }
 
+// MoveDeclaration moves the declarations selected by locs, along with the
+// declarations that must move with them, to the file destURI. Each location
+// selects one or more declarations (see [moveDeclTargets]), all of which must
+// be in the package of srcFH, though not necessarily in the same file.
+//
 // TODO(mkalil): Find a way to notify users which additional declarations will need to be moved.
-func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.Handle, destURI protocol.DocumentURI, loc protocol.Location) ([]protocol.DocumentChange, protocol.Location, error) {
-	if srcFH.URI() == destURI {
-		return nil, protocol.Location{}, fmt.Errorf("cannot move declaration: source and destination are the same file (%s)", destURI.Path())
+func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.Handle, destURI protocol.DocumentURI, locs []protocol.Location) ([]protocol.DocumentChange, protocol.Location, error) {
+	for _, loc := range locs {
+		if loc.URI == destURI {
+			return nil, protocol.Location{}, fmt.Errorf("cannot move declaration: source and destination are the same file (%s)", destURI.Path())
+		}
 	}
-	srcPkg, srcPGF, err := NarrowestPackageForFile(ctx, snapshot, srcFH.URI())
+	// The source package is the narrowest package that contains the files of
+	// all the target declarations. For example, if one target is in a test file
+	// of package p and another is in a non-test file, it is the test variant "p
+	// [p.test]".
+	srcPkg, srcPGF, err := selectPackageForFile(ctx, snapshot, srcFH.URI(), func(mps []*metadata.Package) *metadata.Package {
+		containsAllFiles := func(mp *metadata.Package) bool {
+			for _, loc := range locs {
+				if !slices.Contains(mp.CompiledGoFiles, loc.URI) {
+					return false
+				}
+			}
+			return true
+		}
+		for _, mp := range mps {
+			if containsAllFiles(mp) {
+				return mp
+			}
+		}
+		return mps[0] // no package contains every target; error reported below
+	})
 	if err != nil {
 		return nil, protocol.Location{}, err
 	}
@@ -151,22 +177,30 @@ func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.H
 		}
 	}
 
-	start, end, err := srcPGF.RangePos(loc.Range)
-	if err != nil {
-		return nil, protocol.Location{}, err
-	}
-
-	cur, ok := srcPGF.Cursor().FindByPos(start, end)
-	if !ok {
-		return nil, protocol.Location{}, fmt.Errorf("no AST selection found at cursor")
-	}
+	// Resolve the target declarations, which may be in any file of srcPkg.
 	srcInfo := srcPkg.TypesInfo()
-	_, _, targetObj := moveDeclTarget(srcInfo, cur)
-	if targetObj == nil {
-		return nil, protocol.Location{}, fmt.Errorf("could not resolve target declaration")
+	var targets []types.Object
+	for _, loc := range locs {
+		pgf, err := srcPkg.File(loc.URI)
+		if err != nil {
+			// TODO(mkalil): Support moving declarations from different source packages.
+			return nil, protocol.Location{}, fmt.Errorf("cannot move declarations from more than one package: %s is not a file of package %s", loc.URI.Path(), srcPkg.Metadata().ID)
+		}
+		start, end, err := pgf.RangePos(loc.Range)
+		if err != nil {
+			return nil, protocol.Location{}, err
+		}
+		_, objs := moveDeclTargets(srcInfo, pgf, start, end)
+		if len(objs) == 0 {
+			return nil, protocol.Location{}, fmt.Errorf("could not resolve target declaration")
+		}
+		targets = append(targets, objs...)
+	}
+	if len(targets) == 0 {
+		return nil, protocol.Location{}, fmt.Errorf("no declarations to move")
 	}
 	graph := buildSymbolRefGraph(srcPkg)
-	moving := computeMovingSet(srcPkg, dest, destURI, graph, targetObj)
+	moving := computeMovingSet(srcPkg, dest, destURI, graph, targets)
 	if err := canMove(snapshot, srcPkg, dest, destURI, graph, moving); err != nil {
 		return nil, protocol.Location{}, err
 	}
@@ -376,6 +410,67 @@ func moveDeclTarget(info *types.Info, curSel inspector.Cursor) (inspector.Cursor
 		}
 	}
 	return inspector.Cursor{}, "", nil
+}
+
+// moveDeclTargets returns the names and objects of the declarations to be
+// moved, based on the selection [start, end) in pgf; see [selectedDecls].
+// There are no targets unless every selected declaration is movable.
+func moveDeclTargets(info *types.Info, pgf *parsego.File, start, end token.Pos) (names []string, objs []types.Object) {
+	for _, cur := range selectedDecls(pgf, start, end) {
+		_, name, obj := moveDeclTarget(info, cur)
+		if obj == nil {
+			return nil, nil // not a valid move decl target
+		}
+		names = append(names, name)
+		objs = append(objs, obj)
+	}
+	return names, objs
+}
+
+// selectedDecls returns the syntax selected by [start, end) in pgf.
+//
+// A cursor (an empty selection) selects the innermost node enclosing it.
+// A selection that spans several top-level declarations, or several
+// specs of one, selects each func or spec it overlaps, ignoring imports.
+// A selection within a single declaration selects it only if the selection
+// covers the declaration itself or lies within its name; a selection of some
+// other part of it, such as a struct field, a parameter, or a statement in a
+// function body, selects nothing.
+func selectedDecls(pgf *parsego.File, start, end token.Pos) []inspector.Cursor {
+	curSel, ok := pgf.Cursor().FindByPos(start, end)
+	if !ok {
+		return nil
+	}
+	if start == end {
+		return []inspector.Cursor{curSel} // a cursor, not a selection
+	}
+	switch curSel.Node().(type) {
+	case *ast.File, *ast.GenDecl:
+		// The selection spans several declarations, or several specs of one.
+		// We must inspect curSel to collect the targets below.
+	case *ast.FuncDecl, *ast.TypeSpec, *ast.ValueSpec:
+		return []inspector.Cursor{curSel} // selection spans a single declaration
+	default:
+		switch curSel.ParentEdgeKind() {
+		case edge.FuncDecl_Name, edge.TypeSpec_Name, edge.ValueSpec_Names:
+			return []inspector.Cursor{curSel} // selection is within the name of a declaration
+		}
+		return nil // some other part of a declaration
+	}
+	var selected []inspector.Cursor
+	filter := []ast.Node{(*ast.GenDecl)(nil), (*ast.FuncDecl)(nil), (*ast.TypeSpec)(nil), (*ast.ValueSpec)(nil)}
+	curSel.Inspect(filter, func(cur inspector.Cursor) bool {
+		n := cur.Node()
+		if n.Pos() >= end || n.End() <= start {
+			return false // does not overlap, so not selected
+		}
+		if _, ok := n.(*ast.GenDecl); ok {
+			return true // select each spec individually
+		}
+		selected = append(selected, cur)
+		return false
+	})
+	return selected
 }
 
 // declGraph records, for each top-level symbol of a package, the other
@@ -686,7 +781,7 @@ func usesIota(info *types.Info, decl *ast.GenDecl) ([]types.Object, bool) {
 //     within its declaration, and the other constants of its iota group;
 //   - each method of a moving type that, where it is, could not see the
 //     destination file.
-func computeMovingSet(srcPkg *cache.Package, dest moveDest, destURI protocol.DocumentURI, graph *declGraph, targetObj types.Object) set.Set[types.Object] {
+func computeMovingSet(srcPkg *cache.Package, dest moveDest, destURI protocol.DocumentURI, graph *declGraph, targets []types.Object) set.Set[types.Object] {
 	samePkg := srcPkg.Metadata().PkgPath == dest.pkgPath
 	destIsTest := isTestFile(destURI.Path())
 	// visibleFromDest reports whether the destination file can see obj.
@@ -707,8 +802,8 @@ func computeMovingSet(srcPkg *cache.Package, dest moveDest, destURI protocol.Doc
 		return samePkg && (declaredInTestFile(srcPkg, obj) || !destIsTest)
 	}
 
-	visited := set.Of(targetObj)
-	queue := []types.Object{targetObj}
+	visited := set.Of(targets...)
+	queue := slices.Clone(targets)
 	enqueue := func(obj types.Object) {
 		if visited.Insert(obj) {
 			queue = append(queue, obj)

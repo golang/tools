@@ -72,7 +72,7 @@ func (m *moveDecl) Run(ctx context.Context, args ...string) error {
 	}
 
 	cmd := protocolcommand.NewMoveDeclarationCommand("move declaration", protocolcommand.MoveDeclarationArgs{
-		Location:    target.loc,
+		Locations:   []protocol.Location{target.loc},
 		Destination: protocol.URIFromPath(dest),
 	})
 	if _, err := executeCommand(ctx, cli.server, cmd); err != nil {

@@ -2075,9 +2075,12 @@ func parseTransform(input string) (modifytags.Transform, error) {
 }
 
 func (c *commandHandler) MoveDeclaration(ctx context.Context, args command.MoveDeclarationArgs, params *protocol.InteractiveParams) (action command.Action, err error) {
+	if len(args.Locations) == 0 {
+		return nil, fmt.Errorf("no declarations to move")
+	}
 	var movingLoc protocol.Location
 	err = c.run(ctx, commandConfig{
-		forURI: args.Location.URI,
+		forURI: args.Locations[0].URI,
 	}, func(ctx context.Context, deps commandDeps) error {
 		var destURI protocol.DocumentURI
 		if args.Destination != "" {
@@ -2095,7 +2098,7 @@ func (c *commandHandler) MoveDeclaration(ctx context.Context, args command.MoveD
 			}
 		}
 
-		changes, loc, err := golang.MoveDeclaration(ctx, deps.snapshot, deps.fh, destURI, args.Location)
+		changes, loc, err := golang.MoveDeclaration(ctx, deps.snapshot, deps.fh, destURI, args.Locations)
 		if err != nil {
 			return err
 		}

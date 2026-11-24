@@ -1,0 +1,146 @@
+Test move declaration refactoring when the selection spans several declarations.
+
+-- capabilities.json --
+{
+	"experimental":{"interactiveResolve":{"inputTypes":["string"]}}
+}
+
+-- settings.json --
+{
+	"analyses": {"unusedfunc": false}
+}
+
+-- go.mod --
+module golang.org/lsptests/movedeclmulti
+
+go 1.20
+
+-- funcs/dest/dest.go --
+package dest
+
+func Existing() {}
+
+-- funcs/src/src.go --
+package src
+
+func Before() {}
+
+// A and B are selected, from "func A" to the closing brace of B.
+// Before, After, and UseB stay; the reference to B in UseB is updated.
+func A() int { return 1 } //@loc(startA, "func"), codeaction(startA, "refactor.move.moveDeclaration", end=endB, answers=`{"file":"file://$WORKDIR/funcs/dest/dest.go"}`, result=multi_funcs), codeaction(startA, "refactor.move.moveDeclaration", end=endB, title="Move declarations A, B")
+
+func B() int { return A() } //@loc(endB, "}")
+
+func After() {}
+
+func UseB() int { return B() }
+
+-- @multi_funcs/funcs/dest/dest.go --
+package dest
+
+func Existing() {}
+
+// A and B are selected, from "func A" to the closing brace of B.
+// Before, After, and UseB stay; the reference to B in UseB is updated.
+func A() int { return 1 } //@loc(startA, "func"), codeaction(startA, "refactor.move.moveDeclaration", end=endB, answers=`{"file":"file://$WORKDIR/funcs/dest/dest.go"}`, result=multi_funcs), codeaction(startA, "refactor.move.moveDeclaration", end=endB, title="Move declarations A, B")
+
+func B() int { return A() } //@loc(endB, "}")
+-- @multi_funcs/funcs/src/src.go --
+package src
+
+import "golang.org/lsptests/movedeclmulti/funcs/dest"
+
+func Before() {}
+
+func After() {}
+
+func UseB() int { return dest.B() }
+
+-- specs/dest/dest.go --
+package dest
+
+func Existing() {}
+
+-- specs/src/src.go --
+package src
+
+// The selection covers two of the three specs in the group, and the func.
+var (
+	stay = 1
+	X    = 2 //@loc(startX, "X"), codeaction(startX, "refactor.move.moveDeclaration", end=endF, answers=`{"file":"file://$WORKDIR/specs/dest/dest.go"}`, result=multi_specs), codeaction(startX, "refactor.move.moveDeclaration", end=endF, title="Move declarations X, Y, F")
+	Y    = 3
+)
+
+func F() int { return X + Y } //@loc(endF, "}")
+
+var _ = stay
+
+-- @multi_specs/specs/dest/dest.go --
+package dest
+
+func Existing() {}
+
+var X    = 2 //@loc(startX, "X"), codeaction(startX, "refactor.move.moveDeclaration", end=endF, answers=`{"file":"file://$WORKDIR/specs/dest/dest.go"}`, result=multi_specs), codeaction(startX, "refactor.move.moveDeclaration", end=endF, title="Move declarations X, Y, F")
+
+var Y    = 3
+
+func F() int { return X + Y } //@loc(endF, "}")
+-- @multi_specs/specs/src/src.go --
+package src
+
+// The selection covers two of the three specs in the group, and the func.
+var (
+	stay = 1
+	)
+
+var _ = stay
+
+-- unmovable/src/src.go --
+package src
+
+// No code action is offered if any selected declaration is not movable by
+// itself, such as a spec that declares several names.
+func G() {} //@loc(startG, "func"), codeaction(startG, "refactor.move.moveDeclaration", end=endH, err=re"found 0 CodeActions")
+
+var p, q int
+
+func H() {} //@loc(endH, "}")
+
+// A selection that ends where the next declaration begins does not include it.
+func I() {} //@loc(startI, "func"), codeaction(startI, "refactor.move.moveDeclaration", end=startJ, title="Move declaration I")
+func J() {} //@loc(startJ, re"()func")
+
+-- local/src/src.go --
+package src
+
+// A selection (unlike a cursor) within a function body denotes part of a
+// statement or local declaration, so no code action is offered.
+func F() int {
+	var (
+		a = 1 //@loc(startLocal, "a"), codeaction(startLocal, "refactor.move.moveDeclaration", end=endLocal, err=re"found 0 CodeActions")
+		b = 2 //@loc(endLocal, "2")
+	)
+	return a + b //@codeaction(re"a . b", "refactor.move.moveDeclaration", err=re"found 0 CodeActions"), codeaction(re"return()", "refactor.move.moveDeclaration", title="Move declaration F")
+}
+
+-- imports/src/src.go --
+package src
+
+// A selection that overlaps an import ignores it.
+import "fmt" //@loc(startImport, "import"), codeaction(startImport, "refactor.move.moveDeclaration", end=endPrint, title="Move declaration Print")
+
+func Print() { fmt.Println() } //@loc(endPrint, "}")
+
+-- parts/src/src.go --
+package src
+
+// A selection within a single declaration selects it only if the selection
+// covers the declaration or lies within its name, not some other part of it.
+type T struct { //@codeaction(re"T", "refactor.move.moveDeclaration", title="Move declaration T")
+	A int
+	B string //@codeaction(re"B string", "refactor.move.moveDeclaration", err=re"found 0 CodeActions"), codeaction(re"()B", "refactor.move.moveDeclaration", title="Move declaration T")
+}
+
+func Format(t T, n int) int { return t.A + n } //@codeaction(re"t T, n int", "refactor.move.moveDeclaration", err=re"found 0 CodeActions"), codeaction(re"Form", "refactor.move.moveDeclaration", title="Move declaration Format")
+
+var V = 10 //@codeaction(re"10", "refactor.move.moveDeclaration", err=re"found 0 CodeActions"), codeaction(re"V = 10", "refactor.move.moveDeclaration", title="Move declaration V")

@@ -1224,9 +1224,16 @@ func refactorMoveDeclaration(_ context.Context, req *codeActionsRequest) error {
 	if !supportsDialog(req.snapshot.Options().ClientOptions, moveDeclarationQuestions) {
 		return nil
 	}
-	curSel, _ := req.pgf.Cursor().FindByPos(req.start, req.end)
-	if cur, name, _ := moveDeclTarget(req.pkg.TypesInfo(), curSel); cur.Valid() {
-		cmd := command.NewMoveDeclarationCommand(fmt.Sprintf("Move declaration %s", name), command.MoveDeclarationArgs{Location: req.loc})
+	if names, _ := moveDeclTargets(req.pkg.TypesInfo(), req.pgf, req.start, req.end); len(names) > 0 {
+		title := fmt.Sprintf("Move declaration %s", names[0])
+		if len(names) > 1 {
+			const max = 3 // maximum number of names to show in the title
+			if more := len(names) - max; more > 0 {
+				names = append(names[:max], fmt.Sprintf("and %d more", more))
+			}
+			title = fmt.Sprintf("Move declarations %s", strings.Join(names, ", "))
+		}
+		cmd := command.NewMoveDeclarationCommand(title, command.MoveDeclarationArgs{Locations: []protocol.Location{req.loc}})
 		req.addCommandAction(cmd, false)
 	}
 	return nil

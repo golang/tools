@@ -961,10 +961,17 @@ type LSPArgs struct {
 
 // MoveDeclarationArgs specifies a "move declaration" refactoring to perform.
 type MoveDeclarationArgs struct {
-	// The location of the declaration to move.
-	Location protocol.Location
+	// The locations of the declarations to move, which must all be in the same
+	// package (specifically, the narrowest package containing all locations, if
+	// it exists). An empty range (a cursor) selects the package-level
+	// declaration enclosing it. A non-empty range selects each package-level
+	// declaration it overlaps, ignoring imports; but a range within a single
+	// declaration selects it only if the range covers the declaration or lies
+	// within its name, and selects nothing if it is within some other part of
+	// it, such as a struct field or a function body.
+	Locations []protocol.Location
 
-	// The destination file of the move. If set, the declaration is moved to
+	// The destination file of the move. If set, the declarations are moved to
 	// this file; otherwise, the command asks the user for the destination
 	// through an interactive dialog.
 	Destination protocol.DocumentURI `json:",omitempty"`
