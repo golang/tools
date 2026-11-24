@@ -453,7 +453,8 @@ Default: `"Prompt"`.
 diagnosticsDelay controls the amount of time that gopls waits
 after the most recent file modification before computing deep diagnostics.
 Simple diagnostics (parsing and type-checking) are always run immediately
-on recently modified packages.
+on recently modified packages. When a file is opened (not modified),
+this delay is capped at 30ms.
 
 This option must be set to a valid duration string, for example `"250ms"`.
 

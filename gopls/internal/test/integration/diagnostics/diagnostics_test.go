@@ -2534,3 +2534,32 @@ func _() {}
 		env.Await(NoErrorLogs())
 	})
 }
+
+func TestDiagnosticsDelayOnOpen(t *testing.T) {
+	const files = `
+-- go.mod --
+module mod.com
+
+go 1.21
+-- a.go --
+package a
+
+import "fmt"
+
+func f() {
+	fmt.Printf("%d", "wrong")
+}
+`
+	// Use a very large diagnosticsDelay to verify that opening a file caps the
+	// delay before running Phase 2 analysis diagnostics (such as printf).
+	WithOptions(
+		Settings{
+			"diagnosticsDelay": "1h",
+		},
+	).Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("a.go")
+		env.AfterChange(
+			Diagnostics(env.AtRegexp("a.go", "%d"), WithMessage("format %d")),
+		)
+	})
+}
