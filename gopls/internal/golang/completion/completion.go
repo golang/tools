@@ -1383,15 +1383,18 @@ func (c *completer) selector(ctx context.Context, sel *ast.SelectorExpr) error {
 	// but the cursor might be inside TLower, so adjust the prefix
 	prefix := sel.Sel.Name
 	if c.surrounding != nil {
-		if c.surrounding.content != sel.Sel.Name {
-			if sel.Sel.Name != "_" && sel.Sel.Name != "" {
-				bug.Reportf("unexpected surrounding: %q != %q", c.surrounding.content, sel.Sel.Name)
-
+		if c.surrounding.content != sel.Sel.Name &&
+			sel.Sel.Name != "_" && sel.Sel.Name != "" {
+			// When parsego fixed the AST (e.g. fixDeferOrGoStmt), AST positions
+			// may not align with pgf.Src, so the scanned surrounding token can
+			// refer to a different token than sel.Sel (golang/go#75192). Bail out
+			// rather than completing against the wrong token and edit range.
+			if c.pgf.Fixed() {
+				return fmt.Errorf("unexpected surrounding on fixed AST: %q != %q", c.surrounding.content, sel.Sel.Name)
 			}
-			prefix = c.surrounding.Prefix()
-		} else {
-			prefix = sel.Sel.Name[:c.surrounding.cursor-c.surrounding.start]
+			bug.Reportf("unexpected surrounding: %q != %q", c.surrounding.content, sel.Sel.Name)
 		}
+		prefix = c.surrounding.Prefix()
 	}
 	c.unimported(ctx, metadata.PackageName(id.Name), prefix)
 	return nil

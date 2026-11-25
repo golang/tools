@@ -1688,13 +1688,41 @@ package main
 func main() {
 	_ = notypeinfo.(type)
 }
+-- defer.go --
+package main
+
+func f() {
+	defer func() {
+		notypeinfo.foo
+		.
+		.
+	}
+-- defertime.go --
+package main
+
+func g() {
+	defer func() {
+		time.Now
+		.
+		.
+	}
 `
 	Run(t, src, func(t *testing.T, env *Env) {
 		env.OpenFile("main.go")
+		env.OpenFile("defer.go")
+		env.OpenFile("defertime.go")
 		env.Await(env.DoneWithOpen())
+		// These used to trigger bug.Reportf ("unexpected surrounding").
 		loc := env.RegexpSearch("main.go", `notypeinfo\.\(ty()pe\)`)
-		// this used to panic.
 		env.Completion(loc)
+		loc = env.RegexpSearch("defer.go", `notypeinfo()\.foo`)
+		if got := env.Completion(loc); len(got.Items) != 0 {
+			t.Errorf("got %d completions for defer.go, want 0: %v", len(got.Items), got.Items)
+		}
+		loc = env.RegexpSearch("defertime.go", `time()\.Now`)
+		if got := env.Completion(loc); len(got.Items) != 0 {
+			t.Errorf("got %d completions for defertime.go, want 0: %v", len(got.Items), got.Items)
+		}
 	})
 }
 
