@@ -21,6 +21,7 @@ import (
 	"golang.org/x/tools/gopls/internal/cache/metadata"
 	"golang.org/x/tools/gopls/internal/file"
 	"golang.org/x/tools/gopls/internal/golang"
+	"golang.org/x/tools/gopls/internal/govet"
 	"golang.org/x/tools/gopls/internal/label"
 	"golang.org/x/tools/gopls/internal/mod"
 	"golang.org/x/tools/gopls/internal/protocol"
@@ -417,6 +418,13 @@ func (s *server) diagnose(ctx context.Context, snapshot *cache.Snapshot) (diagMa
 	// NOTE(rfindley): typeCheckSource is not accurate here.
 	// (but this will be gone soon anyway).
 	store("diagnosing templates", tmplReports, nil)
+
+	// Diagnose go.vet files.
+	vetReports, vetErr := govet.Diagnostics(ctx, snapshot, workspacePkgs)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	store("diagnosing go.vet files", vetReports, vetErr)
 
 	// If there are no workspace packages, there is nothing to diagnose and
 	// there are no orphaned files.

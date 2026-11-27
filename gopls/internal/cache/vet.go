@@ -1,0 +1,92 @@
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package cache
+
+import (
+	"context"
+
+	"golang.org/x/tools/gopls/internal/file"
+	"golang.org/x/tools/gopls/internal/label"
+	"golang.org/x/tools/gopls/internal/protocol"
+	"golang.org/x/tools/gopls/internal/util/vetfile"
+	"golang.org/x/tools/internal/event"
+)
+
+// A ParsedVetFile contains the results of parsing a go.vet file.
+type ParsedVetFile struct {
+	URI         protocol.DocumentURI
+	File        *vetfile.File
+	Mapper      *protocol.Mapper
+	ParseErrors []*Diagnostic
+}
+
+// ParseVet parses a go.vet file, using a cache.
+func (s *Snapshot) ParseVet(ctx context.Context, fh file.Handle) (*ParsedVetFile, error) {
+	uri := fh.URI()
+
+	s.mu.Lock()
+	entry, hit := s.parseVetPromises.Get(uri)
+	s.mu.Unlock()
+
+	type parseVetKey file.Identity
+	type parseVetResult struct {
+		parsed *ParsedVetFile
+		err    error
+	}
+
+	// cache miss?
+	if !hit {
+		promise, release := s.store.Promise(parseVetKey(fh.Identity()), func(ctx context.Context, _ any) any {
+			parsed, err := parseVetImpl(ctx, fh)
+			return parseVetResult{parsed, err}
+		})
+
+		entry = promise
+		s.mu.Lock()
+		s.parseVetPromises.Set(uri, entry, func(_, _ any) { release() })
+		s.mu.Unlock()
+	}
+
+	// Await result.
+	v, err := s.awaitPromise(ctx, entry)
+	if err != nil {
+		return nil, err
+	}
+	res := v.(parseVetResult)
+	return res.parsed, res.err
+}
+
+// parseVetImpl parses a go.vet file.
+func parseVetImpl(ctx context.Context, fh file.Handle) (*ParsedVetFile, error) {
+	_, done := event.Start(ctx, "cache.ParseVet", label.URI.Of(fh.URI()))
+	defer done()
+
+	content, err := fh.Content()
+	if err != nil {
+		return nil, err
+	}
+	m := protocol.NewMapper(fh.URI(), content)
+	vf := vetfile.Parse(fh.URI().Path(), content)
+	var parseErrors []*Diagnostic
+	for _, d := range vf.Diagnostics {
+		rng, err := m.OffsetRange(d.Pos.Byte, d.Pos.Byte)
+		if err != nil {
+			return nil, err
+		}
+		parseErrors = append(parseErrors, &Diagnostic{
+			URI:      fh.URI(),
+			Range:    rng,
+			Severity: protocol.SeverityError,
+			Source:   ParseError,
+			Message:  d.Message,
+		})
+	}
+	return &ParsedVetFile{
+		URI:         fh.URI(),
+		File:        vf,
+		Mapper:      m,
+		ParseErrors: parseErrors,
+	}, nil
+}

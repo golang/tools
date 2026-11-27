@@ -172,6 +172,9 @@ type Snapshot struct {
 	// The promises need not refer to only the view's go.work file.
 	parseWorkPromises *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[parseWorkResult]
 
+	// parseVetPromises keeps track of any parseVetPromises for the snapshot.
+	parseVetPromises *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[parseVetResult]
+
 	// Preserve go.mod-related promises to avoid garbage-collecting the results
 	// of various calls to the go command. The promises need not refer to only
 	// the view's go.mod file.
@@ -237,6 +240,7 @@ func (s *Snapshot) decref() {
 		s.files.destroy()
 		s.parseModPromises.Destroy()
 		s.parseWorkPromises.Destroy()
+		s.parseVetPromises.Destroy()
 		s.modTidyPromises.Destroy()
 		s.modVulnPromises.Destroy()
 		s.modWhyPromises.Destroy()
@@ -1561,6 +1565,7 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		unloadableFiles:   s.unloadableFiles.Clone(), // not cloneWithout: typing in a file doesn't necessarily make it loadable
 		parseModPromises:  cloneWithout(s.parseModPromises, changedFiles, &needsDiagnosis),
 		parseWorkPromises: cloneWithout(s.parseWorkPromises, changedFiles, &needsDiagnosis),
+		parseVetPromises:  cloneWithout(s.parseVetPromises, changedFiles, &needsDiagnosis),
 		modTidyPromises:   cloneWithout(s.modTidyPromises, changedFiles, &needsDiagnosis),
 		modWhyPromises:    cloneWithout(s.modWhyPromises, changedFiles, &needsDiagnosis),
 		modVulnPromises:   cloneWithout(s.modVulnPromises, changedFiles, &needsDiagnosis),
@@ -1741,6 +1746,12 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		// the file changed, including by creation or deletion.
 		contentChanged := func() bool {
 			return oldExists != newExists || oldExists && oldFH.Identity() != newFH.Identity()
+		}
+
+		// A go.vet file may be newly created on disk (not yet in
+		// parseVetPromises), so trigger re-diagnosis whenever one changes.
+		if fileKind(newFH) == file.Vet && contentChanged() {
+			needsDiagnosis = true
 		}
 
 		// Invalidate the previous modTidyPromise if any of the metadata has

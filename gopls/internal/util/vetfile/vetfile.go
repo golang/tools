@@ -9,6 +9,9 @@
 //
 // Copied from cmd/go/internal/vetfile (CL 866033, patchset 4) with local
 // replacements for cmd/go/internal/{cfg,str}.
+//
+// TODO(hxjiang): use metadata.PackagePath for package paths once upstream
+// changes are merged.
 package vetfile
 
 import (

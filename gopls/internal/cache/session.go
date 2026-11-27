@@ -270,6 +270,7 @@ func (s *Session) createView(ctx context.Context, def *viewDefinition) (*View, *
 		unloadableFiles:   new(persistent.Set[protocol.DocumentURI]),
 		parseModPromises:  new(persistent.Map[protocol.DocumentURI, *memoize.Promise]),
 		parseWorkPromises: new(persistent.Map[protocol.DocumentURI, *memoize.Promise]),
+		parseVetPromises:  new(persistent.Map[protocol.DocumentURI, *memoize.Promise]),
 		modTidyPromises:   new(persistent.Map[protocol.DocumentURI, *memoize.Promise]),
 		modVulnPromises:   new(persistent.Map[protocol.DocumentURI, *memoize.Promise]),
 		modWhyPromises:    new(persistent.Map[protocol.DocumentURI, *memoize.Promise]),

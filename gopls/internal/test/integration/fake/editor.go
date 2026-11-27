@@ -121,11 +121,13 @@ type EditorConfig struct {
 
 	// Map of language ID -> regexp to match, used to set the file type of new
 	// buffers. Applied as an overlay on top of the following defaults:
-	//  "go"     -> ".*\.go"
-	//  "go.mod" -> "go\.mod"
-	//  "go.sum" -> "go\.sum"
-	//  "gotmpl" -> ".*tmpl"
-	//  "go.s"   -> ".*\.s"
+	//  "go"      -> ".*\.go"
+	//  "go.mod"  -> "go\.mod"
+	//  "go.sum"  -> "go(\.work)?\.sum"
+	//  "go.work" -> "go\.work"
+	//  "gotmpl"  -> ".*tmpl"
+	//  "go.s"    -> ".*\.s"
+	//  "go.vet"  -> "go\.vet"
 	FileAssociations map[protocol.LanguageKind]string
 
 	// Settings holds user-provided configuration for the LSP server.
@@ -634,6 +636,7 @@ var defaultFileAssociations = map[protocol.LanguageKind]*regexp.Regexp{
 	"go.work": regexp.MustCompile(`^go\.work$`),
 	"gotmpl":  regexp.MustCompile(`^.*tmpl$`),
 	"go.s":    regexp.MustCompile(`\.s$`),
+	"go.vet":  regexp.MustCompile(`^go\.vet$`),
 }
 
 // languageID returns the language identifier for the path p given the user
