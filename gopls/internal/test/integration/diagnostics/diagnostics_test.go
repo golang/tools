@@ -1838,6 +1838,39 @@ func main() {
 	})
 }
 
+func TestNonExistingDir(t *testing.T) {
+	t.Parallel()
+	const mod = `
+-- go.work --
+go 1.24
+
+use (
+	.
+	./nonexistent
+)
+-- go.mod --
+module mod.com
+-- main.go --
+package main
+`
+	WithOptions(
+		Settings{
+			"subdirWatchPatterns": "on",
+		},
+	).Run(t, mod, func(t *testing.T, env *Env) {
+		env.OnceMet(
+			InitialWorkspaceLoad,
+			Diagnostics(ForFile("go.work"), WithMessage("directory ./nonexistent does not contain a module")),
+		)
+		// Gopls should read the non-existing file nonexistent/go.mod
+		// without registering a directory watch for it.
+		env.OpenFile("main.go")
+		env.AfterChange(
+			NoFileWatchMatching("/nonexistent$"),
+		)
+	})
+}
+
 // Confirms that circular imports are tested and reported.
 func TestCircularImports(t *testing.T) {
 	t.Parallel()
