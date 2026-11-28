@@ -49,8 +49,8 @@ func Parse(fset *token.FileSet, filename string, content []byte) ([]*Note, error
 	}
 
 	switch filepath.Ext(filename) {
-	case ".s":
-		// The assembler uses a custom scanner,
+	case ".s", ".vet":
+		// The assembler and go.vet files use custom scanners,
 		// but the go/scanner package is close
 		// enough: we only want the comments.
 		return parseOnlyComments(fset, filename, content)

@@ -73,8 +73,9 @@ type Decl struct {
 	Members []string // nil for an analyzer (pkg.Var); ["*"] or names for a suite (pkg.Var[...])
 	Name    string   // for a disable by name: the Analyzer.Name (Var and Members are empty)
 
-	File *File            // the declaring file, or nil for a synthesized declaration (e.g. from the -vet flag)
-	Pos  modfile.Position // position of the declaration's first token, within File
+	File   *File            // the declaring file, or nil for a synthesized declaration (e.g. from the -vet flag)
+	Pos    modfile.Position // position of the declaration's first token, within File
+	Syntax *modfile.Line    // syntax tree node, or nil for a synthesized declaration
 }
 
 // Filename returns the name of the declaring file, or "" for a
@@ -240,6 +241,7 @@ func Parse(filename string, data []byte) *File {
 		}
 		d.File = file
 		d.Pos = line.Start
+		d.Syntax = line
 		file.Decls = append(file.Decls, d)
 	}
 	for _, stmt := range f.Syntax.Stmt {

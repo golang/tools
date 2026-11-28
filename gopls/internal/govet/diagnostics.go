@@ -6,9 +6,12 @@
 package govet
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"path/filepath"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/gopls/internal/cache"
 	"golang.org/x/tools/gopls/internal/cache/metadata"
 	"golang.org/x/tools/gopls/internal/file"
@@ -80,7 +83,8 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 
 	reports := make(map[protocol.DocumentURI][]*cache.Diagnostic, len(files))
 	for uri, fh := range files {
-		diags, err := diagnoseOne(ctx, snapshot, fh)
+		isGOROOTSrc := gorootSrc != "" && uri.DirPath() == gorootSrc
+		diags, err := diagnoseOne(ctx, snapshot, fh, isGOROOTSrc)
 		if err != nil {
 			return nil, err
 		}
@@ -89,12 +93,67 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 	return reports, nil
 }
 
-func diagnoseOne(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle) ([]*cache.Diagnostic, error) {
+func diagnoseOne(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, allowGlobal bool) ([]*cache.Diagnostic, error) {
 	pv, err := snapshot.ParseVet(ctx, fh)
 	if err != nil {
 		return nil, err
 	}
-	// TODO: report path-dependent validation diagnostics (global scope,
-	// internal package visibility) and semantic diagnostics on referenced vars.
-	return pv.ParseErrors, nil
+	if len(pv.ParseErrors) > 0 {
+		return pv.ParseErrors, nil
+	}
+
+	if allowGlobal {
+		return nil, nil
+	}
+
+	var diags []*cache.Diagnostic
+	for _, d := range pv.File.Decls {
+		if d.Scope == "global" {
+			scopeIdx := 1
+			if d.Syntax.InBlock {
+				scopeIdx = 0
+			}
+			start, end, err := tokenSpan(pv.Mapper.Content, d.Syntax, scopeIdx, scopeIdx+1)
+			if err != nil {
+				return nil, err
+			}
+			rng, err := pv.Mapper.OffsetRange(start, end)
+			if err != nil {
+				return nil, err
+			}
+			diags = append(diags, &cache.Diagnostic{
+				URI:      fh.URI(),
+				Range:    rng,
+				Severity: protocol.SeverityError,
+				Source:   cache.VetFileError,
+				Message:  "enable global: the global scope is permitted only in GOROOT/src/go.vet",
+			})
+		}
+	}
+	return diags, nil
+}
+
+// tokenSpan returns the [start, end) byte offsets within content of tokens
+// [startTok, endTok) in line.
+// Precondition: 0 <= startTok < endTok <= len(line.Token).
+func tokenSpan(content []byte, line *modfile.Line, startTok, endTok int) (start, end int, err error) {
+	if !(0 <= startTok && startTok < endTok && endTok <= len(line.Token)) {
+		panic(fmt.Sprintf("tokenSpan: invalid range [%d:%d] (%d tokens)", startTok, endTok, len(line.Token)))
+	}
+	// TODO: make the eventual vetfile.ParseFile API record token
+	// positions accurately so we don't need to use tricks like this.
+	offset, lineEnd := line.Start.Byte, line.End.Byte
+	for i, tok := range line.Token[:endTok] {
+		rest := content[offset:lineEnd]
+		trimmed := bytes.TrimLeft(rest, " \t\r")
+		offset += len(rest) - len(trimmed)
+		if !bytes.HasPrefix(trimmed, []byte(tok)) {
+			return 0, 0, fmt.Errorf("token %q not found in line", tok)
+		}
+		if i == startTok {
+			start = offset
+		}
+		offset += len(tok)
+	}
+	return start, offset, nil
 }

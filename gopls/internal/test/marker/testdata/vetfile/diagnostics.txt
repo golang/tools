@@ -1,0 +1,12 @@
+This test exercises diagnostics in go.vet files.
+
+-- go.mod --
+module example.com/m
+
+go 1.24
+-- go.vet --
+enable ./... example.com/m/check.A
+enable global example.com/m/check.A //@diag("global", re`global scope is permitted only in GOROOT/src/go.vet`, exact=true)
+enable (
+	global example.com/m/check.A //@diag("global", re`global scope is permitted only in GOROOT/src/go.vet`, exact=true)
+)
