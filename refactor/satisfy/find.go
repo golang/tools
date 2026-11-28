@@ -450,7 +450,7 @@ func (f *Finder) expr(e ast.Expr) types.Type {
 		}
 
 	case *ast.ParenExpr:
-		f.expr(e.X)
+		return f.expr(e.X)
 
 	case *ast.SelectorExpr:
 		if seln, ok := f.info.Selections[e]; ok {

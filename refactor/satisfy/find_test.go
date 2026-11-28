@@ -170,6 +170,9 @@ func _[P ~struct{F I}]() {
 
 // golang/go#77625: don't panic on a method expression of an anonymous interface.
 var _ = interface{ m() }.m
+
+// golang/go#83452: don't panic on a parenthesized blank identifier.
+func _() { (_) = 1 }
 `
 	got := constraints(t, src)
 	want := []string{
