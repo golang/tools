@@ -325,15 +325,15 @@ Results are limited to 100 symbols.
 			Description: `Provides the locations of references to a (possibly qualified)
 package-level Go symbol referenced from the current file.
 
-For example, given arguments {"file": "/path/to/foo.go", "name": "Foo"},
+For example, given arguments {"file": "/path/to/foo.go", "symbol": "Foo"},
 go_symbol_references returns references to the symbol "Foo" declared
 in the current package.
 
-Similarly, given arguments {"file": "/path/to/foo.go", "name": "lib.Bar"},
+Similarly, given arguments {"file": "/path/to/foo.go", "symbol": "lib.Bar"},
 go_symbol_references returns references to the symbol "Bar" in the imported lib
 package.
 
-Finally, symbol references supporting querying fields and methods: symbol
+Finally, symbol references supports querying fields and methods: symbol
 "T.M" selects the "M" field or method of the "T" type (or value), and "lib.T.M"
 does the same for a symbol in the imported package "lib".
 `,

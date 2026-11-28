@@ -52,15 +52,15 @@ var fOo = 3
 
 -- @foo --
 Top symbol matches:
-	FOO (Function in `$WORKDIR/main.go`)
-	Foo (Constant in `$WORKDIR/a/a.go`)
-	fOo (Variable in `$WORKDIR/b/b.go`)
+	FOO (Function in `$WORKDIR/main.go:8`)
+	Foo (Constant in `$WORKDIR/a/a.go:4`)
+	fOo (Variable in `$WORKDIR/b/b.go:8`)
 -- @bar --
 Top symbol matches:
-	Bar (Constant in `$WORKDIR/a/a.go`)
-	b.Ar (Constant in `$WORKDIR/b/b.go`)
-	B.ar (Field in `$WORKDIR/a/a.go`)
+	Bar (Constant in `$WORKDIR/a/a.go:5`)
+	b.Ar (Constant in `$WORKDIR/b/b.go:5`)
+	B.ar (Field in `$WORKDIR/a/a.go:9`)
 -- @baz --
 Top symbol matches:
-	baz (Type in `$WORKDIR/main.go`)
-	b.aZ (Constant in `$WORKDIR/b/b.go`)
+	baz (Type in `$WORKDIR/main.go:10`)
+	b.aZ (Constant in `$WORKDIR/b/b.go:4`)

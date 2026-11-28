@@ -8,7 +8,7 @@ package mcp
 // returning diagnostics for the input file.
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -103,9 +103,25 @@ func (h *handler) diagnoseFile(ctx context.Context, snapshot *cache.Snapshot, ur
 }
 
 func summarizeDiagnostics(ctx context.Context, snapshot *cache.Snapshot, w *strings.Builder, diagnostics []*cache.Diagnostic, fixes map[*cache.Diagnostic]*protocol.CodeAction) error {
+	var (
+		mapperURI protocol.DocumentURI
+		mapper    *protocol.Mapper
+	)
 	for _, d := range diagnostics {
-		// LSP positions are zero-based, but compilers and editors count from one.
-		fmt.Fprintf(w, "%d:%d-%d:%d: [%s] %s\n", d.Range.Start.Line+1, d.Range.Start.Character+1, d.Range.End.Line+1, d.Range.End.Character+1, d.Severity, d.Message)
+		if d.URI != mapperURI {
+			mapperURI = d.URI
+			mapper = nil
+			if d.URI != "" {
+				fh, err := snapshot.ReadFile(ctx, d.URI)
+				if err != nil {
+					return err
+				}
+				if content, err := fh.Content(); err == nil {
+					mapper = protocol.NewMapper(d.URI, content)
+				}
+			}
+		}
+		fmt.Fprintf(w, "%s: [%s] %s\n", formatDiagnosticRange(mapper, d.Range), d.Severity, d.Message)
 
 		fix, ok := fixes[d]
 		if ok && fix.Edit != nil {
@@ -119,94 +135,141 @@ func summarizeDiagnostics(ctx context.Context, snapshot *cache.Snapshot, w *stri
 	return nil
 }
 
-// writeUnifiedDiff converts each [protocol.DocumentChange] into a separate
-// unified diff and write to the input writer.
+// formatDiagnosticRange formats r as 1-based line and UTF-8 byte column
+// numbers (matching go and gopls CLI), falling back to 1-based UTF-16
+// code-unit columns if mapper is nil or r cannot be mapped.
+func formatDiagnosticRange(mapper *protocol.Mapper, r protocol.Range) string {
+	if mapper != nil {
+		if startOff, endOff, err := mapper.RangeOffsets(r); err == nil {
+			startLine, startCol := mapper.OffsetLineCol8(startOff)
+			endLine, endCol := mapper.OffsetLineCol8(endOff)
+			return fmt.Sprintf("%d:%d-%d:%d", startLine, startCol, endLine, endCol)
+		}
+	}
+	return fmt.Sprintf("%d:%d-%d:%d", r.Start.Line+1, r.Start.Character+1, r.End.Line+1, r.End.Character+1)
+}
+
+// writeUnifiedDiff consolidates changes targeting the same file and writes
+// unified diffs to w in deterministic file order.
 //
 // All returned diffs use forward slash ('/') as the file path separator for
 // consistency, regardless of the original system's separator.
-// Multiple changes targeting the same file are not consolidated.
-//
-// TODO(hxjiang): consolidate diffs to the same file.
 func writeUnifiedDiff(ctx context.Context, snapshot *cache.Snapshot, w *strings.Builder, changes []protocol.DocumentChange) error {
+	return writeUnifiedDiffWithReader(w, changes, func(uri protocol.DocumentURI) ([]byte, error) {
+		fh, err := snapshot.ReadFile(ctx, uri)
+		if err != nil {
+			return nil, err
+		}
+		return fh.Content()
+	})
+}
+
+func writeUnifiedDiffWithReader(w *strings.Builder, changes []protocol.DocumentChange, readFile func(protocol.DocumentURI) ([]byte, error)) error {
+	type fileDiff struct {
+		oldURI protocol.DocumentURI // empty if created
+		newURI protocol.DocumentURI // empty if deleted
+		edits  []*protocol.TextDocumentEdit
+	}
+
+	var files []*fileDiff
+	byURI := make(map[protocol.DocumentURI]*fileDiff)
+
+	existing := func(uri protocol.DocumentURI) *fileDiff {
+		if f, ok := byURI[uri]; ok {
+			return f
+		}
+		f := &fileDiff{oldURI: uri, newURI: uri}
+		files = append(files, f)
+		byURI[uri] = f
+		return f
+	}
+
+	// Pass 1: consolidate per-file operations without holding file contents.
 	for _, change := range changes {
-		// The before-and-after states for the file change.
-		var (
-			oldFile, newFile       string
-			oldContent, newContent string
-		)
 		switch {
 		case change.CreateFile != nil:
-			oldFile, newFile = "/dev/null", filepath.ToSlash(change.CreateFile.URI.Path())
-			oldContent, newContent = "", ""
+			uri := change.CreateFile.URI
+			if prev, ok := byURI[uri]; ok {
+				prev.newURI = ""
+				prev.edits = nil
+			}
+			f := &fileDiff{newURI: uri}
+			files = append(files, f)
+			byURI[uri] = f
+
 		case change.DeleteFile != nil:
-			fh, err := snapshot.ReadFile(ctx, change.DeleteFile.URI)
-			if err != nil {
-				return err
-			}
-			content, err := fh.Content()
-			if err != nil {
-				return err
-			}
-			oldFile, newFile = filepath.ToSlash(change.DeleteFile.URI.Path()), "/dev/null"
-			oldContent, newContent = string(content), ""
+			uri := change.DeleteFile.URI
+			f := existing(uri)
+			f.newURI = ""
+			f.edits = nil
+			delete(byURI, uri)
+
 		case change.RenameFile != nil:
-			fh, err := snapshot.ReadFile(ctx, change.RenameFile.OldURI)
-			if err != nil {
-				return err
+			oldURI, newURI := change.RenameFile.OldURI, change.RenameFile.NewURI
+			f := existing(oldURI)
+			delete(byURI, oldURI)
+			if prev, ok := byURI[newURI]; ok {
+				prev.newURI = ""
+				prev.edits = nil
 			}
-			content, err := fh.Content()
-			if err != nil {
-				return err
-			}
-			oldFile = filepath.ToSlash(change.RenameFile.OldURI.Path())
-			newFile = filepath.ToSlash(change.RenameFile.NewURI.Path())
-			oldContent, newContent = string(content), string(content)
+			f.newURI = newURI
+			byURI[newURI] = f
+
 		case change.TextDocumentEdit != nil:
-			fh, err := snapshot.ReadFile(ctx, change.TextDocumentEdit.TextDocument.URI)
-			if err != nil {
-				return err
-			}
-
-			// Assumes gopls never return AnnotatedTextEdit.
-			sorted := protocol.AsTextEdits(change.TextDocumentEdit.Edits)
-
-			// As stated by the LSP, text edits ranges must never overlap.
-			// https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textEditArray
-			slices.SortStableFunc(sorted, func(a, b protocol.TextEdit) int {
-				return protocol.CompareRange(a.Range, b.Range)
-			})
-
-			content, err := fh.Content()
-			if err != nil {
-				return err
-			}
-
-			var newSrc bytes.Buffer
-			{
-				mapper := protocol.NewMapper(fh.URI(), content)
-
-				start := 0
-				for _, edit := range sorted {
-					l, r, err := mapper.RangeOffsets(edit.Range)
-					if err != nil {
-						return err
-					}
-
-					newSrc.Write(content[start:l])
-					newSrc.WriteString(edit.NewText)
-
-					start = r
-				}
-				newSrc.Write(content[start:])
-			}
-
-			oldFile, newFile = filepath.ToSlash(fh.URI().Path()), filepath.ToSlash(fh.URI().Path())
-			oldContent, newContent = string(content), newSrc.String()
-		default:
-			continue // this shouldn't happen
+			uri := change.TextDocumentEdit.TextDocument.URI
+			f := existing(uri)
+			f.edits = append(f.edits, change.TextDocumentEdit)
 		}
-		w.WriteString(diff.Unified(oldFile, newFile, oldContent, newContent))
-		w.WriteString("\n")
+	}
+
+	diffPath := func(uri protocol.DocumentURI) string {
+		if uri == "" {
+			return "/dev/null"
+		}
+		return filepath.ToSlash(uri.Path())
+	}
+	sortKey := func(f *fileDiff) string {
+		if f.oldURI != "" {
+			return diffPath(f.oldURI)
+		}
+		return diffPath(f.newURI)
+	}
+	slices.SortStableFunc(files, func(a, b *fileDiff) int {
+		return cmp.Compare(sortKey(a), sortKey(b))
+	})
+
+	// Pass 2: read, apply edits, and diff one file at a time.
+	for _, f := range files {
+		if f.oldURI == "" && f.newURI == "" {
+			continue // created and deleted within the same change set
+		}
+		var oldContent, curContent []byte
+		if f.oldURI != "" {
+			var err error
+			oldContent, err = readFile(f.oldURI)
+			if err != nil {
+				return err
+			}
+		}
+		if f.newURI != "" {
+			curContent = oldContent
+			for _, edit := range f.edits {
+				mapper := protocol.NewMapper(edit.TextDocument.URI, curContent)
+				var err error
+				curContent, _, err = protocol.ApplyEdits(mapper, protocol.AsTextEdits(edit.Edits))
+				if err != nil {
+					return err
+				}
+			}
+		}
+		oldPath, newPath := diffPath(f.oldURI), diffPath(f.newURI)
+		if u := diff.Unified(oldPath, newPath, string(oldContent), string(curContent)); u != "" {
+			w.WriteString(u)
+			w.WriteString("\n")
+		} else if oldPath != newPath {
+			// File created empty, deleted empty, or renamed without content edits.
+			fmt.Fprintf(w, "--- %s\n+++ %s\n\n", oldPath, newPath)
+		}
 	}
 	return nil
 }
