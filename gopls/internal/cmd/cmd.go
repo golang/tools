@@ -344,10 +344,14 @@ func (app *application) featureCommands() []command {
 		&highlight{app: app},
 		&implementation{app: app},
 		&imports{app: app},
+		// Default Limit: 100 follows gopls/doc/design/gopls-cli.md (go.dev/cl/768861).
+		&incomingCalls{CallFlags: CallFlags{app: app, Limit: 100}},
 		&inspect{app: app},
 		newRemote(app),
 		&links{app: app},
 		&moveDecl{app: app},
+		// Default Limit: 100 follows gopls/doc/design/gopls-cli.md (go.dev/cl/768861).
+		&outgoingCalls{CallFlags: CallFlags{app: app, Limit: 100}},
 		&prepareRename{app: app},
 		&references{app: app},
 		&rename{app: app},

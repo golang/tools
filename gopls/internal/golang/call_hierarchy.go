@@ -218,7 +218,7 @@ func OutgoingCalls(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle
 	var callRanges []astutil.Range
 	for n := range ast.Preorder(declNode) {
 		if call, ok := n.(*ast.CallExpr); ok {
-			callee := typeutil.Callee(pkg.TypesInfo(), call)
+			callee := typeutil.Callee(declPkg.TypesInfo(), call)
 			switch callee.(type) {
 			case *types.Func, *types.Builtin:
 				// Skip trivial builtins (e.g. len)
@@ -226,7 +226,7 @@ func OutgoingCalls(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle
 				if callee.Pkg() == nil {
 					continue
 				}
-				id := typesinternal.UsedIdent(pkg.TypesInfo(), call.Fun)
+				id := typesinternal.UsedIdent(declPkg.TypesInfo(), call.Fun)
 				callRanges = append(callRanges, astutil.RangeOf(id.Pos(), id.End()))
 			}
 		}

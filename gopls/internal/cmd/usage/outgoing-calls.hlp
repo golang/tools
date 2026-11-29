@@ -1,0 +1,25 @@
+display direct callees of a function
+
+Usage:
+  gopls [flags] outgoing-calls [outgoing-calls-flags] <target>
+
+Traces direct callees of the target function (1 level), sorted by callee
+declaration location. Each callee is printed as its declaration location
+and name, followed by indented call-site locations inside the target
+function where it is called (and optional context lines).
+
+Examples:
+	$ gopls outgoing-calls example.com/a.Foo
+	$ gopls outgoing-calls -pkg example.com/a -context=1 Foo
+
+outgoing-calls-flags:
+  -context=int
+    	number of lines of surrounding code context to print around each call site (inclusive of call line, so 1 prints just the call line)
+  -json
+    	emit output in JSON format
+  -limit=int
+    	maximum number of callers or callees to return (0 means no limit) (default 100)
+  -pkg=string
+    	scopes the query to a specific package, resolving ambiguities in versioned package paths (for example, gopkg.in/yaml.v3) or vanity domains.
+  -pos=location
+    	targets a file span. Run 'gopls help location' for accepted location syntax.
