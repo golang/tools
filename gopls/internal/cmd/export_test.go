@@ -8,11 +8,13 @@
 package cmd
 
 type (
-	DefinitionJSON = definitionJSON
-	StatsJSON      = statsJSON
-	InspectJSON    = inspectJSON
-	ReferencesJSON = referencesJSON
-	ReferenceJSON  = referenceJSON
+	DefinitionJSON     = definitionJSON
+	StatsJSON          = statsJSON
+	InspectJSON        = inspectJSON
+	ReferencesJSON     = referencesJSON
+	ReferenceJSON      = referenceJSON
+	TransformationJSON = transformationJSON
+	TextEditJSON       = textEditJSON
 )
 
 // CommandNames returns the names of all commands, including the root command.

@@ -896,12 +896,150 @@ func oldname() {}
 		res.checkExit(false)
 		res.checkStderr(`cannot rename package: module path .* same as the package path, so .* no effect`)
 	}
-	// success, func oldname (and -diff)
+	// success, func oldname (and -diff) via position shorthand
 	{
 		res := gopls(t, tree, "rename", "-diff", "a.go:2:9", "newname")
 		res.checkExit(true)
 		res.checkStdout(regexp.QuoteMeta("-func oldname() {}"))
 		res.checkStdout(regexp.QuoteMeta("+func newname() {}"))
+	}
+	// default (no write/output flags) emits unified diff instead of whole files
+	{
+		res := gopls(t, tree, "rename", "a.go:2:9", "newname")
+		res.checkExit(true)
+		res.checkStdout(regexp.QuoteMeta("-func oldname() {}"))
+		res.checkStdout(regexp.QuoteMeta("+func newname() {}"))
+		checkContent(t, filepath.Join(tree, "a.go"), "package a\nfunc oldname() {}\n")
+	}
+	// flag and argument conflict errors
+	{
+		res := gopls(t, tree, "rename", "-pos=a.go:2:9")
+		res.checkExit(false)
+		res.checkStderr("expects 1 argument")
+	}
+	{
+		res := gopls(t, tree, "rename", "-pos=a.go:2:9", "a.go:2:9", "newname")
+		res.checkExit(false)
+		res.checkStderr("cannot specify both -pos and a position argument")
+	}
+	{
+		res := gopls(t, tree, "rename", "-pkg=example.com", "a.go:2:9", "newname")
+		res.checkExit(false)
+		res.checkStderr("cannot use -pkg with a position argument")
+	}
+	{
+		res := gopls(t, tree, "rename", "-pkg=example.com", "-pos=a.go:2:9", "newname")
+		res.checkExit(false)
+		res.checkStderr("cannot use -pkg with -pos without a target symbol")
+	}
+	{
+		res := gopls(t, tree, "rename", "a.go:", "newname")
+		res.checkExit(false)
+		res.checkStderr("invalid span")
+	}
+
+	// Symbol-addressed, -pos, and -json rename across packages.
+	multi := writeTree(t, `
+-- go.mod --
+module example.com
+go 1.18
+-- a/a.go --
+package a
+
+func OldFunc() {
+	localVar := 1
+	_ = localVar
+}
+-- b/b.go --
+package b
+
+import "example.com/a"
+
+func Caller() {
+	a.OldFunc()
+}
+`)
+	aFile := filepath.Join(multi, "a", "a.go")
+	bFile := filepath.Join(multi, "b", "b.go")
+	// Note: gopls() replaces the temp dir prefix in stdout with "." on Unix
+	// (while JSON-escaped backslashes on Windows keep the full path).
+	editsFor := func(edits map[string][]cmd.TextEditJSON, suffix string) []cmd.TextEditJSON {
+		for k, v := range edits {
+			if strings.HasSuffix(filepath.ToSlash(k), suffix) {
+				return v
+			}
+		}
+		return nil
+	}
+
+	// Qualified symbol target with -json dry-run (does not modify disk).
+	{
+		res := gopls(t, multi, "rename", "-json", "example.com/a.OldFunc", "NewFunc")
+		res.checkExit(true)
+		for _, omitted := range []string{`"renames"`, `"created"`, `"deleted"`} {
+			if strings.Contains(res.stdout, omitted) {
+				t.Errorf("unexpected %s field in JSON output: %s", omitted, res.stdout)
+			}
+		}
+		var got cmd.TransformationJSON
+		if res.toJSON(&got) {
+			if got.Applied {
+				t.Errorf("got Applied=true for dry-run, want false")
+			}
+			if len(got.Edits) != 2 {
+				t.Fatalf("got edits for %d files, want 2: %+v", len(got.Edits), got.Edits)
+			}
+			aEdits := editsFor(got.Edits, "/a/a.go")
+			if len(aEdits) != 1 || aEdits[0].NewText != "NewFunc" ||
+				aEdits[0].Range.Start.Line() != 3 || aEdits[0].Range.Start.Column() != 6 || aEdits[0].Range.Start.Offset() != 16 ||
+				aEdits[0].Range.End.Line() != 3 || aEdits[0].Range.End.Column() != 13 || aEdits[0].Range.End.Offset() != 23 {
+				t.Errorf("unexpected edits for a/a.go: %+v (all: %+v)", aEdits, got.Edits)
+			}
+			bEdits := editsFor(got.Edits, "/b/b.go")
+			if len(bEdits) != 1 || bEdits[0].NewText != "NewFunc" ||
+				bEdits[0].Range.Start.Line() != 6 || bEdits[0].Range.Start.Column() != 4 ||
+				bEdits[0].Range.End.Line() != 6 || bEdits[0].Range.End.Column() != 11 {
+				t.Errorf("unexpected edits for b/b.go: %+v (all: %+v)", bEdits, got.Edits)
+			}
+		}
+		checkContent(t, aFile, "package a\n\nfunc OldFunc() {\n\tlocalVar := 1\n\t_ = localVar\n}\n")
+	}
+
+	// -pkg scoped target with -diff.
+	{
+		res := gopls(t, multi, "rename", "-diff", "-pkg=example.com/a", "OldFunc", "NewFunc")
+		res.checkExit(true)
+		res.checkStdout(regexp.QuoteMeta("-func OldFunc() {"))
+		res.checkStdout(regexp.QuoteMeta("+func NewFunc() {"))
+		res.checkStdout(regexp.QuoteMeta("-\ta.OldFunc()"))
+		res.checkStdout(regexp.QuoteMeta("+\ta.NewFunc()"))
+	}
+
+	// 1-arg -pos point targeting a local variable with -diff.
+	{
+		res := gopls(t, multi, "rename", "-diff", "-pos=a/a.go:4:2", "renamedLocal")
+		res.checkExit(true)
+		res.checkStdout(regexp.QuoteMeta("-\tlocalVar := 1"))
+		res.checkStdout(regexp.QuoteMeta("+\trenamedLocal := 1"))
+		res.checkStdout(regexp.QuoteMeta("-\t_ = localVar"))
+		res.checkStdout(regexp.QuoteMeta("+\t_ = renamedLocal"))
+	}
+
+	// -pos file scope with symbol target, -w, and -json (writes to disk, pure JSON stdout).
+	{
+		res := gopls(t, multi, "rename", "-w", "-d", "-json", "-pos=a/a.go", "OldFunc", "NewFunc")
+		res.checkExit(true)
+		var got cmd.TransformationJSON
+		if res.toJSON(&got) {
+			if !got.Applied {
+				t.Errorf("got Applied=false with -w, want true")
+			}
+			if len(got.Edits) != 2 {
+				t.Fatalf("got edits for %d files, want 2: %+v", len(got.Edits), got.Edits)
+			}
+		}
+		checkContent(t, aFile, "package a\n\nfunc NewFunc() {\n\tlocalVar := 1\n\t_ = localVar\n}\n")
+		checkContent(t, bFile, "package b\n\nimport \"example.com/a\"\n\nfunc Caller() {\n\ta.NewFunc()\n}\n")
 	}
 }
 

@@ -1,19 +1,36 @@
 rename selected identifier
 
 Usage:
-  gopls [flags] rename [rename-flags] <position> <name>
+  gopls [flags] rename [rename-flags] [<target>] <new-name>
 
-Example:
+Renames a symbol across the workspace.
 
-	$ # 1-based location (:line:column or :#position) of the thing to change
+The target may be specified by symbol name (resolved via -pkg / -pos), by a
+coordinate with -pos (omitting <target>), or by a file:line:col / file:#offset
+position shorthand as <target>.
+
+By default, unified diffs of the changes are printed to stdout (same as -diff).
+To specify other output formats, use -list or -json. To directly apply the
+changes to the workspace, use -write.
+
+Examples:
+	$ gopls rename -w example.com/a.OldName NewName
+	$ gopls rename -w -pkg example.com/a OldName NewName
+	$ gopls rename -w -pos helper/helper.go:8:6 Foo
 	$ gopls rename helper/helper.go:8:6 Foo
 	$ gopls rename helper/helper.go:#53 Foo
 
 rename-flags:
   -d,-diff
     	display diffs instead of edited file content
+  -json
+    	emit output in JSON format
   -l,-list
     	display names of edited files
+  -pkg=string
+    	scopes the query to a specific package, resolving ambiguities in versioned package paths (for example, gopkg.in/yaml.v3) or vanity domains.
+  -pos=location
+    	targets a file span. Run 'gopls help location' for accepted location syntax.
   -preserve
     	with -write, make copies of original files
   -w,-write
