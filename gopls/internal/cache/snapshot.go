@@ -678,18 +678,13 @@ func (snapshot *Snapshot) NarrowestMetadataForFile(ctx context.Context, uri prot
 //
 // If no package metadata is found, it returns an error wrapping
 // [ErrNoPackageMetadata].
-//
-// TODO(hxjiang): add WidestMetadataForPath if callers ever need the in-package
-// test variant when non-test files also exist.
 func (s *Snapshot) NarrowestMetadataForPath(ctx context.Context, pkgPath PackagePath) (*metadata.Package, error) {
 	meta, err := s.LoadMetadataGraph(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, mp := range meta.ForPackagePath[pkgPath] {
-		if !mp.IsIntermediateTestVariant() {
-			return mp, nil
-		}
+	if mp := meta.NarrowestForPath(pkgPath); mp != nil {
+		return mp, nil
 	}
 	return nil, fmt.Errorf("%w for package path %s", ErrNoPackageMetadata, pkgPath)
 }

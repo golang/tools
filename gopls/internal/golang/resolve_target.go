@@ -186,8 +186,8 @@ func resolvePkgPath(ctx context.Context, snapshot *cache.Snapshot, uri protocol.
 		return nil, fmt.Errorf("package not found: %s", pkgPath)
 	}
 	// 2. A package path.
-	if mps := graph.ForPackagePath[PackagePath(pkgPath)]; len(mps) > 0 {
-		return typecheckedPkgs(ctx, snapshot, mps)
+	if mp := graph.WidestForPath(PackagePath(pkgPath)); mp != nil {
+		return typecheckedPkgs(ctx, snapshot, []*metadata.Package{mp})
 	}
 	// 3. The name of a package in the directory of uri.
 	if mps := packagesNamed(graph, uriDir(uri), PackageName(pkgPath)); len(mps) > 0 {
@@ -195,8 +195,8 @@ func resolvePkgPath(ctx context.Context, snapshot *cache.Snapshot, uri protocol.
 	}
 	// 4. A package path relative to the directory of uri, then to its module.
 	for _, base := range relativeBases(ctx, snapshot, uri) {
-		if mps := graph.ForPackagePath[PackagePath(path.Join(base, pkgPath))]; len(mps) > 0 {
-			return typecheckedPkgs(ctx, snapshot, mps)
+		if mp := graph.WidestForPath(PackagePath(path.Join(base, pkgPath))); mp != nil {
+			return typecheckedPkgs(ctx, snapshot, []*metadata.Package{mp})
 		}
 	}
 	// 5. Fallback to a subdirectory relative to uri (covers package-less

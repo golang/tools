@@ -266,19 +266,16 @@ func builtinDecl(ctx context.Context, snapshot *cache.Snapshot, obj types.Object
 	if obj.Pkg() == types.Unsafe {
 		// package "unsafe":
 		// parse $GOROOT/src/unsafe/unsafe.go
-		var unsafe *metadata.Package
-		if mps := snapshot.MetadataGraph().ForPackagePath[metadata.PackagePath("unsafe")]; len(mps) > 0 {
-			unsafe = mps[0]
-		}
-		if unsafe == nil {
+		mp := snapshot.MetadataGraph().NarrowestForPath("unsafe")
+		if mp == nil {
 			// If the type checker somehow resolved 'unsafe', we must have metadata
 			// for it.
 			return nil, nil, bug.Errorf("no metadata for package 'unsafe'")
 		}
-		if len(unsafe.GoFiles) == 0 {
+		if len(mp.GoFiles) == 0 {
 			return nil, nil, bug.Errorf("no files for package 'unsafe'")
 		}
-		uri := unsafe.GoFiles[0]
+		uri := mp.GoFiles[0]
 		fh, err := snapshot.ReadFile(ctx, uri)
 		if err != nil {
 			return nil, nil, err

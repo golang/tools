@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"golang.org/x/tools/gopls/internal/cache"
-	"golang.org/x/tools/gopls/internal/cache/metadata"
 	"golang.org/x/tools/gopls/internal/cache/parsego"
 	"golang.org/x/tools/gopls/internal/protocol"
 )
@@ -110,24 +109,13 @@ func findLinkname(ctx context.Context, snapshot *cache.Snapshot, pkgPath Package
 	// Typically the linkname refers to a forward dependency
 	// or a reverse dependency, but in general it may refer
 	// to any package that is linked with this one.
-	var pkgMeta *metadata.Package
-	metas, err := snapshot.AllMetadata(ctx)
+	mp, err := snapshot.NarrowestMetadataForPath(ctx, pkgPath)
 	if err != nil {
 		return nil, nil, token.NoPos, err
 	}
-	metadata.RemoveIntermediateTestVariants(&metas)
-	for _, meta := range metas {
-		if meta.PkgPath == pkgPath {
-			pkgMeta = meta
-			break
-		}
-	}
-	if pkgMeta == nil {
-		return nil, nil, token.NoPos, fmt.Errorf("cannot find package %q", pkgPath)
-	}
 
 	// When found, type check the desired package (snapshot.TypeCheck in TypecheckFull mode),
-	pkgs, err := snapshot.TypeCheck(ctx, pkgMeta.ID)
+	pkgs, err := snapshot.TypeCheck(ctx, mp.ID)
 	if err != nil {
 		return nil, nil, token.NoPos, err
 	}

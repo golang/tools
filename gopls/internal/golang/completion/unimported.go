@@ -143,12 +143,11 @@ func (c *completer) explicitPkgName(ctx context.Context, pkgname metadata.Packag
 
 // see if this path contains a usable import with explicit package name
 func (c *completer) tryPath(ctx context.Context, path metadata.PackagePath, pkgname, prefix string) bool {
-	packages := c.snapshot.MetadataGraph().ForPackagePath
-	ids := []metadata.PackageID{}
-	for _, pkg := range packages[path] { // could there ever be more than one?
-		ids = append(ids, pkg.ID) // pkg.ID. ID: "math/rand" but Name: "rand"
+	mp := c.snapshot.MetadataGraph().NarrowestForPath(path)
+	if mp == nil || mp.ForTest != "" {
+		return false
 	}
-	items := c.pkgIDmatches(ctx, ids, metadata.PackageName(pkgname), prefix)
+	items := c.pkgIDmatches(ctx, []metadata.PackageID{mp.ID}, metadata.PackageName(pkgname), prefix)
 	return c.scoreList(items)
 }
 

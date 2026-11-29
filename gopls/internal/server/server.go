@@ -368,16 +368,15 @@ func (s *server) initWeb() (*web, error) {
 
 		// Find package by path.
 		pkgPath := metadata.PackagePath(req.URL.Path)
-		mps := snapshot.MetadataGraph().ForPackagePath[pkgPath]
-		if len(mps) == 0 {
+		mp := snapshot.MetadataGraph().NarrowestForPath(pkgPath)
+		if mp == nil {
 			// TODO(adonovan): what should we do for external test packages?
 			http.Error(w, "package not found", http.StatusNotFound)
 			return
 		}
-		found := mps[0]
 
 		// Type-check the package and render its documentation.
-		pkgs, err := snapshot.TypeCheck(req.Context(), found.ID)
+		pkgs, err := snapshot.TypeCheck(req.Context(), mp.ID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

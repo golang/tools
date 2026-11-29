@@ -44,6 +44,30 @@ func (g *Graph) Metadata(id PackageID) *Package {
 	return g.Packages[id]
 }
 
+// NarrowestForPath returns metadata for the narrowest package (the one with
+// the fewest files) with the given package path, or nil if none is found.
+// The result may be a test variant, but never an intermediate test variant.
+func (g *Graph) NarrowestForPath(pkgPath PackagePath) *Package {
+	for _, mp := range g.ForPackagePath[pkgPath] {
+		if !mp.IsIntermediateTestVariant() {
+			return mp
+		}
+	}
+	return nil
+}
+
+// WidestForPath returns metadata for the widest package (the one with the
+// most files) with the given package path, or nil if none is found.
+// The result may be a test variant, but never an intermediate test variant.
+func (g *Graph) WidestForPath(pkgPath PackagePath) *Package {
+	for _, mp := range slices.Backward(g.ForPackagePath[pkgPath]) {
+		if !mp.IsIntermediateTestVariant() {
+			return mp
+		}
+	}
+	return nil
+}
+
 // Update creates a new Graph containing the result of applying the given
 // updates to the receiver, though the receiver is not itself mutated. As a
 // special case, if updates is empty, Update just returns the receiver.
