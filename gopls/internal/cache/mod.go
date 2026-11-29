@@ -270,6 +270,17 @@ See https://github.com/golang/go/issues/39164 for more detail on this issue.`,
 			SuggestedFixes: []SuggestedFix{SuggestedFixFromCommand(cmd, protocol.QuickFix)},
 		}, nil
 
+	case strings.Contains(goCmdError, "updates to go.mod needed"):
+		tidyCmd := command.NewTidyCommand("Run go mod tidy", command.URIArgs{URIs: s.View().ModFiles()})
+		return &Diagnostic{
+			URI:            pm.URI,
+			Range:          loc.Range,
+			Severity:       protocol.SeverityError,
+			Source:         ListError,
+			Message:        `go.mod needs updating. Please run "go mod tidy" or apply the quick fix.`,
+			SuggestedFixes: []SuggestedFix{SuggestedFixFromCommand(tidyCmd, protocol.QuickFix)},
+		}, nil
+
 	case strings.Contains(goCmdError, "updates to go.sum needed"), strings.Contains(goCmdError, "missing go.sum entry"):
 		var args []protocol.DocumentURI
 		args = append(args, s.View().ModFiles()...)
