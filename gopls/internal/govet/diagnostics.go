@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 
 	"golang.org/x/mod/modfile"
@@ -18,7 +19,6 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/util/pathutil"
 	"golang.org/x/tools/gopls/internal/util/vetfile"
-	"golang.org/x/tools/internal/collection/set"
 	"golang.org/x/tools/internal/event"
 )
 
@@ -30,8 +30,8 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 
 	// Collect candidate directories that may contain go.vet files relevant to
 	// workspace packages (package dirs and their ancestors up to the module
-	// root or GOROOT/src).
-	dirs := make(set.Set[string])
+	// root or GOROOT/src), along with each directory's import path.
+	dirPaths := make(map[string]string)
 
 	var gorootSrc string
 	if goroot := snapshot.View().Folder().Env.GOROOT; goroot != "" {
@@ -56,13 +56,11 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 			modPath = mp.Module.Path
 		}
 		inGOROOT := mp.Module == nil && gorootSrc != "" && pathutil.InDir(gorootSrc, dir)
-		for dir := range vetfile.Dirs(dir, string(pkgPath), modPath, inGOROOT, gorootSrc) {
-			dirs.Insert(dir)
-		}
+		maps.Insert(dirPaths, vetfile.Dirs(dir, string(pkgPath), modPath, inGOROOT, gorootSrc))
 	}
 
 	files := make(map[protocol.DocumentURI]file.Handle)
-	for dir := range dirs {
+	for dir := range dirPaths {
 		uri := protocol.URIFromPath(filepath.Join(dir, vetfile.Name))
 		fh, err := snapshot.ReadFile(ctx, uri)
 		if err != nil {
@@ -75,6 +73,8 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 	}
 
 	// Also include any open go.vet overlays.
+	// TODO(hxjiang): some open go.vet overlays belong to the workspace even
+	// without .go files beneath them; populate dirPaths for them as well.
 	for _, fh := range snapshot.Overlays() {
 		if snapshot.FileKind(fh) == file.Vet {
 			files[fh.URI()] = fh
@@ -83,8 +83,11 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 
 	reports := make(map[protocol.DocumentURI][]*cache.Diagnostic, len(files))
 	for uri, fh := range files {
-		isGOROOTSrc := gorootSrc != "" && uri.DirPath() == gorootSrc
-		diags, err := diagnoseOne(ctx, snapshot, fh, isGOROOTSrc)
+		dir := uri.DirPath()
+		dirPath, inWorkspace := dirPaths[dir]
+		fromStd := gorootSrc != "" && pathutil.InDir(gorootSrc, dir)
+		isGOROOTSrc := gorootSrc != "" && dir == gorootSrc
+		diags, err := diagnoseOne(ctx, snapshot, fh, dirPath, inWorkspace, fromStd, isGOROOTSrc)
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +96,7 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 	return reports, nil
 }
 
-func diagnoseOne(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, allowGlobal bool) ([]*cache.Diagnostic, error) {
+func diagnoseOne(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, dirPath string, inWorkspace, fromStd, allowGlobal bool) ([]*cache.Diagnostic, error) {
 	pv, err := snapshot.ParseVet(ctx, fh)
 	if err != nil {
 		return nil, err
@@ -102,33 +105,57 @@ func diagnoseOne(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, 
 		return pv.ParseErrors, nil
 	}
 
-	if allowGlobal {
-		return nil, nil
-	}
-
 	var diags []*cache.Diagnostic
+	addDiag := func(start, end int, msg string) error {
+		rng, err := pv.Mapper.OffsetRange(start, end)
+		if err != nil {
+			return err
+		}
+		diags = append(diags, &cache.Diagnostic{
+			URI:      fh.URI(),
+			Range:    rng,
+			Severity: protocol.SeverityError,
+			Source:   cache.VetFileError,
+			Message:  msg,
+		})
+		return nil
+	}
 	for _, d := range pv.File.Decls {
-		if d.Scope == "global" {
-			scopeIdx := 1
-			if d.Syntax.InBlock {
-				scopeIdx = 0
-			}
+		scopeIdx := 1
+		if d.Syntax.InBlock {
+			scopeIdx = 0
+		}
+		if d.Scope == "global" && !allowGlobal {
 			start, end, err := tokenSpan(pv.Mapper.Content, d.Syntax, scopeIdx, scopeIdx+1)
 			if err != nil {
 				return nil, err
 			}
-			rng, err := pv.Mapper.OffsetRange(start, end)
+			if err := addDiag(start, end, "enable global: the global scope is permitted only in GOROOT/src/go.vet"); err != nil {
+				return nil, err
+			}
+		}
+		if !inWorkspace {
+			continue // no known dirPath; skip workspace-dependent checks
+		}
+		if d.Name != "" {
+			continue // disable by analyzer name (resolved at runtime, no Go symbol)
+		}
+		refIdx := scopeIdx + 1
+		if !vetfile.Visible(dirPath, fromStd, d.Var.PkgPath) {
+			start, _, err := tokenSpan(pv.Mapper.Content, d.Syntax, refIdx, refIdx+1)
 			if err != nil {
 				return nil, err
 			}
-			diags = append(diags, &cache.Diagnostic{
-				URI:      fh.URI(),
-				Range:    rng,
-				Severity: protocol.SeverityError,
-				Source:   cache.VetFileError,
-				Message:  "enable global: the global scope is permitted only in GOROOT/src/go.vet",
-			})
+			if err := addDiag(start, start+len(d.Var.PkgPath), fmt.Sprintf("%s %s: use of internal package %s not allowed", d.Verb(), d.Ref(), d.Var.PkgPath)); err != nil {
+				return nil, err
+			}
+			continue
 		}
+		// TODO(hxjiang): check that the referenced package is importable and
+		// that the referenced analyzer variable exists with the expected type;
+		// skip silently if the package cannot be resolved.
+		// TODO(hxjiang): load external analyzer packages on demand when their
+		// module is required in go.mod.
 	}
 	return diags, nil
 }
