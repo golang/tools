@@ -8,6 +8,7 @@ package govet
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -151,11 +152,33 @@ func diagnoseOne(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, 
 			}
 			continue
 		}
-		// TODO(hxjiang): check that the referenced package is importable and
-		// that the referenced analyzer variable exists with the expected type;
-		// skip silently if the package cannot be resolved.
 		// TODO(hxjiang): load external analyzer packages on demand when their
 		// module is required in go.mod.
+		mp, err := snapshot.NarrowestMetadataForPath(ctx, metadata.PackagePath(d.Var.PkgPath))
+		if err != nil {
+			if errors.Is(err, cache.ErrNoPackageMetadata) {
+				// TODO(hxjiang): report a diagnostic when the referenced
+				// package cannot be found once go.vet files are enabled by
+				// default (no longer behind GOEXPERIMENT=vetfiles).
+				continue
+			}
+			return nil, err
+		}
+		if mp.ForTest != "" {
+			continue // test-only package; skip silently
+		}
+		if mp.Name == "main" {
+			start, _, err := tokenSpan(pv.Mapper.Content, d.Syntax, refIdx, refIdx+1)
+			if err != nil {
+				return nil, err
+			}
+			if err := addDiag(start, start+len(d.Var.PkgPath), fmt.Sprintf("%s %s: package %s is a program, not an importable package", d.Verb(), d.Ref(), d.Var.PkgPath)); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		// TODO(hxjiang): check that the referenced variable exists in the
+		// package and has the expected analyzer or suite type.
 	}
 	return diags, nil
 }

@@ -142,14 +142,11 @@ func lookupType(ctx context.Context, snapshot *cache.Snapshot, name string) (typ
 	if !token.IsIdentifier(symName) {
 		return nil, fmt.Errorf("invalid type name: %q", symName)
 	}
-	mps, ok := snapshot.MetadataGraph().ForPackagePath[metadata.PackagePath(pkgPath)]
-	if !ok {
-		return nil, fmt.Errorf("package %q is not in the workspace", pkgPath)
+	mp, err := snapshot.NarrowestMetadataForPath(ctx, PackagePath(pkgPath))
+	if err != nil {
+		return nil, err
 	}
-	if len(mps) == 0 {
-		return nil, fmt.Errorf("no package metadata for package %q", pkgPath)
-	}
-	pkgs, err := snapshot.TypeCheck(ctx, mps[0].ID)
+	pkgs, err := snapshot.TypeCheck(ctx, mp.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -179,19 +176,6 @@ func ImplementInterface(ctx context.Context, snapshot *cache.Snapshot, loc proto
 	pkg, pgf, err := NarrowestPackageForFile(ctx, snapshot, loc.URI)
 	if err != nil {
 		return nil, err
-	}
-
-	metadataPkgForPath := func(pkgPath string) (*metadata.Package, error) {
-		mps, ok := snapshot.MetadataGraph().ForPackagePath[metadata.PackagePath(pkgPath)]
-		if !ok {
-			return nil, fmt.Errorf("package %q is not in the workspace", pkgPath)
-		}
-
-		if len(mps) == 0 {
-			return nil, fmt.Errorf("no package metadata for package %q", pkgPath)
-		}
-
-		return mps[0], nil
 	}
 
 	var (
@@ -231,7 +215,7 @@ func ImplementInterface(ctx context.Context, snapshot *cache.Snapshot, loc proto
 		named = t
 		namedPkgPath := t.Obj().Pkg().Path()
 
-		namedPkg, err = metadataPkgForPath(namedPkgPath)
+		namedPkg, err = snapshot.NarrowestMetadataForPath(ctx, PackagePath(namedPkgPath))
 		if err != nil {
 			return nil, err
 		}
@@ -255,7 +239,7 @@ func ImplementInterface(ctx context.Context, snapshot *cache.Snapshot, loc proto
 	}
 	dependingOnX := snapshot.MetadataGraph().ReverseReflexiveTransitiveClosure(namedPkg.ID)
 	for p, method := range extraPackages {
-		mp, err := metadataPkgForPath(p.Path())
+		mp, err := snapshot.NarrowestMetadataForPath(ctx, PackagePath(p.Path()))
 		if err != nil {
 			return nil, err
 		}

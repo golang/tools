@@ -6,12 +6,24 @@ module example.com/m
 go 1.24
 -- go.vet --
 enable ./... example.com/m/internal/check.A
+enable ./... example.com/m/testonly.A
+enable ./... example.com/unloaded/check.X
 enable global example.com/m/check.A //@diag("global", re`global scope is permitted only in GOROOT/src/go.vet`, exact=true)
+enable global example.com/m/cmd.A //@diag("global", re`global scope is permitted only in GOROOT/src/go.vet`, exact=true), diag("example.com/m/cmd", re`package example.com/m/cmd is a program, not an importable package`, exact=true)
 enable (
 	global example.com/m/check.A //@diag("global", re`global scope is permitted only in GOROOT/src/go.vet`, exact=true)
+	. example.com/m/cmd.A //@diag("example.com/m/cmd", re`package example.com/m/cmd is a program, not an importable package`, exact=true)
 )
 disable . example.com/other/internal/check.B //@diag("example.com/other/internal/check", re`use of internal package example.com/other/internal/check not allowed`, exact=true)
 disable . "other"
+-- internal/check/check.go --
+package check
+-- testonly/testonly_test.go --
+package main
+-- cmd/main.go --
+package main
+
+func main() {}
 -- a/go.vet --
 enable . example.com/m/internal/check.A
 enable . example.com/m/b/internal/check.C //@diag("example.com/m/b/internal/check", re`use of internal package example.com/m/b/internal/check not allowed`, exact=true)

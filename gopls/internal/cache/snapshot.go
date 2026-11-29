@@ -651,18 +651,47 @@ func (s *Snapshot) Tests(ctx context.Context, ids ...PackageID) ([]*testfuncs.In
 	return indexes, s.forEachPackage(ctx, ids, pre, post)
 }
 
+// ErrNoPackageMetadata is wrapped by errors returned when no loaded package
+// metadata is found for a file or package path.
+var ErrNoPackageMetadata = errors.New("no package metadata")
+
 // NarrowestMetadataForFile returns metadata for the narrowest package
 // (the one with the fewest files) that encloses the specified file.
 // The result may be a test variant, but never an intermediate test variant.
+//
+// If no package metadata is found, it returns an error wrapping
+// [ErrNoPackageMetadata].
 func (snapshot *Snapshot) NarrowestMetadataForFile(ctx context.Context, uri protocol.DocumentURI) (*metadata.Package, error) {
 	mps, err := snapshot.MetadataForFile(ctx, uri, true)
 	if err != nil {
 		return nil, err
 	}
 	if len(mps) == 0 {
-		return nil, fmt.Errorf("no package metadata for file %s", uri)
+		return nil, fmt.Errorf("%w for file %s", ErrNoPackageMetadata, uri)
 	}
 	return mps[0], nil
+}
+
+// NarrowestMetadataForPath returns metadata for the narrowest loaded package
+// (the one with the fewest files) with the given package path.
+// The result may be a test variant, but never an intermediate test variant.
+//
+// If no package metadata is found, it returns an error wrapping
+// [ErrNoPackageMetadata].
+//
+// TODO(hxjiang): add WidestMetadataForPath if callers ever need the in-package
+// test variant when non-test files also exist.
+func (s *Snapshot) NarrowestMetadataForPath(ctx context.Context, pkgPath PackagePath) (*metadata.Package, error) {
+	meta, err := s.LoadMetadataGraph(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, mp := range meta.ForPackagePath[pkgPath] {
+		if !mp.IsIntermediateTestVariant() {
+			return mp, nil
+		}
+	}
+	return nil, fmt.Errorf("%w for package path %s", ErrNoPackageMetadata, pkgPath)
 }
 
 // MetadataForFile returns a new slice containing metadata for each
