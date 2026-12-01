@@ -241,7 +241,8 @@ func stringscut(pass *analysis.Pass) (any, error) {
 			// If s has another type, such as "type Line []byte", then
 			// replacing s[:i] by before would change the type of the
 			// expression (golang/go#83247).
-			if !isContains && !types.Identical(info.TypeOf(s), obj.Type().(*types.Signature).Params().At(0).Type()) {
+			sig := obj.Type().(*types.Signature) // can't fail: obj is a function such as strings.Index
+			if !isContains && !types.Identical(info.TypeOf(s), sig.Params().At(0).Type()) {
 				continue
 			}
 
