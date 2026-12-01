@@ -7,6 +7,8 @@ package misc
 import (
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+	"golang.org/x/tools/gopls/internal/protocol"
 	. "golang.org/x/tools/gopls/internal/test/integration"
 )
 
@@ -214,5 +216,56 @@ func TestDeprecatedSettings(t *testing.T) {
 			ShownMessage("allowModfileModifications"),
 			ShownMessage("allowImplicitNetworkAccess"),
 		)
+	})
+}
+
+// Test that changing the configuration of a workspace folder that has more
+// than one view does not create a duplicate view (golang/go#83514).
+func TestChangeConfigurationMultipleViews(t *testing.T) {
+	const files = `
+-- go.mod --
+module a.com
+
+go 1.18
+-- a.go --
+package a
+-- sub/go.mod --
+module b.com
+
+go 1.18
+-- sub/b.go --
+package b
+`
+	Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("a.go")
+		env.OpenFile("sub/b.go")
+		env.AfterChange()
+
+		roots := func() []protocol.DocumentURI {
+			var roots []protocol.DocumentURI
+			for _, v := range env.Views() {
+				roots = append(roots, v.Root)
+			}
+			return roots
+		}
+		want := []protocol.DocumentURI{
+			env.Sandbox.Workdir.URI("."),
+			env.Sandbox.Workdir.URI("sub"),
+		}
+		if diff := cmp.Diff(want, roots()); diff != "" {
+			t.Fatalf("view roots before configuration change (-want +got):\n%s", diff)
+		}
+
+		cfg := env.Editor.Config()
+		cfg.Settings = map[string]any{
+			"analyses": map[string]any{
+				"unusedparams": false,
+			},
+		}
+		env.ChangeConfiguration(cfg)
+		env.AfterChange()
+		if diff := cmp.Diff(want, roots()); diff != "" {
+			t.Errorf("view roots after configuration change (-want +got):\n%s", diff)
+		}
 	})
 }
