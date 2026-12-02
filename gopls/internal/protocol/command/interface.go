@@ -373,7 +373,7 @@ type Interface interface {
 	// ImplementInterface: Add methods to a type to implement an interface.
 	ImplementInterface(context.Context, ImplementInterfaceArgs, *protocol.InteractiveParams) (Action, error)
 
-	// MoveDeclaration: Move a declaration to a different file.
+	// MoveDeclaration: Move declarations to a different file.
 	MoveDeclaration(context.Context, MoveDeclarationArgs, *protocol.InteractiveParams) (Action, error)
 
 	// DragonSlayer: Slay the dragon

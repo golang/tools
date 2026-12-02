@@ -39,7 +39,7 @@ import (
 )
 
 var (
-	// MoveDeclarationFileQuestion asks for the destination file for a moved declaration,
+	// MoveDeclarationFileQuestion asks for the destination file for the moved declaration(s),
 	// preferring the client's native file picker and falling back to a plain string input.
 	MoveDeclarationFileQuestion = formQuestion[string, protocol.DocumentURI]{
 		ID:          "file",
@@ -93,9 +93,10 @@ type moveDest struct {
 // MoveDeclaration moves the declarations selected by locs, along with the
 // declarations that must move with them, to the file destURI. Each location
 // selects one or more declarations (see [moveDeclTargets]), all of which must
-// be in the package of srcFH, though not necessarily in the same file.
+// belong to one package (the narrowest one containing all their files,
+// which may be a test variant), though not necessarily to the same file.
 //
-// TODO(mkalil): Find a way to notify users which additional declarations will need to be moved.
+// TODO(mkalil): Should we return/display the additional declarations moved?
 func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.Handle, destURI protocol.DocumentURI, locs []protocol.Location) ([]protocol.DocumentChange, protocol.Location, error) {
 	for _, loc := range locs {
 		if loc.URI == destURI {
@@ -771,8 +772,8 @@ func usesIota(info *types.Info, decl *ast.GenDecl) ([]types.Object, bool) {
 }
 
 // computeMovingSet determines the set of objects that must move with the
-// targetObj in order to produce valid code.
-// Starting from targetObj, it adds, recursively:
+// targets in order to produce valid code.
+// Starting from the targets, it adds, recursively:
 //   - each dependency of a moving symbol that is not visible from the
 //     destination file. In a same-package move, every symbol is visible,
 //     except that a non-test destination file cannot see symbols declared in
