@@ -211,6 +211,7 @@ func initAnalyzers() (res []*Analyzer) {
 		{analyzer: modernize.AppendClippedAnalyzer, nonDefault: true, severity: protocol.SeverityHint}, // not nil-preserving
 		{analyzer: modernize.BLoopAnalyzer, severity: protocol.SeverityHint},                           // may skew benchmark results, see golang/go#74967
 		{analyzer: modernize.FmtAppendfAnalyzer, severity: protocol.SeverityHint},                      // makes code less clear, see golang/go#77581
+		{analyzer: modernize.OmitZeroAnalyzer, severity: protocol.SeverityHint},                        // other packages may read the omitempty tag, see golang/go#83236
 		{analyzer: modernize.SlicesDeleteAnalyzer, nonDefault: true, severity: protocol.SeverityHint},  // not nil-preserving
 
 		// type-error analyzers
