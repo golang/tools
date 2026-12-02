@@ -1421,3 +1421,29 @@ package b
 	mt.assertScanFinds("example.com/b", "b")
 	mt.assertModuleFoundInDir("rsc.io/sampler", "sampler", `/vendor/`)
 }
+
+// TestClearModuleInfoAfterError checks that ClearModuleInfo clears a cached
+// resolver error so a subsequent GetResolver succeeds once go.mod is fixed
+// (golang/go#83370).
+func TestClearModuleInfoAfterError(t *testing.T) {
+	const goodMod = "module example.com/p\n\ngo 1.24\n"
+	mt := setup(t, nil, "-- go.mod --\n"+goodMod+"-- p.go --\npackage p\n", "")
+	defer mt.cleanup()
+
+	modFile := filepath.Join(mt.env.WorkingDir, "go.mod")
+	if err := os.WriteFile(modFile, []byte(goodMod+"\nrequire (\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mt.env.ClearModuleInfo()
+	if _, err := mt.env.GetResolver(); err == nil {
+		t.Fatal("GetResolver succeeded with invalid go.mod, want error")
+	}
+
+	if err := os.WriteFile(modFile, []byte(goodMod), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mt.env.ClearModuleInfo()
+	if _, err := mt.env.GetResolver(); err != nil {
+		t.Fatalf("GetResolver failed after fixing go.mod and calling ClearModuleInfo: %v", err)
+	}
+}
