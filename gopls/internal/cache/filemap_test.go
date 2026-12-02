@@ -5,6 +5,7 @@
 package cache
 
 import (
+	"os"
 	"path/filepath"
 	"sort"
 	"testing"
@@ -19,10 +20,15 @@ func TestFileMap(t *testing.T) {
 		set = iota
 		del
 	)
+	const (
+		onDisk = iota
+		inOverlay
+		missing
+	)
 	type op struct {
-		op      int // set or remove
-		path    string
-		overlay bool
+		op   int // set or del
+		path string
+		kind int // onDisk, inOverlay, or missing (for set)
 	}
 	tests := []struct {
 		label        string
@@ -33,24 +39,33 @@ func TestFileMap(t *testing.T) {
 	}{
 		{"empty", nil, nil, nil, nil},
 		{"singleton", []op{
-			{set, "/a/b", false},
+			{set, "/a/b", onDisk},
 		}, []string{"/a/b"}, nil, []string{"/", "/a"}},
 		{"overlay", []op{
-			{set, "/a/b", true},
+			{set, "/a/b", inOverlay},
 		}, []string{"/a/b"}, []string{"/a/b"}, []string{"/", "/a"}},
 		{"replace overlay", []op{
-			{set, "/a/b", true},
-			{set, "/a/b", false},
+			{set, "/a/b", inOverlay},
+			{set, "/a/b", onDisk},
 		}, []string{"/a/b"}, nil, []string{"/", "/a"}},
 		{"multi dir", []op{
-			{set, "/a/b", false},
-			{set, "/c/d", false},
+			{set, "/a/b", onDisk},
+			{set, "/c/d", onDisk},
 		}, []string{"/a/b", "/c/d"}, nil, []string{"/", "/a", "/c"}},
 		{"empty dir", []op{
-			{set, "/a/b", false},
-			{set, "/c/d", false},
-			{del, "/a/b", false},
+			{set, "/a/b", onDisk},
+			{set, "/c/d", onDisk},
+			{op: del, path: "/a/b"},
 		}, []string{"/c/d"}, nil, []string{"/", "/c"}},
+		{"nonexistent", []op{
+			{set, "/a/b", missing},
+		}, []string{"/a/b"}, nil, nil},
+		{"delete existing leaves nonexistent", []op{
+			{set, "/a/b", onDisk},
+			{set, "/a/missing", missing},
+			{set, "/c/d", onDisk},
+			{op: del, path: "/a/b"},
+		}, []string{"/a/missing", "/c/d"}, nil, []string{"/", "/c"}},
 	}
 
 	// Normalize paths for windows compatibility.
@@ -71,10 +86,13 @@ func TestFileMap(t *testing.T) {
 				switch op.op {
 				case set:
 					var fh file.Handle
-					if op.overlay {
-						fh = &overlay{uri: uri}
-					} else {
+					switch op.kind {
+					case onDisk:
 						fh = &diskFile{uri: uri}
+					case inOverlay:
+						fh = &overlay{uri: uri}
+					case missing:
+						fh = &diskFile{uri: uri, err: os.ErrNotExist}
 					}
 					m.set(uri, fh)
 				case del:

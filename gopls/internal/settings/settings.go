@@ -18,6 +18,7 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol/semtok"
 	"golang.org/x/tools/gopls/internal/telemetry"
 	"golang.org/x/tools/gopls/internal/util/frob"
+	"golang.org/x/tools/internal/collection/set"
 )
 
 // An Annotation is a category of Go compiler optimization diagnostic.
@@ -116,10 +117,10 @@ type ClientOptions struct {
 	ShowDocumentSupported                      bool
 	// SupportedWorkDoneProgressFormats specifies the formats supported by the
 	// client for handling workdone progress metadata.
-	SupportedWorkDoneProgressFormats map[WorkDoneProgressStyle]bool
+	SupportedWorkDoneProgressFormats set.Set[WorkDoneProgressStyle]
 	// SupportedInteractiveInputTypes specifies the interactive types supported
 	// by the client.
-	SupportedInteractiveInputTypes map[protocol.FormFieldKind]bool
+	SupportedInteractiveInputTypes set.Set[protocol.FormFieldKind]
 }
 
 // ServerOptions holds LSP-specific configuration that is provided by the
@@ -127,7 +128,7 @@ type ClientOptions struct {
 //
 // ServerOptions must be comparable with reflect.DeepEqual.
 type ServerOptions struct {
-	SupportedCodeActions map[file.Kind]map[protocol.CodeActionKind]bool
+	SupportedCodeActions map[file.Kind]set.Set[protocol.CodeActionKind]
 	SupportedCommands    []string
 }
 
@@ -234,7 +235,9 @@ type UIOptions struct {
 
 	// SemanticTokens determines whether gopls will return a
 	// SemanticTokensProvider at initialization, or respond
-	// to requests for semantic tokens.
+	// to requests for semantic tokens. This applies to Go files
+	// and to template files whose extensions are configured by
+	// templateExtensions.
 	//
 	// This setting being `false` won't necessary disable the client's calls
 	// for semantic tokens. If you want that, it would need to be configured in
@@ -542,7 +545,8 @@ type DiagnosticOptions struct {
 	// DiagnosticsDelay controls the amount of time that gopls waits
 	// after the most recent file modification before computing deep diagnostics.
 	// Simple diagnostics (parsing and type-checking) are always run immediately
-	// on recently modified packages.
+	// on recently modified packages. When a file is opened (not modified),
+	// this delay is capped at 30ms.
 	//
 	// This option must be set to a valid duration string, for example `"250ms"`.
 	DiagnosticsDelay time.Duration `status:"advanced"`
@@ -813,6 +817,12 @@ type InternalOptions struct {
 	// This option applies only during initialization.
 	ShowBugReports bool
 
+	// WatchedFileDelay controls the amount of time that gopls waits to debounce
+	// bursts of workspace/didChangeWatchedFiles notifications.
+	//
+	// A value of 0 disables debouncing, processing changes immediately.
+	WatchedFileDelay time.Duration
+
 	// SubdirWatchPatterns configures the file watching glob patterns registered
 	// by gopls.
 	//
@@ -1019,7 +1029,7 @@ func (o *Options) Set(value any) (applied []CounterPath, errs []error) {
 	switch value := value.(type) {
 	case nil:
 	case map[string]any:
-		seen := make(map[string]struct{})
+		seen := make(set.Set[string])
 		for name, value := range value {
 			// Use only the last segment of a dotted name such as
 			// ui.navigation.symbolMatcher. The other segments
@@ -1029,10 +1039,9 @@ func (o *Options) Set(value any) (applied []CounterPath, errs []error) {
 			split := strings.Split(name, ".")
 			name = split[len(split)-1]
 
-			if _, ok := seen[name]; ok {
+			if !seen.Insert(name) {
 				errs = append(errs, fmt.Errorf("duplicate value for %s", name))
 			}
-			seen[name] = struct{}{}
 
 			paths, err := o.setOne(name, value)
 			if err != nil {
@@ -1118,18 +1127,18 @@ func (o *Options) ForClientCapabilities(clientInfo *protocol.ClientInfo, caps pr
 	// Client experimental capabilities.
 	if experimental, ok := caps.Experimental.(map[string]any); ok {
 		if formats, ok := experimental["progressMessageStyles"].([]any); ok {
-			o.SupportedWorkDoneProgressFormats = make(map[WorkDoneProgressStyle]bool, len(formats))
+			o.SupportedWorkDoneProgressFormats = make(set.Set[WorkDoneProgressStyle], len(formats))
 			for _, f := range formats {
-				o.SupportedWorkDoneProgressFormats[WorkDoneProgressStyle(f.(string))] = true
+				o.SupportedWorkDoneProgressFormats.Insert(WorkDoneProgressStyle(f.(string)))
 			}
 		}
 
 		if interactiveCap, ok := experimental["interactiveResolve"].(map[string]any); ok {
 			if inputTypes, ok := interactiveCap["inputTypes"].([]any); ok {
-				o.SupportedInteractiveInputTypes = make(map[protocol.FormFieldKind]bool, len(inputTypes))
+				o.SupportedInteractiveInputTypes = make(set.Set[protocol.FormFieldKind], len(inputTypes))
 				for _, t := range inputTypes {
 					if s, ok := t.(string); ok {
-						o.SupportedInteractiveInputTypes[protocol.FormFieldKind(s)] = true
+						o.SupportedInteractiveInputTypes.Insert(protocol.FormFieldKind(s))
 					}
 				}
 			}
@@ -1514,6 +1523,9 @@ func (o *Options) setOne(name string, value any) (applied []CounterPath, _ error
 
 	case "experimentalTemplateSupport":
 		return nil, deprecatedError("")
+
+	case "watchedFileDelay":
+		return nil, setDuration(&o.WatchedFileDelay, value)
 
 	case "experimentalWatchedFileDelay":
 		return nil, deprecatedError("")

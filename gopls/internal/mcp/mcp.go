@@ -22,6 +22,7 @@ import (
 	"golang.org/x/tools/gopls/internal/file"
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/settings"
+	"golang.org/x/tools/internal/collection/set"
 	"golang.org/x/tools/internal/moremaps"
 )
 
@@ -372,8 +373,8 @@ func (h *handler) snapshot() (*cache.Snapshot, func(), error) {
 //
 // This helps avoid stale packages, but is not a substitute for real file
 // watching, as it misses things like files being added to a package.
-func (h *handler) fileOf(ctx context.Context, file string) (file.Handle, *cache.Snapshot, func(), error) {
-	uri := protocol.URIFromPath(file)
+func (h *handler) fileOf(ctx context.Context, filePath string) (file.Handle, *cache.Snapshot, func(), error) {
+	uri := protocol.URIFromPath(filePath)
 	fh, snapshot, release, err := h.session.FileOf(ctx, uri)
 	if err != nil {
 		return nil, nil, nil, err
@@ -394,9 +395,8 @@ func (h *handler) fileOf(ctx context.Context, file string) (file.Handle, *cache.
 	release() // snapshot is not latest
 
 	// We detect changed files: process them before getting the snapshot.
-	if err := h.lspServer.DidChangeWatchedFiles(ctx, &protocol.DidChangeWatchedFilesParams{
-		Changes: fileEvents,
-	}); err != nil {
+	mods := file.EventsToModifications(fileEvents)
+	if _, err := h.session.DidModifyFiles(ctx, mods); err != nil {
 		return nil, nil, nil, err
 	}
 	return h.session.FileOf(ctx, uri)
@@ -413,13 +413,12 @@ func (h *handler) fileOf(ctx context.Context, file string) (file.Handle, *cache.
 func checkForFileChanges(ctx context.Context, snapshot *cache.Snapshot, id metadata.PackageID) ([]protocol.FileEvent, error) {
 	var events []protocol.FileEvent
 
-	seen := make(map[metadata.PackageID]struct{})
+	seen := make(set.Set[metadata.PackageID])
 	var checkPkg func(id metadata.PackageID) error
 	checkPkg = func(id metadata.PackageID) error {
-		if _, ok := seen[id]; ok {
+		if !seen.Insert(id) {
 			return nil
 		}
-		seen[id] = struct{}{}
 
 		mp := snapshot.Metadata(id)
 		for _, uri := range mp.CompiledGoFiles {

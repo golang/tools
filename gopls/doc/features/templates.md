@@ -27,6 +27,11 @@ mapping:
 },
 ```
 
+Gopls provides semantic tokens for template files, but this support is
+disabled by default. To enable it, set `semanticTokens` to `true` in
+your gopls configuration. In VS Code, use the `ui.semanticTokens`
+setting; other clients should use `semanticTokens`. This setting
+applies to both Go and template files.
 
 ## Features
 In template files, template support works inside
@@ -43,9 +48,4 @@ it is presented as a diagnostic. (Missing functions do not produce errors.)
 + **Completions**: gopls will attempt to suggest completions inside templates.
 
 TODO: also
-+ Hover
-+ SemanticTokens
-+ Symbol search
-+ DocumentHighlight
-
-
++ Symbol (workspace symbol search)

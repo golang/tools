@@ -1075,6 +1075,59 @@ example.com v1.2.3/go.mod h1:Y2Rc5rVWjWur0h3pd9aEvK5Pof8YKDANh9gHA2Maujo=
 	})
 }
 
+func TestModUpdateQuickFix(t *testing.T) {
+	const files = `
+-- go.mod --
+module example.com/root
+
+go 1.22
+-- root.go --
+package root
+-- sub/go.mod --
+module example.com/root/sub
+
+go 1.21
+
+require example.com/root v0.0.0
+
+replace example.com/root => ../
+-- sub/main.go --
+package main
+
+import _ "example.com/root"
+`
+	RunMultiple{
+		{"default", WithOptions(WorkspaceFolders("sub"))},
+		{"nested", WithOptions()},
+	}.Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("sub/go.mod")
+		d := &protocol.PublishDiagnosticsParams{}
+		env.AfterChange(
+			Diagnostics(
+				env.AtRegexp("sub/go.mod", `module example.com/root/sub`),
+				WithMessage("go.mod needs updating"),
+			),
+			ReadDiagnostics("sub/go.mod", d),
+		)
+		env.ApplyQuickFixes("sub/go.mod", d.Diagnostics)
+		const want = `module example.com/root/sub
+
+go 1.22
+
+require example.com/root v0.0.0
+
+replace example.com/root => ../
+`
+		if got := env.BufferText("sub/go.mod"); got != want {
+			t.Fatalf("unexpected sub/go.mod contents:\n%s", compare.Text(want, got))
+		}
+		env.SaveBuffer("sub/go.mod")
+		env.AfterChange(
+			NoDiagnostics(ForFile("sub/go.mod")),
+		)
+	})
+}
+
 func TestDownloadDeps(t *testing.T) {
 	const proxy = `
 -- example.com@v1.2.3/go.mod --

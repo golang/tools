@@ -212,7 +212,9 @@ Default: `{"generate":true,"regenerate_cgo":true,"run_govulncheck":true,"tidy":t
 
 semanticTokens determines whether gopls will return a
 SemanticTokensProvider at initialization, or respond
-to requests for semantic tokens.
+to requests for semantic tokens. This applies to Go files
+and to template files whose extensions are configured by
+templateExtensions.
 
 This setting being `false` won't necessary disable the client's calls
 for semantic tokens. If you want that, it would need to be configured in
@@ -225,7 +227,7 @@ token calls to the LSP server:
 }
 ```
 
-Default: `false`.
+Default: `true`.
 
 <a id='noSemanticString'></a>
 ### `noSemanticString bool`
@@ -453,7 +455,8 @@ Default: `"Prompt"`.
 diagnosticsDelay controls the amount of time that gopls waits
 after the most recent file modification before computing deep diagnostics.
 Simple diagnostics (parsing and type-checking) are always run immediately
-on recently modified packages.
+on recently modified packages. When a file is opened (not modified),
+this delay is capped at 30ms.
 
 This option must be set to a valid duration string, for example `"250ms"`.
 

@@ -864,6 +864,24 @@ func main() {
 // and trigger re-diagnosis even if invalidating the tidy result did not.
 func TestModTidyUnsavedReplacedGoMod(t *testing.T) {
 	t.Parallel()
+	testModTidyUnsavedReplacedGoMod(t)
+}
+
+// TestModTidyUnsavedReplacedGoMod_StaleDiagnosis is a regression test
+// for golang/go#82162, in which the diagnosis of a view's stale snapshot
+// completed in the window between the session cloning the snapshot and
+// the server cancelling the diagnosis, causing the server to forget
+// that the view needed to be diagnosed again.
+//
+// The SlowDidModifyFilesEnvvar test knob widens that window, making the
+// race (formerly a rare flake of TestModTidyUnsavedReplacedGoMod)
+// reliably reproducible.
+func TestModTidyUnsavedReplacedGoMod_StaleDiagnosis(t *testing.T) {
+	t.Parallel()
+	testModTidyUnsavedReplacedGoMod(t, EnvVars{server.SlowDidModifyFilesEnvvar: "1"})
+}
+
+func testModTidyUnsavedReplacedGoMod(t *testing.T, opts ...RunOption) {
 	const files = `
 -- go.mod --
 module mod.com
@@ -907,7 +925,7 @@ go 1.14
 -- b/b.go --
 package b
 `
-	Run(t, files, func(t *testing.T, env *Env) {
+	WithOptions(opts...).Run(t, files, func(t *testing.T, env *Env) {
 		// Module a requires b, so the main module's
 		// requirement on b is redundant.
 		env.OpenFile("go.mod")
@@ -1820,6 +1838,39 @@ func main() {
 	})
 }
 
+func TestNonExistingDir(t *testing.T) {
+	t.Parallel()
+	const mod = `
+-- go.work --
+go 1.24
+
+use (
+	.
+	./nonexistent
+)
+-- go.mod --
+module mod.com
+-- main.go --
+package main
+`
+	WithOptions(
+		Settings{
+			"subdirWatchPatterns": "on",
+		},
+	).Run(t, mod, func(t *testing.T, env *Env) {
+		env.OnceMet(
+			InitialWorkspaceLoad,
+			Diagnostics(ForFile("go.work"), WithMessage("directory ./nonexistent does not contain a module")),
+		)
+		// Gopls should read the non-existing file nonexistent/go.mod
+		// without registering a directory watch for it.
+		env.OpenFile("main.go")
+		env.AfterChange(
+			NoFileWatchMatching("/nonexistent$"),
+		)
+	})
+}
+
 // Confirms that circular imports are tested and reported.
 func TestCircularImports(t *testing.T) {
 	t.Parallel()
@@ -2481,5 +2532,34 @@ func _() {}
 			t.Fatal(err)
 		}
 		env.Await(NoErrorLogs())
+	})
+}
+
+func TestDiagnosticsDelayOnOpen(t *testing.T) {
+	const files = `
+-- go.mod --
+module mod.com
+
+go 1.21
+-- a.go --
+package a
+
+import "fmt"
+
+func f() {
+	fmt.Printf("%d", "wrong")
+}
+`
+	// Use a very large diagnosticsDelay to verify that opening a file caps the
+	// delay before running Phase 2 analysis diagnostics (such as printf).
+	WithOptions(
+		Settings{
+			"diagnosticsDelay": "1h",
+		},
+	).Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("a.go")
+		env.AfterChange(
+			Diagnostics(env.AtRegexp("a.go", "%d"), WithMessage("format %d")),
+		)
 	})
 }

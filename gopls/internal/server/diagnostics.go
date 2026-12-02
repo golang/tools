@@ -21,12 +21,14 @@ import (
 	"golang.org/x/tools/gopls/internal/cache/metadata"
 	"golang.org/x/tools/gopls/internal/file"
 	"golang.org/x/tools/gopls/internal/golang"
+	"golang.org/x/tools/gopls/internal/govet"
 	"golang.org/x/tools/gopls/internal/label"
 	"golang.org/x/tools/gopls/internal/mod"
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/settings"
 	"golang.org/x/tools/gopls/internal/template"
 	"golang.org/x/tools/gopls/internal/work"
+	"golang.org/x/tools/internal/collection/set"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/event/keys"
 	"golang.org/x/tools/internal/jsonrpc2"
@@ -102,7 +104,7 @@ type viewDiagnostics struct {
 
 // common types; for brevity
 type (
-	viewSet = map[*cache.View]unit
+	viewSet = set.Set[*cache.View]
 	diagMap = map[protocol.DocumentURI][]*cache.Diagnostic
 )
 
@@ -153,16 +155,24 @@ func (s *server) diagnoseChangedViews(ctx context.Context, modID uint64, lastCha
 		go func(snapshot *cache.Snapshot, uris []protocol.DocumentURI) {
 			defer release()
 			defer wg.Done()
-			s.diagnoseSnapshot(ctx, snapshot, uris, snapshot.Options().DiagnosticsDelay)
+			delay := diagnosticsDelay(snapshot.Options().DiagnosticsDelay, cause)
+			s.diagnoseSnapshot(ctx, snapshot, uris, delay)
 			s.modificationMu.Lock()
 
-			// Only remove v from s.viewsToDiagnose if the context is not cancelled.
-			// This ensures that the snapshot was not cloned before its state was
-			// fully evaluated, and therefore avoids missing a change that was
+			// Only remove v from s.viewsToDiagnose if neither the
+			// context nor the snapshot is cancelled. This ensures that
+			// the snapshot was not cloned before its state was fully
+			// evaluated, and therefore avoids missing a change that was
 			// irrelevant to an incomplete snapshot.
 			//
+			// It is not sufficient to check ctx alone: the session
+			// clones (and cancels) the snapshot in DidModifyFiles
+			// before the server cancels ctx in needsDiagnosis, and a
+			// diagnosis of the stale snapshot may complete in between
+			// (golang/go#82162).
+			//
 			// See the documentation for s.viewsToDiagnose for details.
-			if ctx.Err() == nil && s.viewsToDiagnose[v] <= modID {
+			if ctx.Err() == nil && snapshot.BackgroundContext().Err() == nil && s.viewsToDiagnose[v] <= modID {
 				delete(s.viewsToDiagnose, v)
 			}
 			s.modificationMu.Unlock()
@@ -181,6 +191,20 @@ func (s *server) diagnoseChangedViews(ctx context.Context, modID uint64, lastCha
 			event.Error(ctx, "warning: while diagnosing orphaned files", err)
 		}
 	}
+}
+
+// maxDidOpenDiagnosticsDelay bounds the debounce delay before running full
+// diagnostics after a didOpen notification. Unlike typing (FromDidChange),
+// opening a file does not benefit from a long typing debounce, while a small
+// cap still lets subsequent didOpen notifications cancel the pending Phase 2
+// pass (via needsDiagnosis) when an editor restores multiple tabs at startup.
+const maxDidOpenDiagnosticsDelay = 30 * time.Millisecond
+
+func diagnosticsDelay(configured time.Duration, cause ModificationSource) time.Duration {
+	if cause == FromDidOpen {
+		return min(configured, maxDidOpenDiagnosticsDelay)
+	}
+	return configured
 }
 
 // diagnoseSnapshot computes and publishes diagnostics for the given snapshot.
@@ -410,6 +434,13 @@ func (s *server) diagnose(ctx context.Context, snapshot *cache.Snapshot) (diagMa
 	// (but this will be gone soon anyway).
 	store("diagnosing templates", tmplReports, nil)
 
+	// Diagnose go.vet files.
+	vetReports, vetErr := govet.Diagnostics(ctx, snapshot, workspacePkgs)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	store("diagnosing go.vet files", vetReports, vetErr)
+
 	// If there are no workspace packages, there is nothing to diagnose and
 	// there are no orphaned files.
 	if len(workspacePkgs) == 0 {
@@ -553,15 +584,14 @@ func (s *server) compilerOptDetailsDiagnostics(ctx context.Context, snapshot *ca
 	// Consider that these points, in combination with the note below about
 	// races, suggest that compiler optimization details should be tracked on the Snapshot.
 	diagnostics := make(diagMap)
-	seenDirs := make(map[protocol.DocumentURI]bool)
+	seenDirs := make(set.Set[protocol.DocumentURI])
 	for _, mp := range toDiagnose {
 		if len(mp.CompiledGoFiles) == 0 {
 			continue
 		}
 		dir := mp.CompiledGoFiles[0].Dir()
 		if snapshot.WantCompilerOptDetails(dir) {
-			if !seenDirs[dir] {
-				seenDirs[dir] = true
+			if seenDirs.Insert(dir) {
 
 				perFileDiags, err := golang.CompilerOptDetails(ctx, snapshot, dir)
 				if err != nil {
@@ -660,7 +690,7 @@ func (s *server) updateDiagnostics(ctx context.Context, snapshot *cache.Snapshot
 	// s.session.Views() and updateDiagnostics.
 	viewMap := make(viewSet)
 	for _, v := range s.session.Views() {
-		viewMap[v] = unit{}
+		viewMap.Insert(v)
 	}
 
 	// updateAndPublish updates diagnostics for a file, checking both the latest
@@ -695,14 +725,14 @@ func (s *server) updateDiagnostics(ctx context.Context, snapshot *cache.Snapshot
 		return s.publishFileDiagnosticsLocked(ctx, viewMap, uri, current.version, f)
 	}
 
-	seen := make(map[protocol.DocumentURI]bool)
+	seen := make(set.Set[protocol.DocumentURI])
 	for uri, diags := range diagnostics {
 		f, ok := s.diagnostics[uri]
 		if !ok {
 			f = new(fileDiagnostics)
 			s.diagnostics[uri] = f
 		}
-		seen[uri] = true
+		seen.Insert(uri)
 		if err := updateAndPublish(uri, f, diags); err != nil {
 			if ctx.Err() != nil {
 				return
@@ -718,7 +748,7 @@ func (s *server) updateDiagnostics(ctx context.Context, snapshot *cache.Snapshot
 	// future.
 	if final {
 		for uri, f := range s.diagnostics {
-			if !seen[uri] {
+			if !seen.Contains(uri) {
 				if err := updateAndPublish(uri, f, nil); err != nil {
 					if ctx.Err() != nil {
 						return
@@ -737,7 +767,7 @@ func (s *server) updateOrphanedFileDiagnostics(ctx context.Context, modID uint64
 	views := s.session.Views()
 	viewSet := make(viewSet)
 	for _, v := range views {
-		viewSet[v] = unit{}
+		viewSet.Insert(v)
 	}
 
 	s.diagnosticsMu.Lock()
@@ -808,7 +838,7 @@ func (s *server) publishFileDiagnosticsLocked(ctx context.Context, views viewSet
 
 	var allViews []*cache.View
 	for view, viewDiags := range f.byView {
-		if _, ok := views[view]; !ok {
+		if !views.Contains(view) {
 			delete(f.byView, view) // view no longer exists
 			continue
 		}
