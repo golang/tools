@@ -29,11 +29,10 @@ func References(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, p
 	ctx, done := event.Start(ctx, "goasm.References")
 	defer done()
 
-	mps, err := snapshot.MetadataForFile(ctx, fh.URI(), false)
+	mps, err := snapshot.MetadataForFile(ctx, fh.URI(), true)
 	if err != nil {
 		return nil, err
 	}
-	metadata.RemoveIntermediateTestVariants(&mps)
 	if len(mps) == 0 {
 		return nil, fmt.Errorf("no package metadata for file %s", fh.URI())
 	}
