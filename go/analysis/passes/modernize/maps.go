@@ -163,46 +163,48 @@ func mapsloop(pass *analysis.Pass) (any, error) {
 		// Report diagnostic, and suggest fix.
 		rng := curRange.Node()
 		prefix, importEdits := refactor.AddImport(info, file, "maps", "maps", funcName, rng.Pos())
+		// The fix replaces the text on both sides of the range
+		// operand x and leaves x itself alone, so that comments
+		// within x stay next to the code they describe
+		// (golang/go#83534). Comments in the deleted text are
+		// moved before the new statement.
 		var (
-			newText    []byte
-			start, end token.Pos
+			start  token.Pos // start of the deleted text before x
+			before string    // new text before x
 		)
 		if mrhs != nil {
 			// Replace assignment and loop with expression.
 			//
 			//   m = make(...)
-			//   for k, v := range x { /* comments */ m[k] = v }
+			//   for k, v := range f(/* in x */) { /* in body */ m[k] = v }
 			//
 			//   ->
 			//
-			//   /* comments */
-			//   m = maps.Collect(x)
+			//   /* in body */
+			//   m = maps.Collect(f(/* in x */))
 			curPrev, _ := curRange.PrevSibling()
-			start, end = curPrev.Node().Pos(), rng.End()
-			newText = fmt.Appendf(nil, "%s%s %s %s%s(%s)",
-				allComments(file, start, end),
+			start = curPrev.Node().Pos()
+			before = fmt.Sprintf("%s %s %s%s(",
 				astutil.Format(pass.Fset, m),
 				mAssign.String(),
 				prefix,
-				funcName,
-				astutil.Format(pass.Fset, x))
+				funcName)
 		} else {
 			// Replace loop with call statement.
 			//
-			//   for k, v := range x { /* comments */ m[k] = v }
+			//   for k, v := range f(/* in x */) { /* in body */ m[k] = v }
 			//
 			//   ->
 			//
-			//   /* comments */
-			//   maps.Copy(m, x)
-			start, end = rng.Pos(), rng.End()
-			newText = fmt.Appendf(nil, "%s%s%s(%s, %s)",
-				allComments(file, start, end),
+			//   /* in body */
+			//   maps.Copy(m, f(/* in x */))
+			start = rng.Pos()
+			before = fmt.Sprintf("%s%s(%s, ",
 				prefix,
 				funcName,
-				astutil.Format(pass.Fset, m),
-				astutil.Format(pass.Fset, x))
+				astutil.Format(pass.Fset, m))
 		}
+		comments := allComments(file, start, x.Pos()) + allComments(file, x.End(), rng.End())
 		pass.Report(analysis.Diagnostic{
 			Pos:     assign.Lhs[0].Pos(),
 			End:     assign.Lhs[0].End(),
@@ -211,8 +213,12 @@ func mapsloop(pass *analysis.Pass) (any, error) {
 				Message: "Replace m[k]=v loop with maps." + funcName,
 				TextEdits: append(importEdits, []analysis.TextEdit{{
 					Pos:     start,
-					End:     end,
-					NewText: newText,
+					End:     x.Pos(),
+					NewText: []byte(comments + before),
+				}, {
+					Pos:     x.End(),
+					End:     rng.End(),
+					NewText: []byte(")"),
 				}}...),
 			}},
 		})
