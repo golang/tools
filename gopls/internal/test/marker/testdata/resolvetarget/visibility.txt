@@ -18,10 +18,28 @@ type Secret struct {
 	Exposed int //@target(Secret_Exposed, "mod.test/visibility/a", "Exposed", "Exposed")
 }
 
-func (Secret) hiddenMethod() {}
+func (Secret) hiddenMethod() {} //@target(Secret_hiddenMethod, "mod.test/visibility/a", "hiddenMethod", "hiddenMethod")
+
+// Also test top level unexported symbols.
+type unexp struct {
+	hidden  int //@target(unexp_hidden, "mod.test/visibility/a", "hidden", "hidden")
+}
+
+func (unexp) hiddenMethod() {} //@target(unexp_hiddenMethod, "mod.test/visibility/a", "hiddenMethod", "hiddenMethod")
 
 // Searching package a: a's own unexported names are visible.
 //@resolvetarget("Secret.hidden", "mod.test/visibility/a", Secret_hidden)
+//@resolvetarget("a.Secret.hiddenMethod", "", Secret_hiddenMethod)
+//@resolvetarget("a.unexp.hidden", "", unexp_hidden)
+//@resolvetarget("a.unexp.hiddenMethod", "", unexp_hiddenMethod)
+
+-- q/ --
+
+// Accessing the unexported names directly from outside of their package works.
+//@resolvetarget("a.Secret.hidden", "", Secret_hidden)
+//@resolvetarget("a.Secret.hiddenMethod", "", Secret_hiddenMethod)
+//@resolvetarget("a.unexp.hidden", "", unexp_hidden)
+//@resolvetarget("a.unexp.hiddenMethod", "", unexp_hiddenMethod)
 
 -- b/b.go --
 package b
@@ -49,4 +67,3 @@ type Embeds struct{ a.Secret }
 type Defined a.Secret
 
 //@resolvetarget("Defined.hidden", "mod.test/visibility/b", err="Defined has no field or method hidden")
-
