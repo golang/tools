@@ -176,12 +176,12 @@ func mapsloop(pass *analysis.Pass) (any, error) {
 			// Replace assignment and loop with expression.
 			//
 			//   m = make(...)
-			//   for k, v := range x { /* comments */ m[k] = v }
+			//   for k, v := range f(/* in x */) { /* in body */ m[k] = v }
 			//
 			//   ->
 			//
-			//   /* comments */
-			//   m = maps.Collect(x)
+			//   /* in body */
+			//   m = maps.Collect(f(/* in x */))
 			curPrev, _ := curRange.PrevSibling()
 			start = curPrev.Node().Pos()
 			before = fmt.Sprintf("%s %s %s%s(",
@@ -192,12 +192,12 @@ func mapsloop(pass *analysis.Pass) (any, error) {
 		} else {
 			// Replace loop with call statement.
 			//
-			//   for k, v := range x { /* comments */ m[k] = v }
+			//   for k, v := range f(/* in x */) { /* in body */ m[k] = v }
 			//
 			//   ->
 			//
-			//   /* comments */
-			//   maps.Copy(m, x)
+			//   /* in body */
+			//   maps.Copy(m, f(/* in x */))
 			start = rng.Pos()
 			before = fmt.Sprintf("%s%s(%s, ",
 				prefix,
