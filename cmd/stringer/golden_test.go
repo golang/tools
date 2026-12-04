@@ -73,10 +73,10 @@ const _Day_name = "MondayTuesdayWednesdayThursdayFridaySaturdaySunday"
 var _Day_index = [...]uint8{0, 6, 13, 22, 30, 36, 44, 50}
 
 func (i Day) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_Day_index)-1 {
+	if i < 0 || i > 6 {
 		return "Day(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := int64(i) - 0
 	return _Day_name[_Day_index[idx]:_Day_index[idx+1]]
 }
 `
@@ -107,10 +107,10 @@ const _Number_name = "OneTwoThree"
 var _Number_index = [...]uint8{0, 3, 6, 11}
 
 func (i Number) String() string {
-	idx := int(i) - 1
-	if i < 1 || idx >= len(_Number_index)-1 {
+	if i < 1 || i > 3 {
 		return "Number(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := int64(i) - 1
 	return _Number_name[_Number_index[idx]:_Number_index[idx+1]]
 }
 `
@@ -197,10 +197,10 @@ const _Num_name = "m_2m_1m0m1m2"
 var _Num_index = [...]uint8{0, 3, 6, 8, 10, 12}
 
 func (i Num) String() string {
-	idx := int(i) - -2
-	if i < -2 || idx >= len(_Num_index)-1 {
+	if i < -2 || i > 2 {
 		return "Num(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := int64(i) - -2
 	return _Num_name[_Num_index[idx]:_Num_index[idx+1]]
 }
 `
@@ -399,10 +399,10 @@ const _Type_name = "IntStringFloatRuneByteStructSlice"
 var _Type_index = [...]uint8{0, 3, 9, 14, 18, 22, 28, 33}
 
 func (i Type) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_Type_index)-1 {
+	if i < 0 || i > 6 {
 		return "Type(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := int64(i) - 0
 	return _Type_name[_Type_index[idx]:_Type_index[idx+1]]
 }
 `
@@ -444,10 +444,10 @@ const _Token_name = "&|+-Ident.SingleBeforeinlineinline general"
 var _Token_index = [...]uint8{0, 1, 2, 3, 4, 9, 10, 22, 28, 42}
 
 func (i Token) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_Token_index)-1 {
+	if i < 0 || i > 8 {
 		return "Token(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := int64(i) - 0
 	return _Token_name[_Token_index[idx]:_Token_index[idx+1]]
 }
 `
@@ -980,10 +980,10 @@ const _Overflow8_name = "O_128O_127O_126O_125O_124O_123O_122O_121O_120O_119O_118
 var _Overflow8_index = [...]uint16{0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 149, 153, 157, 161, 165, 169, 173, 177, 181, 185, 189, 193, 197, 201, 205, 209, 213, 217, 221, 225, 229, 233, 237, 241, 245, 249, 253, 257, 261, 265, 269, 273, 277, 281, 285, 289, 293, 297, 301, 305, 309, 313, 317, 321, 325, 329, 333, 337, 341, 345, 349, 353, 357, 361, 365, 369, 373, 377, 381, 385, 389, 393, 397, 401, 405, 409, 413, 417, 421, 425, 429, 433, 437, 441, 445, 449, 453, 457, 461, 465, 469, 473, 477, 481, 485, 489, 493, 497, 501, 505, 508, 511, 514, 517, 520, 523, 526, 529, 532, 534, 536, 538, 540, 542, 544, 546, 548, 550, 552, 555, 558, 561, 564, 567, 570, 573, 576, 579, 582, 585, 588, 591, 594, 597, 600, 603, 606, 609, 612, 615, 618, 621, 624, 627, 630, 633, 636, 639, 642, 645, 648, 651, 654, 657, 660, 663, 666, 669, 672, 675, 678, 681, 684, 687, 690, 693, 696, 699, 702, 705, 708, 711, 714, 717, 720, 723, 726, 729, 732, 735, 738, 741, 744, 747, 750, 753, 756, 759, 762, 765, 768, 771, 774, 777, 780, 783, 786, 789, 792, 795, 798, 801, 804, 807, 810, 813, 816, 819, 822, 826, 830, 834, 838, 842, 846, 850, 854, 858, 862, 866, 870, 874, 878, 882, 886, 890, 894, 898, 902, 906, 910, 914, 918, 922, 926, 930, 934}
 
 func (i Overflow8) String() string {
-	idx := int(i) - -128
-	if i < -128 || idx >= len(_Overflow8_index)-1 {
+	if i < -128 || i > 127 {
 		return "Overflow8(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := int64(i) - -128
 	return _Overflow8_name[_Overflow8_index[idx]:_Overflow8_index[idx+1]]
 }
 `
