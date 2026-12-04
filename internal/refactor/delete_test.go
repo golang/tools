@@ -886,12 +886,12 @@ type T struct {
 
 func applyEdits(tokFile *token.File, src string, edits []refactor.Edit) []byte {
 	got := []byte(src)
-	for i := len(edits) - 1; i >= 0; i-- {
+	for _, edit := range slices.Backward(edits) {
 		var (
-			start = tokFile.Offset(edits[i].Pos)
-			end   = tokFile.Offset(edits[i].End)
+			start = tokFile.Offset(edit.Pos)
+			end   = tokFile.Offset(edit.End)
 		)
-		got = slices.Concat(got[:start], edits[i].NewText, got[end:])
+		got = slices.Concat(got[:start], edit.NewText, got[end:])
 	}
 	return got
 }

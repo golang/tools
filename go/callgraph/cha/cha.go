@@ -20,7 +20,7 @@
 // Since CHA conservatively assumes that all functions are address-taken
 // and all concrete types are put into interfaces, it is sound to run on
 // partial programs, such as libraries without a main or test function.
-package cha // import "golang.org/x/tools/go/callgraph/cha"
+package cha
 
 // TODO(zpavlinovic): update CHA for how it handles generic function bodies.
 

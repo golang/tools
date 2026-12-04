@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package main // import "golang.org/x/tools/cmd/digraph"
+package main
 
 // TODO(adonovan):
 // - support input files other than stdin

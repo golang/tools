@@ -65,7 +65,7 @@ func equal(x, y reflect.Value, identical func(x, y *ast.Ident) bool) bool {
 			xf := x.Field(i)
 			yf := y.Field(i)
 			// Skip position fields.
-			if xpos, ok := xf.Interface().(token.Pos); ok {
+			if xpos, ok := reflect.TypeAssert[token.Pos](xf); ok {
 				ypos := yf.Interface().(token.Pos)
 				// Numeric value of a Pos is not significant but its "zeroness" is,
 				// because it is often significant, e.g. CallExpr.Variadic(Ellipsis), ChanType.Arrow.

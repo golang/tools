@@ -159,8 +159,7 @@ func objectPositions(pkg *types.Package) map[string]objSpan {
 		addTuple(prefix+".result", sig.Results())
 	}
 	addTuple = func(prefix string, tuple *types.Tuple) {
-		for i := range tuple.Len() {
-			v := tuple.At(i)
+		for v := range tuple.Variables() {
 			add(prefix+"."+v.Name(), v)
 		}
 	}

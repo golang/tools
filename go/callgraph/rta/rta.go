@@ -35,7 +35,7 @@
 // reachable, the code of that function is analyzed for more call sites,
 // address-taken functions, and runtime types.  The process continues
 // until a fixed point is reached.
-package rta // import "golang.org/x/tools/go/callgraph/rta"
+package rta
 
 import (
 	"fmt"

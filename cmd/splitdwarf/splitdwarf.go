@@ -16,7 +16,7 @@ splitdwarf will place it where the OSX tools expect it, in
 "<osxMachoFile>.dSYM/Contents/Resources/DWARF/<osxMachoFile>",
 creating directories as necessary.
 */
-package main // import "golang.org/x/tools/cmd/splitdwarf"
+package main
 
 import (
 	"crypto/sha256"

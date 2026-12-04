@@ -210,12 +210,12 @@ func literalMembers(t types.Type) []types.Object {
 	var members []types.Object
 	switch t := t.(type) {
 	case *types.Struct:
-		for i := range t.NumFields() {
-			members = append(members, t.Field(i))
+		for field := range t.Fields() {
+			members = append(members, field)
 		}
 	case *types.Interface:
-		for i := range t.NumExplicitMethods() {
-			members = append(members, t.ExplicitMethod(i))
+		for method := range t.ExplicitMethods() {
+			members = append(members, method)
 		}
 	}
 	return members

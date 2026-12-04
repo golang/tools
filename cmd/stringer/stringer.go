@@ -74,7 +74,7 @@
 // The -trimprefix flag specifies a prefix to remove from the constant names
 // when generating the string representations. For instance, -trimprefix=Pill
 // would be an alternative way to ensure that PillAspirin.String() == "Aspirin".
-package main // import "golang.org/x/tools/cmd/stringer"
+package main
 
 import (
 	"bytes"

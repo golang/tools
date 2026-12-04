@@ -30,7 +30,7 @@ Calls to built-in functions (e.g. panic, println) are not represented
 in the call graph; they are treated like built-in operators of the
 language.
 */
-package callgraph // import "golang.org/x/tools/go/callgraph"
+package callgraph
 
 // TODO(zpavlinovic): decide how callgraphs handle calls to and from generic function bodies.
 
