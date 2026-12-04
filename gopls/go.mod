@@ -13,7 +13,7 @@ require (
 	golang.org/x/sync v0.25.0
 	golang.org/x/telemetry v0.0.0-20261116191925-e77a43154acb
 	golang.org/x/text v0.44.0
-	golang.org/x/tools v0.53.1-0.20261203194805-e425fb619a86
+	golang.org/x/tools v0.53.1-0.20261204192905-8cc1ff0a71e0
 	golang.org/x/vuln v1.9.0
 	gopkg.in/yaml.v3 v3.0.1
 	honnef.co/go/tools v0.8.2
