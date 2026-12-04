@@ -7,8 +7,8 @@
 // the directory structure that determines the packages to which they
 // apply.
 //
-// Copied from cmd/go/internal/vetfile (CL 866033, patchset 4) with local
-// replacements for cmd/go/internal/{cfg,str}.
+// Copied from cmd/go/internal/vetfile (CL 866033, commit 146327d7b3) with local
+// replacements for cmd/go/internal/{cfg,search,str} and Read omitted.
 //
 // TODO(hxjiang): use metadata.PackagePath for package paths once upstream
 // changes are merged.
@@ -19,9 +19,7 @@ import (
 	"fmt"
 	"go/token"
 	"iter"
-	"path"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -29,36 +27,36 @@ import (
 	"golang.org/x/mod/module"
 )
 
-// Name is the name of the file that holds the analysis
-// declarations of its directory. Its syntax follows that of go.mod
-// files (see [Parse]). Unlike go.mod, it may appear in any
-// directory, including one that contains no package.
+// Name is the base name of all go.vet files, which hold the analysis
+// declarations of its directory (which need not contain a Go package).
 const Name = "go.vet"
-
-// TODO(adonovan): when go.vet files leave the experiment, gate them
-// on the go version of the declaring module: an error in a main
-// module, ignored in a dependency.
 
 // A File is the parsed form of a go.vet file.
 type File struct {
-	Filename    string       // name of the file, for display
-	Decls       []*Decl      // valid declarations, in order
-	Diagnostics []Diagnostic // errors (syntax errors and invalid declarations), in order
+	Filename string  // name of the file, for display
+	Decls    []*Decl // declarations, in order
 }
 
-// A Decl is a declaration in a go.vet file:
+// A Decl is a declaration in a go.vet file such as:
 //
-//	enable  SCOPE REF
-//	disable SCOPE REF
+//	enable ./... example.com/db/check.Query
 //
-// where SCOPE is ".", "./...", or "importers" (not for disable), or
-// "global" (not for disable, and only in GOROOT/src/go.vet), and
-// REF is "pkg.Var", "pkg.Var[*]", or "pkg.Var[A,B,...]". A disable
-// declaration may instead name analyzers by their Analyzer.Name, as a
-// quoted string (e.g. `disable . "printf"`); since names are not
-// unique, this disables every analyzer of that name. (An unquoted
-// operand is always a reference, so a reference that lacks its
-// package path is an error, not a disable by name.)
+// Each declaration is of the form:
+//
+//	VERB SCOPE REF
+//
+// where:
+//
+//   - VERB is "enable" or "disable";
+//   - SCOPE is ".", "./...", or "importers" (not for disable), or
+//     "global" (not for disable, and only in GOROOT/src/go.vet); and
+//   - REF is "pkg.Var", "pkg.Var[*]", or "pkg.Var[A,B,...]".
+//
+// A disable declaration may instead name analyzers by their
+// Analyzer.Name, as a quoted string (e.g. `disable . "printf"`);
+// since names are not unique, this disables every analyzer of that
+// name. (An unquoted operand is always a reference, so a reference
+// that lacks its package path is an error, not a disable by name.)
 //
 // Declarations may also be grouped in blocks, as in go.mod:
 //
@@ -75,7 +73,7 @@ type Decl struct {
 
 	File   *File            // the declaring file, or nil for a synthesized declaration (e.g. from the -vet flag)
 	Pos    modfile.Position // position of the declaration's first token, within File
-	Syntax *modfile.Line    // syntax tree node, or nil for a synthesized declaration
+	Syntax *modfile.Line
 }
 
 // Filename returns the name of the declaring file, or "" for a
@@ -127,23 +125,6 @@ type Var struct {
 
 func (v Var) String() string { return v.PkgPath + "." + v.Name }
 
-// A Diagnostic is an error in a go.vet file, at the specified
-// position. (Pos is zero if it concerns the whole file.) It reports a
-// configuration error, not an analysis finding.
-//
-// Diagnostics are errors, and cause go test to fail (exit nonzero),
-// but they do not prevent partial progress: a go.vet file with
-// diagnostics is still a result, whose valid declarations take effect.
-type Diagnostic struct {
-	File    *File
-	Pos     modfile.Position // within File
-	Message string
-}
-
-func (d Diagnostic) String() string {
-	return formatPos(d.File, d.Pos) + ": " + d.Message
-}
-
 // formatPos formats a position within a file as "file:line:col", or
 // "file" if pos is zero, or "" if file is nil. The column is in runes,
 // as in go.mod errors.
@@ -153,90 +134,60 @@ func formatPos(file *File, pos modfile.Position) string {
 		return ""
 	case pos.Line == 0:
 		return file.Filename
+	case pos.LineRune == 0:
+		return fmt.Sprintf("%s:%d", file.Filename, pos.Line)
 	default:
 		return fmt.Sprintf("%s:%d:%d", file.Filename, pos.Line, pos.LineRune)
 	}
 }
 
-// Parse parses the contents of a go.vet file. It returns the
-// valid declarations, in order, and diagnostics for the invalid ones;
-// if the file is not syntactically valid, it returns only diagnostics.
-// It cannot fail. filename is used in positions, so it should be the
-// name to display.
+func addError(errs *modfile.ErrorList, filename string, pos modfile.Position, err error) {
+	*errs = append(*errs, modfile.Error{Filename: filename, Pos: pos, Err: err})
+}
+
+// Parse parses a go.vet file.
 //
-// The file is parsed with the go.mod parser, so the lexical and
-// syntactic conventions (comments, quoting, blocks) are those of
-// go.mod. Since the parser treats '[', ']', and ',' as separate
-// tokens, white space within a reference's member list is not
-// significant: "pkg.Var[A, B]" means "pkg.Var[A,B]".
+// Lexical structure follows go.mod files. Spaces are not significant:
+// "pkg.Var [A, B] " equals "pkg.Var[A,B]". See [Decl] for declaration
+// syntax.
 //
-// TODO(adonovan): this is a stopgap for the prototype. It uses
-// [modfile.ParseLax], which ignores unknown verbs but retains the
-// syntax tree, so that we can reuse the go.mod lexer and parser
-// without changing x/mod. (A drawback is that a go.mod verb such as
-// "require" is interpreted as such before we reject it, and lexical
-// errors mention "mod files".) When the GOEXPERIMENT proposal is
-// approved, add a third dialect to x/mod/modfile, alongside go.mod
-// (Parse) and go.work (ParseWork), documented as experimental, and
-// vendor it into cmd. Its API would be that of [File] and
-// [Decl], plus the syntax tree:
+// As with [modfile.Parse], any error is fatal: if the file is not
+// valid, Parse returns no File, and an error, a [modfile.ErrorList],
+// that reports every problem found.
 //
-//	// A VetFile is the parsed, interpreted form of a go.vet file.
-//	type VetFile struct {
-//		Decl   []*VetDecl
-//		Syntax *FileSyntax
-//	}
-//
-//	// A VetDecl is a single enable or disable declaration.
-//	type VetDecl struct {
-//		Enable  bool     // enable or disable
-//		Scope   string   // ".", "./...", "importers", or "global"
-//		PkgPath string   // package path of the referenced variable
-//		Var     string   // name of the referenced variable
-//		Members []string // nil (analyzer), ["*"], or member names (suite)
-//		Name    string   // Analyzer.Name, for a disable by name
-//		Syntax  *Line
-//	}
-//
-//	// ParseVet parses and returns a go.vet file.
-//	//
-//	// file is the name of the file, used in positions and errors.
-//	//
-//	// data is the content of the file.
-//	func ParseVet(file string, data []byte) (*VetFile, error)
-//
-// Like ParseWork it would be built on the unexported parse function
-// (and so would not interpret go.mod verbs), and Format would work on
-// its Syntax. The logic below that interprets the syntax tree would
-// move there largely unchanged.
-//
-// The shared lexer's "mod files must use // comments" errors (two in
-// read.go) should then use neutral wording, e.g. "must use //
-// comments (not /* */ comments)": errors already begin with
-// "file:line:", and go.work has the same problem today. That change
-// could land in x/mod independently.
-func Parse(filename string, data []byte) *File {
-	file := &File{Filename: filename}
-	addDiag := func(pos modfile.Position, msg string) {
-		file.Diagnostics = append(file.Diagnostics, Diagnostic{file, pos, msg})
+// TODO(adonovan): move to golang.org/x/mod/modfile.ParseVet.
+// Also, improve fidelity of start/end x line/column reporting.
+func Parse(filename string, data []byte) (*File, error) {
+	file, errs := parse(filename, data)
+	if len(errs) > 0 {
+		return nil, errs
 	}
+	return file, nil
+}
+
+// parse is like [Parse] but returns, in addition to the errors, a
+// File holding the well-formed declarations.
+// If the go.mod parser rejects the file, the File has no
+// declarations.
+func parse(filename string, data []byte) (*File, modfile.ErrorList) {
+	var (
+		file = &File{Filename: filename}
+		errs modfile.ErrorList
+	)
 
 	f, err := modfile.ParseLax(filename, data, nil)
 	if err != nil {
 		if list, ok := errors.AsType[modfile.ErrorList](err); ok {
-			for _, e := range list {
-				addDiag(e.Pos, e.Err.Error())
-			}
-		} else {
-			addDiag(modfile.Position{}, err.Error()) // whole file
+			return file, list
 		}
-		return file
+		addError(&errs, filename, modfile.Position{}, err) // whole file
+		return file, errs
 	}
 
 	parseLine := func(verb string, line *modfile.Line, args []string) {
 		d, err := parseDecl(verb, args)
 		if err != nil {
-			addDiag(line.Start, err.Error())
+			addError(&errs, filename, line.Start, err)
 			return
 		}
 		d.File = file
@@ -250,7 +201,7 @@ func Parse(filename string, data []byte) *File {
 			parseLine(x.Token[0], x, x.Token[1:])
 		case *modfile.LineBlock: // e.g. "enable ( ... )"
 			if len(x.Token) > 1 || !isVerb(x.Token[0]) {
-				addDiag(x.Start, "unknown block type: "+x.Token[0])
+				addError(&errs, filename, x.Start, fmt.Errorf("unknown block type: %s", x.Token[0]))
 				continue
 			}
 			for _, line := range x.Line {
@@ -258,7 +209,7 @@ func Parse(filename string, data []byte) *File {
 			}
 		}
 	}
-	return file
+	return file, errs
 }
 
 func isVerb(verb string) bool { return verb == "enable" || verb == "disable" }
@@ -360,127 +311,98 @@ func parseDecl(verb string, args []string) (*Decl, error) {
 	return d, nil
 }
 
-// moduleRoot returns the root directory of the module whose
-// path is modPath, given the directory dir of its package pkgPath.
-// It works for modules in any location: a main module, the module
-// cache, a replacement directory, or a vendor directory. It returns
-// "" if pkgPath is not within modPath or dir does not end with the
-// package's path relative to the module.
+// EnclosingDirs returns the sequence of (dir, import path) pairs for
+// successively enclosing directories, starting with (pkgdir, pkgPath),
+// that may hold a go.vet file whose "." or "./..." declarations could
+// apply to the specified package. (A "." declaration applies only in
+// pkgdir itself.)
 //
-// For example, given the module cache directory
-// dir="/gopath/pkg/mod/example.com/m@v1.0.0/a/b" of package
-// pkgPath="example.com/m/a/b" of module modPath="example.com/m",
-// it strips the relative path "a/b" from dir, returning
-// "/gopath/pkg/mod/example.com/m@v1.0.0".
-func moduleRoot(dir, pkgPath, modPath string) string {
-	dir = filepath.Clean(dir)
-	if pkgPath == modPath {
-		return dir
-	}
-	rel, ok := strings.CutPrefix(pkgPath, modPath+"/")
-	if !ok {
-		return ""
-	}
-	root, ok := strings.CutSuffix(dir, string(filepath.Separator)+filepath.FromSlash(rel))
-	if !ok {
-		return ""
-	}
-	return root
-}
-
-// Dirs returns an iterator over the directories whose go.vet
-// files may hold local declarations (".", "./...") that apply to the
-// package in pkgdir, whose import path is pkgPath, and the import path
-// of each, in order of decreasing specificity: pkgdir itself, then its
-// ancestors up to and including the root of its tree, stopping early
-// at a directory that ./... would not cross (a vendor or testdata
-// directory, or one whose name begins with "." or "_").
+// The sequence ends at the root of the package's module, whose path is
+// modPath; for a package in GOROOT, the root is GOROOT/src/cmd (path
+// "cmd") or GOROOT/src (path ""). It ends early at a directory that
+// ./... would not cross: a vendor or testdata directory, or one whose
+// name begins with "." or "_". It is empty for a package in no module.
 //
-// If goroot, the package is in GOROOT (whose src directory is gorootSrc),
-// and the root is GOROOT/src/cmd (whose import path is "cmd") for a
-// package in that tree, or otherwise GOROOT/src (whose import path is "").
-// The scan continues above vendor directories, so that the declarations
-// of GOROOT/src and GOROOT/src/cmd apply to the vendored packages of std
-// and cmd too. Otherwise, the root is that of the package's module, whose
-// path is modPath, wherever it is (see moduleRoot); Dirs yields
-// nothing if modPath is "" or the root cannot be determined.
+// For example, for package example.com/m/a/b in directory /home/u/m/a/b
+// of module example.com/m, the sequence is:
 //
-// The import path of each directory is that of the root, joined with
-// the directory's path relative to the root. (For a vendored package,
-// the import path of a directory is not a prefix of the package's own
-// import path.)
-func Dirs(pkgdir, pkgPath, modPath string, goroot bool, gorootSrc string) iter.Seq2[string, string] {
-	pkgdir = filepath.Clean(pkgdir)
-	var root, rootPath string
-	switch {
-	case goroot && gorootSrc != "":
-		root = filepath.Clean(gorootSrc)
-		if cmd := filepath.Join(root, "cmd"); hasFilePathPrefix(pkgdir, cmd) {
-			root, rootPath = cmd, "cmd"
-		}
-	case modPath != "":
-		root, rootPath = moduleRoot(pkgdir, pkgPath, modPath), modPath
-	}
-	return func(yield func(dir, dirPath string) bool) {
-		if root == "" {
+//	/home/u/m/a/b  example.com/m/a/b
+//	/home/u/m/a    example.com/m/a
+//	/home/u/m      example.com/m
+//
+// Had a been named testdata, the sequence would end at /home/u/m/a.
+func EnclosingDirs(pkgdir, pkgPath, modPath, gorootSrc string) iter.Seq2[string, string] {
+	return func(yield func(dir, path string) bool) {
+		pkgdir := filepath.Clean(pkgdir)
+		root, ok := treeRoot(pkgdir, pkgPath, modPath, gorootSrc)
+		if !ok {
 			return
 		}
-		for dir := pkgdir; hasFilePathPrefix(dir, root); dir = filepath.Dir(dir) {
-			if !yield(dir, dirPath(root, rootPath, dir)) {
-				return
-			}
-			// Stop at root, or at a directory that ./... would not cross.
-			elem := filepath.Base(dir)
-			if dir == root || elem == "testdata" || elem[0] == '.' || elem[0] == '_' ||
-				elem == "vendor" && !goroot {
-				return
-			}
+		// Walk up the directory tree and the import path together.
+		dir, path := pkgdir, pkgPath
+		for yield(dir, path) && path != root && descends(filepath.Base(dir)) {
+			dir, path = filepath.Dir(dir), parentPath(path)
 		}
 	}
 }
 
-// dirPath returns the import path of directory dir, within
-// root, whose import path is rootPath.
-func dirPath(root, rootPath, dir string) string {
-	rel, _ := filepath.Rel(root, dir) // (dir is within root)
-	if rel == "." {
-		return rootPath
+// treeRoot returns the import path of the root of the tree of the
+// package in pkgdir, whose import path is pkgPath, and whose module
+// path is modPath. It returns false if the package is in no tree.
+func treeRoot(pkgdir, pkgPath, modPath, gorootSrc string) (root string, ok bool) {
+	std := InStd(pkgdir, pkgPath, gorootSrc)
+	switch {
+	case std && hasPathPrefix(pkgPath, "cmd"):
+		root = "cmd" // GOROOT/src/cmd
+	case std:
+		root = "" // GOROOT/src
+	case modPath != "":
+		root = modPath
+	default:
+		return "", false // not in a module
 	}
-	return path.Join(rootPath, filepath.ToSlash(rel))
+	return root, hasPathPrefix(pkgPath, root)
 }
 
-// Validate moves the declarations of f that are invalid in dir, whose
-// import path is dirPath, to f.Diagnostics: those of scope "global"
-// unless dir is gorootSrc (GOROOT/src), and those that refer to a
-// package not visible from dir (see Visible).
-func (f *File) Validate(dir, dirPath, gorootSrc string) {
-	dir = filepath.Clean(dir)
-	var src string
-	var std bool
-	if gorootSrc != "" {
-		src = filepath.Clean(gorootSrc)
-		std = hasFilePathPrefix(dir, src)
+// InStd reports whether the package in pkgdir, whose import path is
+// pkgPath, belongs to the standard library (std or cmd): its path is
+// that of a standard package and it is in GOROOT/src. (The module
+// loader's test, loadPkg.inStd, is the same.) So a main module whose
+// path happens to lack a dot does not belong to it; nor, when cmd is
+// the main module, do the packages vendored into GOROOT/src/cmd/vendor,
+// whose paths are then those of their modules.
+//
+// This is a property of a package, and so of its tree: the go.vet
+// files of a package's directory and its ancestors (see
+// [EnclosingDirs]) belong to the standard library if the package does.
+func InStd(pkgdir, pkgPath, gorootSrc string) bool {
+	return gorootSrc != "" &&
+		isStandardImportPath(pkgPath) &&
+		hasFilePathPrefix(filepath.Clean(pkgdir), filepath.Clean(gorootSrc))
+}
+
+// descends reports whether the ./... pattern descends into a
+// directory of the specified name.
+func descends(name string) bool {
+	return name != "vendor" && name != "testdata" && name[0] != '.' && name[0] != '_'
+}
+
+// parentPath returns the import path of the parent of the directory
+// whose import path is path. The parent of a top-level directory of
+// std (e.g. "fmt") is GOROOT/src, whose import path is "".
+func parentPath(path string) string {
+	if i := strings.LastIndexByte(path, '/'); i >= 0 {
+		return path[:i]
 	}
-	f.Decls = slices.DeleteFunc(f.Decls, func(d *Decl) bool {
-		var msg string
-		switch {
-		case d.Scope == "global" && (src == "" || dir != src):
-			msg = "enable global: the global scope is permitted only in GOROOT/src/go.vet"
-		case d.Name == "" && !Visible(dirPath, std, d.Var.PkgPath):
-			msg = fmt.Sprintf("%s %s: use of internal package %s not allowed", d.Verb(), d.Ref(), d.Var.PkgPath)
-		default:
-			return false
-		}
-		f.Diagnostics = append(f.Diagnostics, Diagnostic{f, d.Pos, msg})
-		return true
-	})
+	return ""
 }
 
 // Visible reports whether the package whose import path is
 // pkgPath is visible, by the rule for internal packages, from the
 // directory whose import path is from. fromStd reports whether that
-// directory is in the standard library (GOROOT/src), whose top-level
-// internal packages are visible throughout the standard library.
+// directory belongs to the standard library (see [InStd]), whose
+// top-level internal packages are visible throughout the standard
+// library.
 //
 // A reference in a go.vet file must be visible from the file's
 // directory. (An "importers" declaration applies to every importer,
@@ -516,6 +438,18 @@ func cutLast(s, sep string) (before, after string, found bool) {
 		return s[:i], s[i+len(sep):], true
 	}
 	return s, "", false
+}
+
+// isStandardImportPath reports whether $GOROOT/src/path should be considered
+// part of the standard distribution.
+// Copied from cmd/go/internal/search.IsStandardImportPath.
+func isStandardImportPath(path string) bool {
+	i := strings.Index(path, "/")
+	if i < 0 {
+		i = len(path)
+	}
+	elem := path[:i]
+	return !strings.Contains(elem, ".")
 }
 
 // hasPathPrefix reports whether the slash-separated path s

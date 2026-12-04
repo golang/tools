@@ -6,7 +6,10 @@ package cache
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/gopls/internal/file"
 	"golang.org/x/tools/gopls/internal/label"
 	"golang.org/x/tools/gopls/internal/protocol"
@@ -17,7 +20,7 @@ import (
 // A ParsedVetFile contains the results of parsing a go.vet file.
 type ParsedVetFile struct {
 	URI         protocol.DocumentURI
-	File        *vetfile.File
+	File        *vetfile.File // nil if ParseErrors is non-empty
 	Mapper      *protocol.Mapper
 	ParseErrors []*Diagnostic
 }
@@ -68,20 +71,26 @@ func parseVetImpl(ctx context.Context, fh file.Handle) (*ParsedVetFile, error) {
 		return nil, err
 	}
 	m := protocol.NewMapper(fh.URI(), content)
-	vf := vetfile.Parse(fh.URI().Path(), content)
+	vf, parseErr := vetfile.Parse(fh.URI().Path(), content)
 	var parseErrors []*Diagnostic
-	for _, d := range vf.Diagnostics {
-		rng, err := m.OffsetRange(d.Pos.Byte, d.Pos.Byte)
-		if err != nil {
-			return nil, err
+	if parseErr != nil {
+		mfErrList, ok := errors.AsType[modfile.ErrorList](parseErr)
+		if !ok {
+			return nil, fmt.Errorf("unexpected parse error type %T: %v", parseErr, parseErr)
 		}
-		parseErrors = append(parseErrors, &Diagnostic{
-			URI:      fh.URI(),
-			Range:    rng,
-			Severity: protocol.SeverityError,
-			Source:   ParseError,
-			Message:  d.Message,
-		})
+		for _, mfErr := range mfErrList {
+			rng, err := m.OffsetRange(mfErr.Pos.Byte, mfErr.Pos.Byte)
+			if err != nil {
+				return nil, err
+			}
+			parseErrors = append(parseErrors, &Diagnostic{
+				URI:      fh.URI(),
+				Range:    rng,
+				Severity: protocol.SeverityError,
+				Source:   ParseError,
+				Message:  mfErr.Err.Error(),
+			})
+		}
 	}
 	return &ParsedVetFile{
 		URI:         fh.URI(),

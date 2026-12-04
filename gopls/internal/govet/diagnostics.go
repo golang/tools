@@ -18,7 +18,6 @@ import (
 	"golang.org/x/tools/gopls/internal/cache/metadata"
 	"golang.org/x/tools/gopls/internal/file"
 	"golang.org/x/tools/gopls/internal/protocol"
-	"golang.org/x/tools/gopls/internal/util/pathutil"
 	"golang.org/x/tools/gopls/internal/util/vetfile"
 	"golang.org/x/tools/internal/event"
 )
@@ -56,8 +55,7 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 		if mp.Module != nil {
 			modPath = mp.Module.Path
 		}
-		inGOROOT := mp.Module == nil && gorootSrc != "" && pathutil.InDir(gorootSrc, dir)
-		maps.Insert(dirPaths, vetfile.Dirs(dir, string(pkgPath), modPath, inGOROOT, gorootSrc))
+		maps.Insert(dirPaths, vetfile.EnclosingDirs(dir, string(pkgPath), modPath, gorootSrc))
 	}
 
 	files := make(map[protocol.DocumentURI]file.Handle)
@@ -86,7 +84,7 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 	for uri, fh := range files {
 		dir := uri.DirPath()
 		dirPath, inWorkspace := dirPaths[dir]
-		fromStd := gorootSrc != "" && pathutil.InDir(gorootSrc, dir)
+		fromStd := vetfile.InStd(dir, dirPath, gorootSrc)
 		isGOROOTSrc := gorootSrc != "" && dir == gorootSrc
 		diags, err := diagnoseOne(ctx, snapshot, fh, dirPath, inWorkspace, fromStd, isGOROOTSrc)
 		if err != nil {

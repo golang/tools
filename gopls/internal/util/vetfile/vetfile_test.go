@@ -5,6 +5,7 @@
 package vetfile
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -81,9 +82,9 @@ func TestParseDecl(t *testing.T) {
 		{text: "frobnicate (\n\t. example.com/c.A\n)", want: "unknown block type: frobnicate"},
 		{text: "enable . example.com/c.A /* comment */", want: "mod files must use // comments"},
 	} {
-		file := Parse("go.vet", []byte(test.text))
-		if len(file.Diagnostics) > 0 {
-			got := file.Diagnostics[0].String()
+		file, err := Parse("go.vet", []byte(test.text))
+		if err != nil {
+			got := err.Error()
 			if !strings.Contains(got, test.want) {
 				t.Errorf("Parse(%q) = %#q, want substring %q", test.text, got, test.want)
 			}
@@ -106,7 +107,6 @@ func TestParse(t *testing.T) {
 	const src = `// Analyzers for this tree.
 
 enable . example.com/c.A
-enable bad example.com/c.A
 // A doc comment.
 disable ./... example.com/c.S[X]
 
@@ -115,46 +115,56 @@ enable (
 	./...     example.com/c.C // suffix comment
 )
 `
-	f := Parse("dir/go.vet", []byte(src))
+	f, err := Parse("dir/go.vet", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got []string
 	for _, d := range f.Decls {
 		got = append(got, d.Position()+" "+d.String())
 	}
 	want := []string{
 		"dir/go.vet:3:1 enable . example.com/c.A",
-		"dir/go.vet:6:1 disable ./... example.com/c.S[X]",
-		"dir/go.vet:9:2 enable importers example.com/c.B",
-		"dir/go.vet:10:2 enable ./... example.com/c.C",
+		"dir/go.vet:5:1 disable ./... example.com/c.S[X]",
+		"dir/go.vet:8:2 enable importers example.com/c.B",
+		"dir/go.vet:9:2 enable ./... example.com/c.C",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("references = %q, want %q", got, want)
 	}
-	if diags := f.Diagnostics; len(diags) != 1 || !strings.HasPrefix(diags[0].String(), "dir/go.vet:4:1: invalid scope \"bad\"") {
-		t.Errorf("diagnostics = %v", diags)
+}
+
+// TestParseErrors checks that any invalid declaration causes Parse
+// to fail, reporting every one.
+func TestParseErrors(t *testing.T) {
+	const src = `enable . example.com/c.A
+enable bad example.com/c.A
+enable (
+	. example.com/c.b
+)
+`
+	f, err := Parse("dir/go.vet", []byte(src))
+	if f != nil {
+		t.Errorf("Parse returned a File (%d decls) despite errors", len(f.Decls))
+	}
+	list, ok := errors.AsType[modfile.ErrorList](err)
+	if !ok {
+		t.Fatalf("Parse error = %v (%T), want modfile.ErrorList", err, err)
+	}
+	var got []string
+	for _, e := range list {
+		got = append(got, e.Error())
+	}
+	want := []string{
+		`dir/go.vet:2: invalid scope "bad" in enable declaration (want ., ./..., or importers)`,
+		`dir/go.vet:4:2: invalid reference "example.com/c.b": "b" is not an exported identifier`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("errors = %q, want %q", got, want)
 	}
 }
 
-func TestModuleRoot(t *testing.T) {
-	for _, test := range []struct {
-		dir, pkg, mod, want string
-	}{
-		{"/m", "example.com/m", "example.com/m", "/m"},
-		{"/m/a/b", "example.com/m/a/b", "example.com/m", "/m"},
-		{"/gopath/pkg/mod/example.com/m@v1.0.0/a", "example.com/m/a", "example.com/m", "/gopath/pkg/mod/example.com/m@v1.0.0"},
-		{"/w/vendor/example.com/m/a", "example.com/m/a", "example.com/m", "/w/vendor/example.com/m"},
-		{"/replacement/a", "example.com/m/a", "example.com/m", "/replacement"},
-		{"/m/a", "example.com/mx/a", "example.com/m", ""}, // not within module
-		{"/m/b", "example.com/m/a", "example.com/m", ""},  // dir does not match package
-	} {
-		dir := filepath.FromSlash(test.dir)
-		got := moduleRoot(dir, test.pkg, test.mod)
-		if want := filepath.FromSlash(test.want); got != want {
-			t.Errorf("moduleRoot(%q, %q, %q) = %q, want %q", dir, test.pkg, test.mod, got, want)
-		}
-	}
-}
-
-func TestDirs(t *testing.T) {
+func TestEnclosingDirs(t *testing.T) {
 	gorootSrc := filepath.FromSlash("/goroot/src")
 	// Directories beneath $GOROOT/src are relative to gorootSrc.
 	fromSlash := func(dir string) string {
@@ -165,21 +175,27 @@ func TestDirs(t *testing.T) {
 	}
 	for _, test := range []struct {
 		pkgdir, pkgPath, modPath string
-		goroot                   bool
 		want                     []string // "dir=path"
 	}{
-		{"/m", "example.com/m", "example.com/m", false, []string{"/m=example.com/m"}},
-		{"/m/a/b", "example.com/m/a/b", "example.com/m", false, []string{"/m/a/b=example.com/m/a/b", "/m/a=example.com/m/a", "/m=example.com/m"}},
-		{"/m/a/testdata/b", "example.com/m/a/testdata/b", "example.com/m", false, []string{"/m/a/testdata/b=example.com/m/a/testdata/b", "/m/a/testdata=example.com/m/a/testdata"}},
-		{"/m/_x/b", "example.com/m/_x/b", "example.com/m", false, []string{"/m/_x/b=example.com/m/_x/b", "/m/_x=example.com/m/_x"}},
-		{"/w/vendor/example.com/m/a", "example.com/m/a", "example.com/m", false, []string{"/w/vendor/example.com/m/a=example.com/m/a", "/w/vendor/example.com/m=example.com/m"}},
-		{"/w/vendor/example.com/m/a", "example.com/w/vendor/example.com/m/a", "example.com/w", false, []string{"/w/vendor/example.com/m/a=example.com/w/vendor/example.com/m/a", "/w/vendor/example.com/m=example.com/w/vendor/example.com/m", "/w/vendor/example.com=example.com/w/vendor/example.com", "/w/vendor=example.com/w/vendor"}},
-		{"$GOROOT/src/vendor/golang.org/x/a", "vendor/golang.org/x/a", "", true, []string{"$GOROOT/src/vendor/golang.org/x/a=vendor/golang.org/x/a", "$GOROOT/src/vendor/golang.org/x=vendor/golang.org/x", "$GOROOT/src/vendor/golang.org=vendor/golang.org", "$GOROOT/src/vendor=vendor", "$GOROOT/src="}},
-		{"$GOROOT/src/a/testdata/b", "a/testdata/b", "", true, []string{"$GOROOT/src/a/testdata/b=a/testdata/b", "$GOROOT/src/a/testdata=a/testdata"}},
-		{"$GOROOT/src/cmd/go/internal/load", "cmd/go/internal/load", "cmd", true, []string{"$GOROOT/src/cmd/go/internal/load=cmd/go/internal/load", "$GOROOT/src/cmd/go/internal=cmd/go/internal", "$GOROOT/src/cmd/go=cmd/go", "$GOROOT/src/cmd=cmd"}},
-		{"$GOROOT/src/cmd/vendor/golang.org/x/mod", "golang.org/x/mod", "golang.org/x/mod", true, []string{"$GOROOT/src/cmd/vendor/golang.org/x/mod=cmd/vendor/golang.org/x/mod", "$GOROOT/src/cmd/vendor/golang.org/x=cmd/vendor/golang.org/x", "$GOROOT/src/cmd/vendor/golang.org=cmd/vendor/golang.org", "$GOROOT/src/cmd/vendor=cmd/vendor", "$GOROOT/src/cmd=cmd"}},
-		{"/m/b", "example.com/m/a", "example.com/m", false, nil}, // dir does not match package
-		{"/m", "example.com/m", "", false, nil},                  // no module
+		{"/m", "example.com/m", "example.com/m", []string{"/m=example.com/m"}},
+		{"/m/a/b", "example.com/m/a/b", "example.com/m", []string{"/m/a/b=example.com/m/a/b", "/m/a=example.com/m/a", "/m=example.com/m"}},
+		{"/gopath/pkg/mod/example.com/m@v1.0.0/a", "example.com/m/a", "example.com/m", []string{"/gopath/pkg/mod/example.com/m@v1.0.0/a=example.com/m/a", "/gopath/pkg/mod/example.com/m@v1.0.0=example.com/m"}},
+		{"/m/a/testdata/b", "example.com/m/a/testdata/b", "example.com/m", []string{"/m/a/testdata/b=example.com/m/a/testdata/b", "/m/a/testdata=example.com/m/a/testdata"}},
+		{"/m/_x/b", "example.com/m/_x/b", "example.com/m", []string{"/m/_x/b=example.com/m/_x/b", "/m/_x=example.com/m/_x"}},
+		{"/w/vendor/example.com/m/a", "example.com/m/a", "example.com/m", []string{"/w/vendor/example.com/m/a=example.com/m/a", "/w/vendor/example.com/m=example.com/m"}},
+		{"/w/vendor/example.com/m/a", "example.com/w/vendor/example.com/m/a", "example.com/w", []string{"/w/vendor/example.com/m/a=example.com/w/vendor/example.com/m/a", "/w/vendor/example.com/m=example.com/w/vendor/example.com/m", "/w/vendor/example.com=example.com/w/vendor/example.com", "/w/vendor=example.com/w/vendor"}},
+		{"$GOROOT/src/fmt", "fmt", "", []string{"$GOROOT/src/fmt=fmt", "$GOROOT/src="}},
+		{"$GOROOT/src/fmt", "fmt", "std", []string{"$GOROOT/src/fmt=fmt", "$GOROOT/src="}}, // std is the main module
+		{"$GOROOT/src/a/testdata/b", "a/testdata/b", "", []string{"$GOROOT/src/a/testdata/b=a/testdata/b", "$GOROOT/src/a/testdata=a/testdata"}},
+		{"$GOROOT/src/cmd/go/internal/load", "cmd/go/internal/load", "", []string{"$GOROOT/src/cmd/go/internal/load=cmd/go/internal/load", "$GOROOT/src/cmd/go/internal=cmd/go/internal", "$GOROOT/src/cmd/go=cmd/go", "$GOROOT/src/cmd=cmd"}},
+		// Vendored packages of std and cmd, like those of any module,
+		// are not subject to the declarations above the vendor directory.
+		{"$GOROOT/src/vendor/golang.org/x/a", "vendor/golang.org/x/a", "", []string{"$GOROOT/src/vendor/golang.org/x/a=vendor/golang.org/x/a", "$GOROOT/src/vendor/golang.org/x=vendor/golang.org/x", "$GOROOT/src/vendor/golang.org=vendor/golang.org", "$GOROOT/src/vendor=vendor"}},
+		{"$GOROOT/src/cmd/vendor/golang.org/x/mod/a", "cmd/vendor/golang.org/x/mod/a", "", []string{"$GOROOT/src/cmd/vendor/golang.org/x/mod/a=cmd/vendor/golang.org/x/mod/a", "$GOROOT/src/cmd/vendor/golang.org/x/mod=cmd/vendor/golang.org/x/mod", "$GOROOT/src/cmd/vendor/golang.org/x=cmd/vendor/golang.org/x", "$GOROOT/src/cmd/vendor/golang.org=cmd/vendor/golang.org", "$GOROOT/src/cmd/vendor=cmd/vendor"}}, // cmd is not the main module
+		{"$GOROOT/src/cmd/vendor/golang.org/x/mod/a", "golang.org/x/mod/a", "golang.org/x/mod", []string{"$GOROOT/src/cmd/vendor/golang.org/x/mod/a=golang.org/x/mod/a", "$GOROOT/src/cmd/vendor/golang.org/x/mod=golang.org/x/mod"}},                                                                                                                                                                                 // cmd is the main module
+		{"/m/a", "example.com/mx/a", "example.com/m", nil}, // not within module
+		{"/m", "example.com/m", "", nil},                   // no module
+		{"/m", "m", "", nil},                               // no module (standard-looking path outside GOROOT)
 	} {
 		var want []string
 		for _, d := range test.want {
@@ -187,11 +203,38 @@ func TestDirs(t *testing.T) {
 			want = append(want, fromSlash(dir)+"="+path)
 		}
 		var got []string
-		for dir, path := range Dirs(fromSlash(test.pkgdir), test.pkgPath, test.modPath, test.goroot, gorootSrc) {
+		for dir, path := range EnclosingDirs(fromSlash(test.pkgdir), test.pkgPath, test.modPath, gorootSrc) {
 			got = append(got, dir+"="+path)
 		}
 		if !slices.Equal(got, want) {
-			t.Errorf("Dirs(%q, %q, %q, %t) = %q, want %q", test.pkgdir, test.pkgPath, test.modPath, test.goroot, got, want)
+			t.Errorf("EnclosingDirs(%q, %q, %q) = %q, want %q", test.pkgdir, test.pkgPath, test.modPath, got, want)
+		}
+	}
+}
+
+func TestInStd(t *testing.T) {
+	gorootSrc := filepath.FromSlash("/goroot/src")
+	// Directories beneath $GOROOT/src are relative to gorootSrc.
+	fromSlash := func(dir string) string {
+		if rest, ok := strings.CutPrefix(dir, "$GOROOT/src"); ok {
+			return filepath.Join(gorootSrc, filepath.FromSlash(rest))
+		}
+		return filepath.FromSlash(dir)
+	}
+	for _, test := range []struct {
+		pkgdir, pkgPath string
+		want            bool
+	}{
+		{"$GOROOT/src/fmt", "fmt", true},
+		{"$GOROOT/src/cmd/go", "cmd/go", true},
+		{"$GOROOT/src/vendor/golang.org/x/net/dns", "vendor/golang.org/x/net/dns", true},
+		{"$GOROOT/src/cmd/vendor/golang.org/x/mod/a", "cmd/vendor/golang.org/x/mod/a", true}, // cmd is not the main module
+		{"$GOROOT/src/cmd/vendor/golang.org/x/mod/a", "golang.org/x/mod/a", false},           // cmd is the main module
+		{"/m/a", "m/a", false}, // dot-free main module
+		{"/m/a", "example.com/m/a", false},
+	} {
+		if got := InStd(fromSlash(test.pkgdir), test.pkgPath, gorootSrc); got != test.want {
+			t.Errorf("InStd(%q, %q) = %t, want %t", test.pkgdir, test.pkgPath, got, test.want)
 		}
 	}
 }
@@ -224,23 +267,6 @@ func TestVisible(t *testing.T) {
 	} {
 		if got := Visible(test.from, test.fromStd, test.pkg); got != test.want {
 			t.Errorf("Visible(%q, %t, %q) = %t, want %t", test.from, test.fromStd, test.pkg, got, test.want)
-		}
-	}
-}
-
-func TestDiagnostic(t *testing.T) {
-	a := &File{Filename: "a/go.vet"}
-	b := &File{Filename: "b/go.vet"}
-	for _, test := range []struct {
-		diag Diagnostic
-		want string
-	}{
-		{Diagnostic{File: a, Pos: modfile.Position{Line: 1, LineRune: 1}, Message: "x"}, "a/go.vet:1:1: x"},
-		{Diagnostic{File: a, Pos: modfile.Position{Line: 2, LineRune: 3, Byte: 20}, Message: "y"}, "a/go.vet:2:3: y"},
-		{Diagnostic{File: b, Message: "z"}, "b/go.vet: z"}, // whole file
-	} {
-		if got := test.diag.String(); got != test.want {
-			t.Errorf("String() = %q, want %q", got, test.want)
 		}
 	}
 }
