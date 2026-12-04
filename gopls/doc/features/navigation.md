@@ -84,7 +84,7 @@ Client support:
   or `Find all References` to open the references panel.
 - **Emacs + eglot**: Via [`xref` package](https://www.gnu.org/software/emacs/manual/html_node/emacs/Xref.html): use `M-x xref-find-references`.
 - **Vim + coc.nvim**: ??
-- **CLI**: `gopls references file.go:#offset`
+- **CLI**: `gopls references [target-query-flags] target`
 
 ## Implementation
 

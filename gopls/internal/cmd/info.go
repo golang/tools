@@ -126,7 +126,7 @@ Coordinates and rules:
 Examples:
   $ gopls inspect -pos=pkg/a.go:10:5 MyFunc
   $ gopls definition ./pkg/a.go:42:12
-  $ gopls references ./pkg/a.go:#512
+  $ gopls highlight ./pkg/a.go:#512
 `,
 	},
 }
