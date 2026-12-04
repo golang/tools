@@ -1285,6 +1285,13 @@ func (st *state) inlineCall() (*inlineCallResult, error) {
 	// caller. (This was a prior bug.)
 	clearPositions(funcLit)
 
+	// A function literal cannot have type parameters.
+	// By now, all references to the callee's type parameters
+	// have been replaced by the type arguments (see
+	// substituteTypeParams), so the list is no longer needed.
+	// (See go.dev/issue/83683.)
+	funcLit.Type.TypeParams = nil
+
 	// Literalization can still make use of a binding
 	// decl as it gives a more natural reading order:
 	//
