@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/gopls/internal/cache/typerefs"
 	"golang.org/x/tools/gopls/internal/file"
 	"golang.org/x/tools/gopls/internal/protocol"
@@ -591,6 +592,79 @@ func checkIgnored(suffix string) bool {
 	return false
 }
 
+// isWorkspaceDir reports whether dir is in a workspace module, and is
+// visited by go list for the pattern <root>/... with which gopls loads
+// that module.
+func (s *Snapshot) isWorkspaceDir(ctx context.Context, dir string) bool {
+	// go list treats "..." in any pattern as a wildcard, so such a
+	// directory cannot be loaded on its own.
+	if strings.Contains(dir, "...") {
+		return false
+	}
+	// The nearest go.mod file must be that of a workspace module: dir may
+	// be in a nested module that is not in the workspace, or in no module.
+	modURI, err := findRootPattern(ctx, protocol.URIFromPath(dir), "go.mod", s)
+	if err != nil || !s.view.workspaceModFiles.Contains(modURI) {
+		return false
+	}
+	// go list excludes a directory by its path relative to the module
+	// root, and the whole module by the name of its root. It skips the
+	// directories below one named vendor.
+	root := modURI.DirPath()
+	rel := strings.TrimPrefix(dir, root)
+	if checkIgnored(filepath.Base(root)) || checkIgnored(rel) || belowVendor(rel) {
+		return false
+	}
+	// The ignore directives come from the snapshot's go.mod, which follows
+	// the editor's buffer. The go command reads the saved go.mod for a
+	// "<dir>/..." pattern, so while go.mod has unsaved edits to its ignore
+	// lines, the two can disagree. A go.mod that cannot be read or parsed
+	// has no directives.
+	fh, err := s.ReadFile(ctx, modURI)
+	if err != nil {
+		return true
+	}
+	pm, err := s.ParseMod(ctx, fh)
+	if err != nil {
+		return true
+	}
+	return !ignoredByDirective(pm.File.Ignore, rel)
+}
+
+// belowVendor reports whether an element of the path rel, other than the
+// last, is named vendor.
+func belowVendor(rel string) bool {
+	elems := strings.Split(filepath.ToSlash(rel), "/")
+	return slices.Contains(elems[:len(elems)-1], "vendor")
+}
+
+// ignoredByDirective reports whether go list ignores the directory at the
+// path rel, relative to the root of a module, because of the ignore
+// directives of the module's go.mod file. Like IgnorePatterns.ShouldIgnore
+// in cmd/go/internal/search, it compares paths that begin and end with a
+// slash: "./x" ignores the directory x of the module root, and "x" a
+// directory x anywhere in the module.
+func ignoredByDirective(ignores []*modfile.Ignore, rel string) bool {
+	normalize := func(p string) string {
+		p = "/" + strings.TrimPrefix(filepath.ToSlash(p), "/")
+		return strings.TrimSuffix(p, "/") + "/"
+	}
+	// go list tests each directory on its way down from the module root,
+	// which it names ".". A pattern that matches a directory between the
+	// root and rel matches rel too.
+	dirs := [...]string{"/./", normalize(rel)}
+	for _, ignore := range ignores {
+		pattern, inRoot := strings.CutPrefix(ignore.Path, "./")
+		pattern = normalize(pattern)
+		for _, dir := range dirs {
+			if inRoot && strings.HasPrefix(dir, pattern) || !inRoot && strings.Contains(dir, pattern) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Snapshot returns the current snapshot for the view, and a
 // release function that must be called when the Snapshot is
 // no longer needed.
@@ -751,6 +825,8 @@ func (s *Snapshot) initialize(ctx context.Context, firstAttempt bool) {
 
 	s.initialized = true
 	s.initialErr = initialErr
+	// The load above listed the workspace modules as a whole.
+	s.newPackageDirs.Clear()
 }
 
 // A StateChange describes external state changes that may affect a snapshot.

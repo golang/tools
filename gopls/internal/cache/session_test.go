@@ -10,6 +10,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,6 +21,10 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/settings"
 	"golang.org/x/tools/gopls/internal/test/integration/fake"
+	"golang.org/x/tools/internal/event"
+	"golang.org/x/tools/internal/event/core"
+	"golang.org/x/tools/internal/event/keys"
+	"golang.org/x/tools/internal/event/label"
 	"golang.org/x/tools/internal/testenv"
 )
 
@@ -597,4 +603,126 @@ func TestReloadWorkspaceSerialization(t *testing.T) {
 	if loads := atomic.LoadUint64(&loadID) - before; loads != 1 {
 		t.Errorf("concurrent awaitLoaded executed %d package loads, want 1", loads)
 	}
+}
+
+// TestReloadWorkspaceNewPackageDirs checks which directories changes on
+// disk record in Snapshot.newPackageDirs, and that a workspace reload
+// forgets them unless it is cancelled (golang/go#83278).
+func TestReloadWorkspaceNewPackageDirs(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+
+	// The module has no package yet.
+	dir := writeFiles(t, map[string]string{"go.mod": "module example.com/a\ngo 1.21\n"})
+	toURI := func(name string) protocol.DocumentURI {
+		return protocol.URIFromPath(filepath.Join(dir, name))
+	}
+
+	ctx := t.Context()
+	session := NewSession(ctx, New(nil))
+	defer session.Shutdown(ctx)
+
+	opts := settings.DefaultOptions()
+	env, err := FetchGoEnv(ctx, toURI(""), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, snapshot, release, err := session.NewView(ctx, &Folder{Dir: toURI(""), Name: "a", Options: opts, Env: *env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { release() }()
+
+	// change writes the files, reports them to the session as changed on
+	// disk, and sets snapshot to the result.
+	change := func(files map[string]string) {
+		t.Helper()
+		var mods []file.Modification
+		for name, content := range files {
+			if err := os.MkdirAll(filepath.Dir(toURI(name).Path()), 0777); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(toURI(name).Path(), []byte(content), 0666); err != nil {
+				t.Fatal(err)
+			}
+			mods = append(mods, file.Modification{URI: toURI(name), Action: file.Change, OnDisk: true})
+		}
+		if _, err := session.DidModifyFiles(ctx, mods); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		if snapshot, release, err = view.Snapshot(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// recorded reports an error unless snapshot records exactly the
+	// directories want, relative to the module root.
+	recorded := func(want ...string) {
+		t.Helper()
+		snapshot.mu.Lock()
+		defer snapshot.mu.Unlock()
+		var got []string
+		for d := range snapshot.newPackageDirs.All() {
+			got = append(got, filepath.ToSlash(strings.TrimPrefix(d, dir)))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("recorded directories are %q, want %q", got, want)
+		}
+	}
+	await := func() {
+		t.Helper()
+		if err := snapshot.awaitLoaded(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	await()
+
+	// The load of a directory forgets it as it publishes the metadata, so
+	// that a snapshot cloned before reloadWorkspace returns does not load it
+	// again. The reload forgets the rest.
+	change(map[string]string{"o/o.go": "package o\n", "v/v.go": "package v\n"})
+	recorded("/o", "/v")
+	if err := snapshot.load(ctx, NoNetwork, dirLoadScope(toURI("o").Path())); err != nil {
+		t.Fatal(err)
+	}
+	recorded("/v")
+	await()
+	recorded()
+
+	// A change to a file excluded from the build is recorded only if it
+	// may have made the file part of the build.
+	const excluded = "//go:build ignore\n\npackage x\n"
+	change(map[string]string{"x/x.go": excluded})
+	recorded("/x")
+	await()
+	change(map[string]string{"x/x.go": excluded + "\nfunc _() {}\n"})
+	recorded()
+	change(map[string]string{"x/x.go": "package x\n"})
+	recorded("/x")
+	await()
+
+	// A directory that is not part of the workspace is forgotten too.
+	change(map[string]string{"testdata/t.go": "package t\n"})
+	recorded("/testdata")
+	await()
+	recorded()
+
+	// The directories that two changes recorded are kept by a reload that
+	// is cancelled during its load.
+	change(map[string]string{"q/q.go": "package q\n"})
+	change(map[string]string{"r/r.go": "package r\n"})
+	recorded("/q", "/r")
+	cancelled, cancel := context.WithCancel(ctx)
+	event.SetExporter(func(ctx context.Context, _ core.Event, lm label.Map) context.Context {
+		if keys.Start.Get(lm) == "cache.snapshot.load" {
+			cancel()
+		}
+		return ctx
+	})
+	t.Cleanup(func() { event.SetExporter(nil) })
+	snapshot.reloadWorkspace(cancelled)
+	if cancelled.Err() == nil {
+		t.Fatal("the reload made no load")
+	}
+	recorded("/q", "/r")
 }
