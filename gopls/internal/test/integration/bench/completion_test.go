@@ -276,7 +276,8 @@ func runCompletion(b *testing.B, test completionTest, followingEdit, completeUni
 		gopath = sharedEnv.Sandbox.GOPATH()
 	}
 	envvars := map[string]string{
-		"GOPATH": gopath,
+		"GOPATH":     gopath,
+		"GOMODCACHE": modCacheFor(gopath),
 	}
 
 	if *gomodcache != "" {

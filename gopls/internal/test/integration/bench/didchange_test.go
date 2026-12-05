@@ -152,7 +152,8 @@ func runDiagnosticsBenchmark(b *testing.B, test changeTest, operation string, ma
 	repo := getRepo(b, test.repo)
 	config := fake.EditorConfig{
 		Env: map[string]string{
-			"GOPATH": repo.sharedEnv(b).Sandbox.GOPATH(),
+			"GOPATH":     repo.sharedEnv(b).Sandbox.GOPATH(),
+			"GOMODCACHE": repo.sharedEnv(b).Sandbox.GOMODCACHE(),
 		},
 		Settings: map[string]any{
 			"diagnosticsDelay": "0s",

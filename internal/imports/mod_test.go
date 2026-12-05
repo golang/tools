@@ -1009,10 +1009,12 @@ func setup(t *testing.T, extraEnv map[string]string, main, wd string) *modTest {
 		t.Fatal(err)
 	}
 
+	// An empty GOMODCACHE would make the go command use the one in the
+	// user's go env file, which TestModVendorBuild cleans.
 	env := &ProcessEnv{
 		Env: map[string]string{
 			"GOPATH":      filepath.Join(dir, "gopath"),
-			"GOMODCACHE":  "",
+			"GOMODCACHE":  filepath.Join(dir, "gopath", "pkg", "mod"),
 			"GO111MODULE": "auto",
 			"GOSUMDB":     "off",
 			"GOPROXY":     proxydir.ToURL(proxyDir),
@@ -1263,6 +1265,7 @@ func TestInvalidModCache(t *testing.T) {
 	env := &ProcessEnv{
 		Env: map[string]string{
 			"GOPATH":      filepath.Join(dir, "gopath"),
+			"GOMODCACHE":  filepath.Join(dir, "gopath", "pkg", "mod"),
 			"GO111MODULE": "on",
 			"GOSUMDB":     "off",
 		},
