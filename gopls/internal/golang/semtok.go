@@ -155,11 +155,15 @@ func (tv *tokenVisitor) visit() {
 
 	for _, cg := range f.Comments {
 		for _, c := range cg.List {
-			// Only look at the comment that overlap the range.
-			if c.End() <= tv.start || c.Pos() >= tv.end {
+			// Only tokenize comments that overlap the range.
+			pos := c.Pos()
+			if pos >= tv.end {
 				continue
 			}
-			tv.comment(c, importByName)
+			text := commentSource(tv.pgf, c)
+			if pos+token.Pos(len(text)) > tv.start {
+				tv.comment(pos, string(text), importByName)
+			}
 		}
 	}
 }
@@ -231,9 +235,9 @@ func isScheme(s string) bool {
 // If the comment contains doc links or "go:" directives,
 // it emits a separate token for each link or directive and
 // each comment portion between them.
-func (tv *tokenVisitor) comment(c *ast.Comment, importByName map[string]*types.PkgName) {
-	if strings.HasPrefix(c.Text, "//go:") {
-		tv.godirective(c)
+func (tv *tokenVisitor) comment(pos token.Pos, text string, importByName map[string]*types.PkgName) {
+	if strings.HasPrefix(text, "//go:") {
+		tv.godirective(pos, text)
 		return
 	}
 
@@ -281,8 +285,8 @@ func (tv *tokenVisitor) comment(c *ast.Comment, importByName map[string]*types.P
 		}
 	}
 
-	pos := c.Pos()
-	for line := range strings.SplitSeq(c.Text, "\n") {
+	for rawLine := range strings.SplitSeq(text, "\n") {
+		line := strings.TrimSuffix(rawLine, "\r")
 		last := 0
 
 		for _, idx := range findDocLinkIndices(line) {
@@ -307,10 +311,8 @@ func (tv *tokenVisitor) comment(c *ast.Comment, importByName map[string]*types.P
 				last = idx[3]
 			}
 		}
-		if last != len(c.Text) {
-			tv.token(pos+token.Pos(last), len(line)-last, semtok.TokComment)
-		}
-		pos += token.Pos(len(line) + 1)
+		tv.token(pos+token.Pos(last), len(line)-last, semtok.TokComment)
+		pos += token.Pos(len(rawLine) + 1)
 	}
 }
 
@@ -335,6 +337,9 @@ func (tv *tokenVisitor) token(start token.Pos, length int, typ semtok.Type, modi
 	if rng.End.Line != rng.Start.Line {
 		// this happens if users are typing at the end of the file, but report nothing
 		return
+	}
+	if rng.End.Character == rng.Start.Character {
+		return // both sides of the \r in \r\n map to the same position
 	}
 	tv.tokens = append(tv.tokens, semtok.Token{
 		Line:      rng.Start.Line,
@@ -989,28 +994,28 @@ var godirectives = set.Set[string]{
 	"embed":               {},
 }
 
-// Tokenize godirective at the start of the comment c, if any, and the surrounding comment.
+// Tokenize a go: directive at the start of the comment, if any, and the surrounding comment.
 // If there is any failure, emits the entire comment as a TokComment token.
 // Directives are highlighted as-is, even if used incorrectly. Typically there are
 // dedicated analyzers that will warn about misuse.
-func (tv *tokenVisitor) godirective(c *ast.Comment) {
+func (tv *tokenVisitor) godirective(pos token.Pos, text string) {
 	// First check if '//go:directive args...' is a valid directive.
-	directive, args, _ := strings.Cut(c.Text, " ")
+	directive, args, _ := strings.Cut(text, " ")
 	kind, _ := strings.CutPrefix(directive, "//go:")
 	if !godirectives.Contains(kind) {
 		// Unknown 'go:' directive.
-		tv.token(c.Pos(), len(c.Text), semtok.TokComment)
+		tv.token(pos, len(text), semtok.TokComment)
 		return
 	}
 
 	// Make the 'go:directive' part stand out, the rest is comments.
-	tv.token(c.Pos(), len("//"), semtok.TokComment)
+	tv.token(pos, len("//"), semtok.TokComment)
 
-	directiveStart := c.Pos() + token.Pos(len("//"))
+	directiveStart := pos + token.Pos(len("//"))
 	tv.token(directiveStart, len(directive[len("//"):]), semtok.TokNamespace)
 
 	if len(args) > 0 {
-		tailStart := c.Pos() + token.Pos(len(directive)+len(" "))
+		tailStart := pos + token.Pos(len(directive)+len(" "))
 		tv.token(tailStart, len(args), semtok.TokComment)
 	}
 }
