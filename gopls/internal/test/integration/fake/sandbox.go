@@ -221,7 +221,8 @@ func (sb *Sandbox) GOPATH() string {
 	return sb.gopath
 }
 
-// GOMODCACHE returns the default module cache directory in the sandbox ($GOPATH/pkg/mod).
+// GOMODCACHE returns the module cache directory in the sandbox ($GOPATH/pkg/mod).
+// GoEnv sets it explicitly, so overriding GOPATH alone does not move it.
 func (sb *Sandbox) GOMODCACHE() string {
 	return filepath.Join(sb.gopath, "pkg", "mod")
 }
@@ -236,8 +237,10 @@ func (sb *Sandbox) GoEnv() map[string]string {
 		"GOSUMDB":          "off",
 		"GOPACKAGESDRIVER": "off",
 		"GOTOOLCHAIN":      "local", // tests should not download toolchains
-		// Explicitly empty so the go command defaults to $GOPATH/pkg/mod within the sandbox.
-		"GOMODCACHE": "",
+		// Set explicitly: an empty GOMODCACHE would make the go command use
+		// the one in the user's go env file ('go env -w GOMODCACHE=...'),
+		// and Close would clean it (golang/go#83622).
+		"GOMODCACHE": sb.GOMODCACHE(),
 	}
 }
 

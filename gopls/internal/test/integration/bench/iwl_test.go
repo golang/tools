@@ -84,7 +84,10 @@ func doIWL(b *testing.B, gopath string, repo *repo, openfiles []string, record b
 	if record {
 		b.StopTimer()
 	}
-	config := fake.EditorConfig{Env: map[string]string{"GOPATH": gopath}}
+	config := fake.EditorConfig{Env: map[string]string{
+		"GOPATH":     gopath,
+		"GOMODCACHE": modCacheFor(gopath),
+	}}
 	env, close := repo.newEnv(b, config, "iwl", record)
 	if record {
 		// Exclude teardown (subprocess shutdown and sandbox cleanup) from the

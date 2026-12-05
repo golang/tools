@@ -40,7 +40,10 @@ func BenchmarkInitialGoimportsScan(b *testing.B) {
 			// actual time.
 			b.StopTimer()
 			config := fake.EditorConfig{
-				Env: map[string]string{"GOPATH": *gopath},
+				Env: map[string]string{
+					"GOPATH":     *gopath,
+					"GOMODCACHE": modCacheFor(*gopath),
+				},
 			}
 			env, close := repo.newEnv(b, config, "imports", false)
 			defer close()
