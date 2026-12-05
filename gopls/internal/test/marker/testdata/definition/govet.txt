@@ -1,0 +1,72 @@
+This test exercises the Definition request in a go.vet file.
+
+Each reference pkg.Var in an enable or disable declaration
+(but not a quoted analyzer name or suite member name) denotes
+the Go package-level declaration.
+
+-- flags --
+-ignore_extra_diags
+
+-- go.mod --
+module example.com
+
+go 1.24
+
+-- check/check.go --
+package check
+
+type Analyzer struct{ Name string }
+
+var Foo = &Analyzer{Name: "foo"} //@loc(foo, "Foo")
+
+var Suite = []*Analyzer{Foo} //@loc(suite, "Suite")
+
+-- check/check_test.go --
+package check
+
+var TestFileVar = &Analyzer{Name: "testfilevar"}
+
+-- cmd/main.go --
+package main
+
+var MainVar = 1
+
+func main() {}
+
+-- testonly/testonly_test.go --
+package testonly
+
+var TestOnlyVar = 1
+
+-- sub/sub.go --
+package sub
+
+-- sub/go.vet --
+enable . example.com/check.Foo //@def("Foo", foo)
+
+-- bad/bad.go --
+package bad
+
+-- bad/go.vet --
+enable bad example.com/check.Foo //@def("Foo")
+
+-- go.vet --
+// Working cases: cursor at start/end of fully qualified symbol.
+enable ./... example.com/check.Foo      //@def(re"()example", foo), def(re"Foo()", foo)
+enable ./... example.com/check.Suite[*] //@def(re"()example", suite), def(re"Suite()", suite)
+enable (
+	importers example.com/check.Foo               //@def(re"()example", foo), def(re"Foo()", foo)
+	importers example.com/check.Suite[foo, other] //@def(re"()example", suite), def(re"Suite()", suite)
+)
+
+// Non-working cases: cursor outside fully qualified symbol.
+enable ./... example.com/check.Suite[*] //@def("enable"), def("./..."), def(re"() example"), def("*"), def("]")
+disable . example.com/check.Suite       //@def("disable"), def("."), def(re"Suite ()")
+disable . "printf"                      //@def("disable"), def("."), def("printf")
+
+// Non-working cases: unresolvable symbols or packages.
+enable . example.com/check.Missing        //@def("Missing")
+enable . example.com/check.TestFileVar    //@def("TestFileVar")
+enable . example.com/unloaded.X           //@def("X")
+enable . example.com/cmd.MainVar          //@def("MainVar")
+enable . example.com/testonly.TestOnlyVar //@def("TestOnlyVar")
