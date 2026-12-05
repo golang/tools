@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -522,6 +523,244 @@ func TestOrphanedFileDiagnostics_Shutdown(t *testing.T) {
 			t.Errorf("%s after Shutdown returned %v, want %v", check.name, err, ErrSessionShutdown)
 		}
 	}
+}
+
+// TestMetadataForFileTestVariants checks that MetadataForFile restores
+// the test variants of a package after a load of an importer has
+// restored only the ordinary package (golang/go#83277), and that it does
+// not keep reloading for a test variant that no longer exists.
+func TestMetadataForFileTestVariants(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+
+	const (
+		hubPkg = "example.com/a/hub"
+		hubTV  = "example.com/a/hub [example.com/a/hub.test]"
+		usePkg = "example.com/a/use"
+		useITV = "example.com/a/use [example.com/a/hub.test]"
+	)
+	files := map[string]string{
+		"go.mod":            "module example.com/a\ngo 1.18\n",
+		"hub/hub.go":        "package hub\n\nfunc Pulse() int { return 1 }\n",
+		"hub/hub.s":         "",
+		"hub/hub_test.go":   "package hub\n\nvar _ = Pulse()\n",
+		"hub/hub_x_test.go": "package hub_test\n\nimport _ \"example.com/a/use\"\n",
+		"use/use.go":        "package use\n\nimport \"example.com/a/hub\"\n\nvar _ = hub.Pulse()\n",
+	}
+
+	// setupWith loads a workspace of the given files with the given options,
+	// applies the modification returned by mod, and returns the resulting
+	// snapshot and a function that maps a file name to its URI.
+	setupWith := func(t *testing.T, files map[string]string, options map[string]any, mod func(toURI func(string) protocol.DocumentURI) file.Modification) (*Snapshot, func(string) protocol.DocumentURI) {
+		dir := writeFiles(t, files)
+		toURI := func(name string) protocol.DocumentURI {
+			return protocol.URIFromPath(filepath.Join(dir, name))
+		}
+		ctx := t.Context()
+		session := NewSession(ctx, New(nil))
+		t.Cleanup(func() { session.Shutdown(context.Background()) })
+
+		opts := settings.DefaultOptions()
+		if _, errs := opts.Set(options); len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		env, err := FetchGoEnv(ctx, toURI(""), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		folder := &Folder{Dir: toURI(""), Name: "a", Options: opts, Env: *env}
+		view, snapshot, release, err := session.NewView(ctx, folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = snapshot.awaitLoaded(ctx)
+		release()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := session.DidModifyFiles(ctx, []file.Modification{mod(toURI)}); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, release, err = view.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(release)
+		return snapshot, toURI
+	}
+	setup := func(t *testing.T, mod func(toURI func(string) protocol.DocumentURI) file.Modification) (*Snapshot, func(string) protocol.DocumentURI) {
+		return setupWith(t, files, nil, mod)
+	}
+
+	// metadataIDs calls MetadataForFile and returns the sorted package IDs
+	// and the number of loads it ran.
+	metadataIDs := func(t *testing.T, s *Snapshot, uri protocol.DocumentURI, removeITVs bool) ([]PackageID, uint64) {
+		before := atomic.LoadUint64(&loadID)
+		mps, err := s.MetadataForFile(t.Context(), uri, removeITVs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []PackageID
+		for _, mp := range mps {
+			got = append(got, mp.ID)
+		}
+		slices.Sort(got)
+		return got, atomic.LoadUint64(&loadID) - before
+	}
+
+	check := func(t *testing.T, s *Snapshot, uri protocol.DocumentURI, removeITVs bool, want []PackageID) {
+		t.Helper()
+		got, _ := metadataIDs(t, s, uri, removeITVs)
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("MetadataForFile(%s, %t) mismatch (-want +got):\n%s", path.Base(uri.Path()), removeITVs, diff)
+		}
+	}
+
+	checkNoLoad := func(t *testing.T, s *Snapshot, uri protocol.DocumentURI, removeITVs bool) {
+		t.Helper()
+		if _, loads := metadataIDs(t, s, uri, removeITVs); loads != 0 {
+			t.Errorf("MetadataForFile(%s, %t) ran %d loads, want 0", path.Base(uri.Path()), removeITVs, loads)
+		}
+	}
+
+	marked := func(s *Snapshot, id PackageID) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		_, ok := s.shouldLoad.Get(id)
+		return ok
+	}
+
+	// Changing the imports of hub.go invalidates hub, its test variants and
+	// its importers, including the intermediate test variant of use.
+	changeHub := func(toURI func(string) protocol.DocumentURI) file.Modification {
+		return file.Modification{
+			URI:        toURI("hub/hub.go"),
+			Action:     file.Open,
+			Version:    1,
+			Text:       []byte("package hub\n\nimport _ \"fmt\"\n\nfunc Pulse() int { return 1 }\n"),
+			LanguageID: "go",
+		}
+	}
+
+	t.Run("in-package test variant", func(t *testing.T) {
+		s, toURI := setup(t, changeHub)
+
+		// Hover and completion load use.go this way, which restores
+		// package hub only as a dependency.
+		metadataIDs(t, s, toURI("use/use.go"), true)
+		if !marked(s, hubTV) {
+			t.Fatalf("after loading use.go, %q is not marked for reloading; the test does not reach the bug", hubTV)
+		}
+		check(t, s, toURI("hub/hub.go"), true, []PackageID{hubPkg, hubTV})
+	})
+
+	t.Run("in-package test variant from test file", func(t *testing.T) {
+		s, toURI := setup(t, changeHub)
+
+		// A load of hub_test.go restores the test variant only. The mark of
+		// the ordinary package must survive it, so that the workspace
+		// reload restores the package.
+		check(t, s, toURI("hub/hub_test.go"), true, []PackageID{hubTV})
+		if !marked(s, hubPkg) {
+			t.Fatalf("after loading hub_test.go, %q is no longer marked for reloading", hubPkg)
+		}
+		if err := s.awaitLoaded(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		check(t, s, toURI("hub/hub.go"), true, []PackageID{hubPkg, hubTV})
+	})
+
+	t.Run("assembly file", func(t *testing.T) {
+		s, toURI := setup(t, changeHub)
+
+		metadataIDs(t, s, toURI("use/use.go"), true)
+		// A load of hub.s restores no package, so it must neither run nor
+		// clear the mark of the test variant.
+		checkNoLoad(t, s, toURI("hub/hub.s"), true)
+		if !marked(s, hubTV) {
+			t.Fatalf("after loading hub.s, %q is no longer marked for reloading", hubTV)
+		}
+		check(t, s, toURI("hub/hub.go"), true, []PackageID{hubPkg, hubTV})
+	})
+
+	t.Run("standalone file", func(t *testing.T) {
+		// With the "tool" tag in both standaloneTags and buildFlags,
+		// main.go is a file of package tool, but a load of main.go loads it
+		// alone, as a standalone file. It must not run, nor clear the mark
+		// of the in-package test variant, which it would not restore.
+		const toolTV = "example.com/a/tool [example.com/a/tool.test]"
+		files := map[string]string{
+			"go.mod":            "module example.com/a\ngo 1.18\n",
+			"tool/main.go":      "//go:build tool\n\npackage main\n\nfunc main() {}\n",
+			"tool/main_test.go": "package main\n",
+		}
+		options := map[string]any{
+			"standaloneTags": []any{"tool"},
+			"buildFlags":     []any{"-tags=tool"},
+		}
+		s, toURI := setupWith(t, files, options, func(toURI func(string) protocol.DocumentURI) file.Modification {
+			return file.Modification{
+				URI:        toURI("tool/main_test.go"),
+				Action:     file.Open,
+				Version:    1,
+				Text:       []byte("package main\n\nimport _ \"fmt\"\n"),
+				LanguageID: "go",
+			}
+		})
+
+		if !marked(s, toolTV) {
+			t.Fatalf("after changing main_test.go, %q is not marked for reloading; the test does not reach the bug", toolTV)
+		}
+		checkNoLoad(t, s, toURI("tool/main.go"), true)
+		if !marked(s, toolTV) {
+			t.Errorf("after MetadataForFile(main.go), %q is no longer marked for reloading", toolTV)
+		}
+	})
+
+	t.Run("intermediate test variant", func(t *testing.T) {
+		s, toURI := setup(t, changeHub)
+		use := toURI("use/use.go")
+
+		metadataIDs(t, s, use, true)
+		if !marked(s, useITV) {
+			t.Fatalf("after loading use.go, %q is not marked for reloading; the test does not reach the bug", useITV)
+		}
+		// Without intermediate test variants, there is nothing to reload.
+		checkNoLoad(t, s, use, true)
+		check(t, s, use, false, []PackageID{usePkg, useITV})
+		checkNoLoad(t, s, use, false)
+	})
+
+	t.Run("intermediate test variant on first load", func(t *testing.T) {
+		s, toURI := setup(t, changeHub)
+
+		// The file load restores package use, whose intermediate test
+		// variant is still marked.
+		check(t, s, toURI("use/use.go"), false, []PackageID{usePkg, useITV})
+	})
+
+	t.Run("deleted test file", func(t *testing.T) {
+		// Deleting the only in-package test file invalidates a test variant
+		// that no load can restore.
+		s, toURI := setup(t, func(toURI func(string) protocol.DocumentURI) file.Modification {
+			uri := toURI("hub/hub_test.go")
+			if err := os.Remove(uri.Path()); err != nil {
+				t.Fatal(err)
+			}
+			return file.Modification{URI: uri, Action: file.Delete, OnDisk: true, Version: -1}
+		})
+		hub := toURI("hub/hub.go")
+
+		if !marked(s, hubTV) {
+			t.Fatalf("after deleting hub_test.go, %q is not marked for reloading; the test does not reach the bug", hubTV)
+		}
+		check(t, s, hub, true, []PackageID{hubPkg})
+		if marked(s, hubTV) {
+			t.Errorf("after loading hub.go, %q is still marked for reloading", hubTV)
+		}
+		checkNoLoad(t, s, hub, true)
+	})
 }
 
 // TestReloadWorkspaceSerialization checks that concurrent calls to

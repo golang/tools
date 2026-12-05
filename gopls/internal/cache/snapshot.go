@@ -151,7 +151,9 @@ type Snapshot struct {
 	workspacePackages immutable.Map[PackageID, PackagePath]
 
 	// shouldLoad tracks packages that need to be reloaded, mapping a PackageID
-	// to the package paths that should be used to reload it
+	// to the package paths that should be used to reload it: its PkgPath,
+	// followed by its ForTest path if it is a test variant (equal to its
+	// PkgPath for an in-package test variant).
 	//
 	// When we try to load a package, we clear it from the shouldLoad map
 	// regardless of whether the load succeeded, to prevent endless loads.
@@ -695,7 +697,8 @@ func (s *Snapshot) NarrowestMetadataForPath(ctx context.Context, pkgPath Package
 // and secondarily by IsIntermediateTestVariant (false < true).
 // The result may include tests and intermediate test variants of
 // importable packages. If removeIntermediateTestVariants is provided,
-// intermediate test variants will be excluded.
+// intermediate test variants will be excluded; otherwise, restoring them
+// may require a reload of the workspace.
 // It returns an error if the context was cancelled.
 func (s *Snapshot) MetadataForFile(ctx context.Context, uri protocol.DocumentURI, removeIntermediateTestVariants bool) ([]*metadata.Package, error) {
 	if s.view.typ == AdHocView {
@@ -715,11 +718,16 @@ func (s *Snapshot) MetadataForFile(ctx context.Context, uri protocol.DocumentURI
 	// Start with the set of package associations derived from the last load.
 	pkgs := s.meta.ForFile[uri]
 
-	shouldLoad := false // whether any packages containing uri are marked 'shouldLoad'
+	shouldLoad := false // whether a load of uri would restore packages marked 'shouldLoad'
 	for _, pkg := range pkgs {
 		if p, _ := s.shouldLoad.Get(pkg.ID); len(p) > 0 {
 			shouldLoad = true
 		}
+	}
+	// A load of an importer may have restored the package containing uri as
+	// a dependency, without its in-package test variant (golang/go#83277).
+	if inPackage, _ := s.markedTestVariantsLocked(uri, pkgs); inPackage {
+		shouldLoad = true
 	}
 
 	// Check if uri is known to be unloadable.
@@ -729,7 +737,8 @@ func (s *Snapshot) MetadataForFile(ctx context.Context, uri protocol.DocumentURI
 
 	// Reload if loading is likely to improve the package associations for uri:
 	//  - uri is not contained in any valid packages
-	//  - ...or one of the packages containing uri is marked 'shouldLoad'
+	//  - ...or one of the packages containing uri, or the in-package test
+	//    variant of one, is marked 'shouldLoad'
 	//  - ...but uri is not unloadable
 	if (shouldLoad || len(pkgs) == 0) && !unloadable {
 		scope := fileLoadScope(uri)
@@ -754,10 +763,24 @@ func (s *Snapshot) MetadataForFile(ctx context.Context, uri protocol.DocumentURI
 
 		// We must clear scopes after loading.
 		//
-		// TODO(rfindley): unlike reloadWorkspace, this is simply marking loaded
+		// TODO(rfindley): unlike reloadWorkspace, this is mostly marking loaded
 		// packages as loaded. We could do this from snapshot.load and avoid
 		// raciness.
 		s.clearShouldLoad(scope)
+	}
+
+	// Only a workspace reload restores the intermediate test variants of the
+	// package containing uri for the tests of other packages. (An ad-hoc view
+	// has already reloaded the workspace above.)
+	if !removeIntermediateTestVariants && s.view.typ != AdHocView {
+		s.mu.Lock()
+		_, intermediate := s.markedTestVariantsLocked(uri, s.meta.ForFile[uri])
+		s.mu.Unlock()
+		if intermediate {
+			if err := s.awaitLoaded(ctx); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	// Retrieve the metadata.
@@ -1098,11 +1121,92 @@ func (s *Snapshot) clearShouldLoad(scopes ...loadScope) {
 			}
 		case fileLoadScope:
 			uri := protocol.DocumentURI(scope)
-			for _, pkg := range s.meta.ForFile[uri] {
-				s.shouldLoad.Delete(pkg.ID)
+			pkgs := s.meta.ForFile[uri]
+			var toDelete []PackageID
+			for _, pkg := range pkgs {
+				toDelete = append(toDelete, pkg.ID)
+			}
+			// A load of a file of an ordinary package also loads its
+			// in-package test variant. Clear the variant's mark even if the
+			// load did not restore it, for example because its last
+			// _test.go file was deleted; otherwise MetadataForFile would
+			// load uri again on every call.
+			if paths := s.ordinaryPkgPathsLocked(uri, pkgs); len(paths) > 0 {
+				for id, pkgPaths := range s.shouldLoad.All() {
+					if isInPackageTestVariantMark(pkgPaths) && slices.Contains(paths, pkgPaths[0]) {
+						toDelete = append(toDelete, id)
+					}
+				}
+			}
+			for _, id := range toDelete {
+				s.shouldLoad.Delete(id)
 			}
 		}
 	}
+}
+
+// markedTestVariantsLocked reports whether a test variant of an ordinary
+// package in pkgs that contains uri is marked 'shouldLoad': its in-package
+// test variant, which a load of uri restores, or one of its intermediate
+// test variants, which only a workspace reload restores.
+//
+// s.mu must be held.
+func (s *Snapshot) markedTestVariantsLocked(uri protocol.DocumentURI, pkgs []*metadata.Package) (inPackage, intermediate bool) {
+	if moreiters.Empty(s.shouldLoad.Keys()) {
+		return false, false
+	}
+	paths := s.ordinaryPkgPathsLocked(uri, pkgs)
+	if len(paths) == 0 {
+		return false, false
+	}
+	for _, pkgPaths := range s.shouldLoad.All() {
+		if len(pkgPaths) != 2 || !slices.Contains(paths, pkgPaths[0]) {
+			continue // not a test variant of one of paths
+		}
+		switch {
+		case isInPackageTestVariantMark(pkgPaths):
+			inPackage = true
+		case pkgPaths[0] != pkgPaths[1]+"_test": // not an external test package
+			intermediate = true
+		}
+		if inPackage && intermediate {
+			break
+		}
+	}
+	return inPackage, intermediate
+}
+
+// isInPackageTestVariantMark reports whether pkgPaths, a value of
+// Snapshot.shouldLoad, marks an in-package test variant.
+func isInPackageTestVariantMark(pkgPaths []PackagePath) bool {
+	return len(pkgPaths) == 2 && pkgPaths[0] == pkgPaths[1]
+}
+
+// ordinaryPkgPathsLocked returns the distinct package paths of the
+// ordinary packages (not test variants) in pkgs that contain uri as a Go
+// file. A load of uri loads each such package with its in-package test
+// variant, unless the file is not loaded as Go source in a package (see
+// [Snapshot.load]); then it returns nil.
+//
+// s.mu must be held.
+func (s *Snapshot) ordinaryPkgPathsLocked(uri protocol.DocumentURI, pkgs []*metadata.Package) []PackagePath {
+	var paths []PackagePath
+	for _, pkg := range pkgs {
+		if pkg.ForTest == "" && slices.Contains(pkg.GoFiles, uri) && !slices.Contains(paths, pkg.PkgPath) {
+			paths = append(paths, pkg.PkgPath)
+		}
+	}
+	if len(paths) > 0 {
+		if fh, ok := s.files.get(uri); ok {
+			if s.FileKind(fh) != file.Go {
+				return nil // e.g. an overlay with another language ID
+			}
+			if content, err := fh.Content(); err == nil && isStandaloneFile(content, s.Options().StandaloneTags) {
+				return nil // loaded alone, as command-line-arguments
+			}
+		}
+	}
+	return paths
 }
 
 // ReadFile returns a File for the given URI. If the file is unknown it is added
@@ -1935,10 +2039,11 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		// requiring reloading in the shouldLoad map.
 		if invalidateMetadata && !metadata.IsCommandLineArguments(mp.ID) {
 			needsReload := []PackagePath{mp.PkgPath}
-			if mp.ForTest != "" && mp.ForTest != mp.PkgPath &&
-				!metadata.IsCommandLineArguments(PackageID(mp.ForTest)) {
+			if mp.ForTest != "" && !metadata.IsCommandLineArguments(PackageID(mp.ForTest)) {
 				// When reloading test variants, always reload their ForTest package as
 				// well. Otherwise, we may miss test variants in the resulting load.
+				// (For an in-package test variant, ForTest is its own PkgPath, which
+				// tells its mark apart from that of the ordinary package.)
 				//
 				// TODO(rfindley): is this actually sufficient? Is it possible that
 				// other test variants may be invalidated? Either way, we should
