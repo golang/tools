@@ -357,6 +357,54 @@ func _() {
 	})
 }
 
+// TestReferencesDuringReload checks that references include a package's
+// in-package tests after the load of an importer has restored only the
+// ordinary package (golang/go#83277).
+//
+// Creating the buffer for hub/gen.go invalidates the metadata of both
+// variants of package hub and of the package that imports it. The hover
+// then loads package use, and with it the ordinary package hub as a
+// dependency. The test variant of hub is still awaiting its reload when
+// the query arrives.
+func TestReferencesDuringReload(t *testing.T) {
+	const files = `
+-- go.mod --
+module mod.com
+
+go 1.18
+-- hub/hub.go --
+package hub
+
+func Pulse() int { return 1 }
+-- hub/hub_test.go --
+package hub
+
+var _ = Pulse()
+-- use/use.go --
+package use
+
+import "mod.com/hub"
+
+var _ = hub.Pulse()
+`
+	WithOptions(
+		// Diagnosing the change would complete the reload,
+		// so keep that from happening during the test.
+		Settings{"diagnosticsDelay": "10m"},
+	).Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("hub/hub.go")
+		env.OpenFile("use/use.go")
+		env.CreateBuffer("hub/gen.go", "//go:build ignore\n\npackage hub\n")
+		env.Hover(env.RegexpSearch("use/use.go", "Pulse"))
+
+		got := fileLocations(env, env.References(env.RegexpSearch("hub/hub.go", `func (Pulse)`)))
+		want := []string{"hub/hub.go:3", "hub/hub_test.go:3", "use/use.go:5"}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("References(Pulse) returned unexpected diff (-want +got):\n%s", diff)
+		}
+	})
+}
+
 // This is a regression test for Issue #56169, in which interface
 // implementations in vendored modules were not found. The actual fix
 // was the same as for #55995; see TestVendoringInvalidatesMetadata.
