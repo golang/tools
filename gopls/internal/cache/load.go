@@ -54,6 +54,7 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 
 	var query []string
 	var standalone bool // whether this is a load of a standalone Go file
+	var external bool   // whether this is an on-demand load of an external package (without tests)
 
 	// Keep track of module query -> module path so that we can later correlate query
 	// errors with errors.
@@ -65,6 +66,13 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 			// The only time we pass package paths is when we're doing a
 			// partial workspace load. In those cases, the paths came back from
 			// go list and should already be GOPATH-vendorized when appropriate.
+			query = append(query, string(scope))
+
+		case externalPackageLoadScope:
+			if len(scopes) > 1 {
+				panic(fmt.Sprintf("internal error: load called with multiple scopes when an external package scope is present (%s)", scope))
+			}
+			external = true
 			query = append(query, string(scope))
 
 		case fileLoadScope:
@@ -130,6 +138,12 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 	defer cancel()
 
 	cfg := s.config(ctx, allowNetwork)
+	if external {
+		// External packages (stdlib and module dependencies) should match how
+		// they are loaded when imported: without test variants, whose test-only
+		// dependencies may not be in the workspace's go.mod.
+		cfg.Tests = false
+	}
 	pkgs, err := packages.Load(cfg, query...)
 
 	// If the context was canceled, return early. Otherwise, we might be
@@ -251,13 +265,14 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 		if isTestMain(pkg) {
 			continue
 		}
-		// Skip filtered packages. They may be added anyway if they're
-		// dependencies of non-filtered packages.
+		// Skip filtered packages, except for explicit on-demand external loads
+		// (e.g. vendored deps or an in-workspace GOMODCACHE), which would
+		// likewise be added if imported by a workspace package.
 		//
 		// TODO(rfindley): why exclude metadata arbitrarily here? It should be safe
 		// to capture all metadata.
 		// TODO(rfindley): what about compiled go files?
-		if allFilesExcluded(pkg.GoFiles, filterFunc) {
+		if !external && allFilesExcluded(pkg.GoFiles, filterFunc) {
 			continue
 		}
 		if mp := buildMetadata(newMetadata, cfg.Dir, standalone, pkg); mp != nil {
@@ -302,7 +317,7 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 	// missed (golang/go#83939). Clear non-workspace dependencies as well so
 	// reinitialization does not leave them queued for reloadWorkspace.
 	for id := range newMetadata {
-		if _, isWorkspace := workspacePackages.Value(id); loadedRoots.Contains(id) || !isWorkspace {
+		if _, isWorkspace := workspacePackages.Value(id); (!external && loadedRoots.Contains(id)) || !isWorkspace {
 			s.shouldLoad.Delete(id)
 		}
 	}

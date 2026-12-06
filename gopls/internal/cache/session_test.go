@@ -867,3 +867,151 @@ func TestReloadWorkspaceSerialization(t *testing.T) {
 		t.Errorf("concurrent awaitLoaded executed %d package loads, want 1", loads)
 	}
 }
+
+func TestMetadataForPath(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+
+	files := map[string]string{
+		"go.mod":              "module example.com/a\ngo 1.21\n",
+		"a.go":                "package a\n",
+		"later/go.mod":        "module example.com/later\ngo 1.21\n",
+		"later/later.go":      "package later\nfunc F() {}\n",
+		"later/later_test.go": "package later_test\nimport _ \"example.com/missingtestdep\"\n",
+	}
+	dir := writeFiles(t, files)
+	toURI := func(name string) protocol.DocumentURI {
+		return protocol.URIFromPath(filepath.Join(dir, name))
+	}
+
+	ctx := t.Context()
+	session := NewSession(ctx, New(nil))
+	defer session.Shutdown(ctx)
+
+	opts := settings.DefaultOptions()
+	env, err := FetchGoEnv(ctx, toURI(""), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := &Folder{Dir: toURI(""), Name: "a", Options: opts, Env: *env}
+	_, snapshot, release, err := session.NewView(ctx, folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseSnapshot := func() {
+		if release != nil {
+			release()
+			release = nil
+		}
+	}
+	defer releaseSnapshot()
+	if err := snapshot.awaitLoaded(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reserved go-list patterns, builtin, and invalid paths do not trigger loads.
+	for _, bad := range []PackagePath{"", ".", "./foo", "/abs", "a/../b", "a b", "file=a.go", "all", "std", "cmd", "tool", "work", "builtin", "a/...", "a...b"} {
+		before := atomic.LoadUint64(&loadID)
+		mps, err := snapshot.MetadataForPath(ctx, bad)
+		if err != nil || len(mps) != 0 {
+			t.Errorf("MetadataForPath(%q) = (%v, %v), want (nil, nil)", bad, mps, err)
+		}
+		if _, err := snapshot.NarrowestMetadataForPath(ctx, bad); !errors.Is(err, ErrNoPackageMetadata) {
+			t.Errorf("NarrowestMetadataForPath(%q) err = %v, want ErrNoPackageMetadata", bad, err)
+		}
+		if loads := atomic.LoadUint64(&loadID) - before; loads != 0 {
+			t.Errorf("path %q triggered %d loads, want 0", bad, loads)
+		}
+	}
+	if mps := snapshot.MetadataGraph().ForPackagePath["fmt"]; len(mps) != 0 {
+		t.Fatalf("fmt unexpectedly loaded before query: %v", mps)
+	}
+
+	// Unimported stdlib package loads once on demand and is reused thereafter.
+	before := atomic.LoadUint64(&loadID)
+	mps, err := snapshot.MetadataForPath(ctx, "fmt")
+	if err != nil || len(mps) != 1 || mps[0].PkgPath != "fmt" {
+		t.Fatalf("MetadataForPath(fmt) = (%v, %v), want [fmt]", mps, err)
+	}
+	if loads := atomic.LoadUint64(&loadID) - before; loads != 1 {
+		t.Errorf("first MetadataForPath(fmt) triggered %d loads, want 1", loads)
+	}
+	before = atomic.LoadUint64(&loadID)
+	if mps, err := snapshot.MetadataForPath(ctx, "fmt"); err != nil || len(mps) != 1 {
+		t.Fatalf("second MetadataForPath(fmt) = (%v, %v), want [fmt]", mps, err)
+	}
+	if loads := atomic.LoadUint64(&loadID) - before; loads != 0 {
+		t.Errorf("second MetadataForPath(fmt) triggered %d loads, want 0", loads)
+	}
+
+	// Missing package loads once and is cached in nonloadablePaths.
+	before = atomic.LoadUint64(&loadID)
+	if _, err := snapshot.NarrowestMetadataForPath(ctx, "example.com/later"); !errors.Is(err, ErrNoPackageMetadata) {
+		t.Fatalf("NarrowestMetadataForPath(later) err = %v, want ErrNoPackageMetadata", err)
+	}
+	if loads := atomic.LoadUint64(&loadID) - before; loads != 1 {
+		t.Errorf("first miss triggered %d loads, want 1", loads)
+	}
+	before = atomic.LoadUint64(&loadID)
+	if _, err := snapshot.NarrowestMetadataForPath(ctx, "example.com/later"); !errors.Is(err, ErrNoPackageMetadata) {
+		t.Fatalf("cached miss err = %v, want ErrNoPackageMetadata", err)
+	}
+	if loads := atomic.LoadUint64(&loadID) - before; loads != 0 {
+		t.Errorf("cached miss triggered %d loads, want 0", loads)
+	}
+
+	// A metadata-affecting Go file edit clears nonloadablePaths.
+	releaseSnapshot()
+	if _, err := session.DidModifyFiles(ctx, []file.Modification{{
+		URI:        toURI("a.go"),
+		Action:     file.Open,
+		Version:    1,
+		Text:       []byte("package a\nimport _ \"fmt\"\n"),
+		LanguageID: "go",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, release, err = session.Views()[0].Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.nonloadablePaths.Contains("example.com/later") {
+		t.Errorf("nonloadablePaths was not cleared after metadata-affecting edit")
+	}
+
+	// Re-populate nonloadablePaths, then update go.mod to require/replace
+	// example.com/later (whose _test.go imports a missing dep, verifying
+	// on-demand loading skips tests).
+	if _, err := snapshot.NarrowestMetadataForPath(ctx, "example.com/later"); !errors.Is(err, ErrNoPackageMetadata) {
+		t.Fatalf("re-populated miss err = %v, want ErrNoPackageMetadata", err)
+	}
+	releaseSnapshot()
+	newGoMod := "module example.com/a\ngo 1.21\nrequire example.com/later v0.0.0\nreplace example.com/later => ./later\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(newGoMod), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.DidModifyFiles(ctx, []file.Modification{{
+		URI:    toURI("go.mod"),
+		Action: file.Change,
+		OnDisk: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, release, err = session.Views()[0].Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshot.awaitLoaded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if mps := snapshot.MetadataGraph().ForPackagePath["example.com/later"]; len(mps) != 0 {
+		t.Fatalf("later unexpectedly loaded as workspace package: %v", mps)
+	}
+	mp, err := snapshot.NarrowestMetadataForPath(ctx, "example.com/later")
+	if err != nil || mp.PkgPath != "example.com/later" {
+		t.Fatalf("NarrowestMetadataForPath(later) after go.mod update = (%v, %v), want example.com/later", mp, err)
+	}
+	if mps := snapshot.MetadataGraph().ForPackagePath["example.com/later"]; len(mps) != 1 {
+		t.Errorf("got %d metadata packages for example.com/later, want 1 (no test variant)", len(mps))
+	}
+}

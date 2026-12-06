@@ -8,7 +8,6 @@ package govet
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -80,13 +79,22 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 		}
 	}
 
+	if len(files) == 0 {
+		return nil, nil
+	}
+
+	meta, err := snapshot.LoadMetadataGraph(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	reports := make(map[protocol.DocumentURI][]*cache.Diagnostic, len(files))
 	for uri, fh := range files {
 		dir := uri.DirPath()
 		dirPath, inWorkspace := dirPaths[dir]
 		fromStd := vetfile.InStd(dir, dirPath, gorootSrc)
 		isGOROOTSrc := gorootSrc != "" && dir == gorootSrc
-		diags, err := diagnoseOne(ctx, snapshot, fh, dirPath, inWorkspace, fromStd, isGOROOTSrc)
+		diags, err := diagnoseOne(ctx, snapshot, meta, fh, dirPath, inWorkspace, fromStd, isGOROOTSrc)
 		if err != nil {
 			return nil, err
 		}
@@ -95,7 +103,7 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 	return reports, nil
 }
 
-func diagnoseOne(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, dirPath string, inWorkspace, fromStd, allowGlobal bool) ([]*cache.Diagnostic, error) {
+func diagnoseOne(ctx context.Context, snapshot *cache.Snapshot, meta *metadata.Graph, fh file.Handle, dirPath string, inWorkspace, fromStd, allowGlobal bool) ([]*cache.Diagnostic, error) {
 	pv, err := snapshot.ParseVet(ctx, fh)
 	if err != nil {
 		if pv == nil || len(pv.ParseErrors) == 0 {
@@ -150,17 +158,17 @@ func diagnoseOne(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, 
 			}
 			continue
 		}
+		// Query the already-loaded metadata graph directly rather than
+		// snapshot.NarrowestMetadataForPath so typing in go.vet does not
+		// invoke go list on every keystroke.
 		// TODO(hxjiang): load external analyzer packages on demand when their
 		// module is required in go.mod.
-		mp, err := snapshot.NarrowestMetadataForPath(ctx, metadata.PackagePath(d.Var.PkgPath))
-		if err != nil {
-			if errors.Is(err, cache.ErrNoPackageMetadata) {
-				// TODO(hxjiang): report a diagnostic when the referenced
-				// package cannot be found once go.vet files are enabled by
-				// default (no longer behind GOEXPERIMENT=vetfiles).
-				continue
-			}
-			return nil, err
+		mp := meta.NarrowestForPath(metadata.PackagePath(d.Var.PkgPath))
+		if mp == nil {
+			// TODO(hxjiang): report a diagnostic when the referenced
+			// package cannot be found once go.vet files are enabled by
+			// default (no longer behind GOEXPERIMENT=vetfiles).
+			continue
 		}
 		if mp.ForTest != "" {
 			continue // test-only package; skip silently
