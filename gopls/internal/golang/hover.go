@@ -21,7 +21,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -2105,15 +2104,26 @@ func computeSizeOffsetInfo(pkg *cache.Package, curIdent inspector.Cursor, obj ty
 		if tStruct, ok := obj.Type().Underlying().(*types.Struct); ok && is[*types.TypeName](obj) && size > 0 {
 			fields := slices.Collect(tStruct.Fields())
 			if len(fields) > 0 {
-				// Sort into descending (most compact) order
-				// and recompute size of entire struct.
-				sort.Slice(fields, func(i, j int) bool {
-					return sizes.Sizeof(fields[i].Type()) >
-						sizes.Sizeof(fields[j].Type())
+				// Sort fields into the most compact order (zero-sized first, then descending
+				// by alignment and size) and recompute the size of the entire struct.
+				slices.SortFunc(fields, func(a, b *types.Var) int {
+					sizeA := sizes.Sizeof(a.Type())
+					sizeB := sizes.Sizeof(b.Type())
+					if d := boolCompare(sizeA != 0, sizeB != 0); d != 0 {
+						return d // zero < nonzero
+					}
+
+					alignA := sizes.Alignof(a.Type())
+					alignB := sizes.Alignof(b.Type())
+					if alignA != alignB {
+						return cmp.Compare(alignB, alignA)
+					}
+					return cmp.Compare(sizeB, sizeA)
 				})
-				offsets := sizes.Offsetsof(fields)
-				compactSize := offsets[len(offsets)-1] + sizes.Sizeof(fields[len(fields)-1].Type())
-				wasted = 100 * (size - compactSize) / size
+				compactSize := sizes.Sizeof(types.NewStruct(fields, nil))
+				if compactSize < size {
+					wasted = 100 * (size - compactSize) / size
+				}
 			}
 		}
 	}
