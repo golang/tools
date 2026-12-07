@@ -360,7 +360,7 @@ func TestGorootTest(t *testing.T) {
 func TestTypeparamTest(t *testing.T) {
 	testenv.NeedsGOROOTDir(t, "test")
 
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		// See ssa/TestTypeparamTest.
 		t.Skip("Consistent flakes on wasm (e.g. https://go.dev/issues/64726)")
 	}

@@ -670,7 +670,7 @@ func TestTypeparamTest(t *testing.T) {
 	// Tests use a fake goroot to stub out standard libraries with declarations in
 	// testdata/src. Decreases runtime from ~80s to ~1s.
 
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		// Consistent flakes on wasm (#64726, #69409, #69410).
 		// Needs more investigation, but more likely a wasm issue
 		// Disabling for now.

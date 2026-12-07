@@ -359,7 +359,7 @@ func TestCheckDependencyChanges(t *testing.T) {
 }
 
 func TestVulncheckPreference(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		t.Skip("test not supported in wasm")
 	}
 	t.Setenv(GoplsConfigDirEnvvar, t.TempDir())
