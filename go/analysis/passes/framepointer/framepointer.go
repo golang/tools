@@ -2,11 +2,10 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package framepointer defines an Analyzer that reports assembly code
-// that clobbers the frame pointer before saving it.
 package framepointer
 
 import (
+	_ "embed"
 	"go/build"
 	"regexp"
 	"strings"
@@ -16,11 +15,12 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 )
 
-const Doc = "report assembly that clobbers the frame pointer before saving it"
+//go:embed doc.go
+var doc string
 
 var Analyzer = &analysis.Analyzer{
 	Name: "framepointer",
-	Doc:  Doc,
+	Doc:  analyzerutil.MustExtractDoc(doc, "framepointer"),
 	URL:  "https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/framepointer",
 	Run:  run,
 }

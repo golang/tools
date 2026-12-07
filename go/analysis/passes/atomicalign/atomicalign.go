@@ -2,14 +2,10 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package atomicalign defines an Analyzer that checks for non-64-bit-aligned
-// arguments to sync/atomic functions. On non-32-bit platforms, those functions
-// panic if their argument variables are not 64-bit aligned. It is therefore
-// the caller's responsibility to arrange for 64-bit alignment of such variables.
-// See https://golang.org/pkg/sync/atomic/#pkg-note-BUG
 package atomicalign
 
 import (
+	_ "embed"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -18,14 +14,16 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/types/typeutil"
+	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
-const Doc = "check for non-64-bits-aligned arguments to sync/atomic functions"
+//go:embed doc.go
+var doc string
 
 var Analyzer = &analysis.Analyzer{
 	Name:     "atomicalign",
-	Doc:      Doc,
+	Doc:      analyzerutil.MustExtractDoc(doc, "atomicalign"),
 	URL:      "https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/atomicalign",
 	Requires: []*analysis.Analyzer{inspect.Analyzer},
 	Run:      run,

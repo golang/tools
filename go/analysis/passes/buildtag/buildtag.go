@@ -2,10 +2,10 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package buildtag defines an Analyzer that checks build tags.
 package buildtag
 
 import (
+	_ "embed"
 	"go/ast"
 	"go/build/constraint"
 	"go/parser"
@@ -17,11 +17,12 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 )
 
-const Doc = "check //go:build and // +build directives"
+//go:embed doc.go
+var doc string
 
 var Analyzer = &analysis.Analyzer{
 	Name: "buildtag",
-	Doc:  Doc,
+	Doc:  analyzerutil.MustExtractDoc(doc, "buildtag"),
 	URL:  "https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/buildtag",
 	Run:  runBuildTag,
 }

@@ -2,12 +2,11 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package asmdecl defines an Analyzer that reports mismatches between
-// assembly files and Go declarations.
 package asmdecl
 
 import (
 	"bytes"
+	_ "embed"
 	"fmt"
 	"go/ast"
 	"go/build"
@@ -22,11 +21,12 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 )
 
-const Doc = "report mismatches between assembly files and Go declarations"
+//go:embed doc.go
+var doc string
 
 var Analyzer = &analysis.Analyzer{
 	Name: "asmdecl",
-	Doc:  Doc,
+	Doc:  analyzerutil.MustExtractDoc(doc, "asmdecl"),
 	URL:  "https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/asmdecl",
 	Run:  run,
 }
