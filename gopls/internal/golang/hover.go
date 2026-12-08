@@ -115,11 +115,15 @@ type hoverResult struct {
 	footer string
 }
 
+// PkgURLFunc forms URLs of package or symbol documentation,
+// matching [Web.PkgURL] bound to a specific view.
+type PkgURLFunc func(path PackagePath, fragment string) protocol.URI
+
 // Hover implements the "textDocument/hover" RPC for Go files.
 // It may return nil even on success.
 //
 // If pkgURL is non-nil, it should be used to generate doc links.
-func Hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng protocol.Range, pkgURL func(path PackagePath, fragment string) protocol.URI) (*protocol.Hover, error) {
+func Hover(ctx context.Context, snapshot *cache.Snapshot, pkgURL PkgURLFunc, fh file.Handle, rng protocol.Range) (*protocol.Hover, error) {
 	ctx, done := event.Start(ctx, "golang.Hover")
 	defer done()
 
@@ -140,6 +144,42 @@ func Hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng pr
 			Value: hover,
 		},
 		Range: rng,
+	}, nil
+}
+
+// HoverObject returns formatted hover content for obj, declared in pkg
+// (for example, when hovering a Go symbol referenced from a non-Go file
+// such as an assembly or go.vet file). It may return nil even on success.
+//
+// If pkgURL is non-nil, it should be used to generate doc links.
+func HoverObject(ctx context.Context, snapshot *cache.Snapshot, pkgURL PkgURLFunc, pkg *cache.Package, obj types.Object) (*protocol.MarkupContent, error) {
+	var h *hoverResult
+	if isBuiltin(obj) {
+		var err error
+		h, err = hoverBuiltin(ctx, snapshot, obj)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		pgf, err := pkg.FileEnclosing(obj.Pos())
+		if err != nil {
+			return nil, err
+		}
+		_, h, err = hoverAt(ctx, snapshot, pkg, pgf, astutil.RangeOf(obj.Pos(), obj.Pos()), nil, false)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if h == nil {
+		return nil, nil
+	}
+	hover, err := formatHover(h, snapshot.Options(), pkgURL)
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.MarkupContent{
+		Kind:  snapshot.Options().PreferredContentFormat,
+		Value: hover,
 	}, nil
 }
 
@@ -286,6 +326,10 @@ func hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng pr
 		posRange = astutil.RangeOf(pos, pos)
 	}
 
+	return hoverAt(ctx, snapshot, pkg, pgf, posRange, hoverRange, sizeInfo)
+}
+
+func hoverAt(ctx context.Context, snapshot *cache.Snapshot, pkg *cache.Package, pgf *parsego.File, posRange astutil.Range, hoverRange *protocol.Range, sizeInfo bool) (protocol.Range, *hoverResult, error) {
 	// Find cursor for selection.
 	cur, ok := pgf.Cursor().FindByPos(posRange.Pos(), posRange.End())
 	if !ok {
@@ -1717,7 +1761,7 @@ func parseFull(ctx context.Context, snapshot *cache.Snapshot, fset *token.FileSe
 }
 
 // If pkgURL is non-nil, it should be used to generate doc links.
-func formatHover(h *hoverResult, options *settings.Options, pkgURL func(path PackagePath, fragment string) protocol.URI) (string, error) {
+func formatHover(h *hoverResult, options *settings.Options, pkgURL PkgURLFunc) (string, error) {
 	markdown := options.PreferredContentFormat == protocol.Markdown
 	maybeFenced := func(s string) string {
 		if s != "" && markdown {
@@ -1884,7 +1928,7 @@ func StdSymbolOf(obj types.Object) *stdlib.Symbol {
 }
 
 // If pkgURL is non-nil, it should be used to generate doc links.
-func formatLink(h *hoverResult, options *settings.Options, pkgURL func(path PackagePath, fragment string) protocol.URI) string {
+func formatLink(h *hoverResult, options *settings.Options, pkgURL PkgURLFunc) string {
 	if options.LinksInHover == settings.LinksInHover_None || h.LinkPath == "" {
 		return ""
 	}

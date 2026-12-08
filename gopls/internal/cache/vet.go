@@ -25,7 +25,7 @@ type ParsedVetFile struct {
 	ParseErrors []*Diagnostic
 }
 
-// ParseVet parses a go.vet file, using a cache.
+// ParseVet parses a go.vet file, using a cache. It may return partial results and an error.
 func (s *Snapshot) ParseVet(ctx context.Context, fh file.Handle) (*ParsedVetFile, error) {
 	uri := fh.URI()
 
@@ -92,5 +92,5 @@ func parseVetImpl(ctx context.Context, fh file.Handle) (*ParsedVetFile, error) {
 		File:        vf,
 		Mapper:      m,
 		ParseErrors: parseErrors,
-	}, nil
+	}, parseErr
 }
