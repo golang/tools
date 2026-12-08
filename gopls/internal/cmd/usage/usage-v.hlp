@@ -40,6 +40,7 @@ Features
   inspect               display the target's definition location, hover docs, and signature
   remote                interact with the gopls daemon
   links                 list links in a file
+  lsp                   send raw LSP JSON-RPC messages to gopls
   move_decl             move the targets' declarations to another file
   outgoing-calls        display direct callees of a function
   prepare_rename        test validity of a rename operation at location

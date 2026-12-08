@@ -74,6 +74,11 @@ type application struct {
 	// are applied, in particular when the server makes an ApplyEdits
 	// downcall to the client. Present only for commands that apply edits.
 	editFlags *EditFlags
+
+	// applyEdit, if non-nil, handles workspace/applyEdit requests from the
+	// server in place of editFlags. 'gopls lsp' uses it to print edits
+	// instead of applying them. It must be set before connect.
+	applyEdit func(context.Context, *protocol.ApplyWorkspaceEditParams) (*protocol.ApplyWorkspaceEditResult, error)
 }
 
 // EditFlags defines flags common to {code{action,lens},format,imports,rename}
@@ -349,6 +354,7 @@ func (app *application) featureCommands() []command {
 		&inspect{app: app},
 		newRemote(app),
 		&links{app: app},
+		&lsp{app: app},
 		&moveDecl{app: app},
 		// Default Limit: 100 follows gopls/doc/design/gopls-cli.md (go.dev/cl/768861).
 		&outgoingCalls{CallFlags: CallFlags{app: app, Limit: 100}},
@@ -406,8 +412,9 @@ func (app *application) connect(ctx context.Context) (*cli, *cache.Session, erro
 	}
 	client := newClient(app, options)
 	var (
-		svr  protocol.Server
-		sess *cache.Session
+		svr      protocol.Server
+		jsonConn jsonrpc2.Conn // non-nil when connected to a -remote daemon
+		sess     *cache.Session
 	)
 	if app.Remote == "" {
 		// local
@@ -425,7 +432,7 @@ func (app *application) connect(ctx context.Context) (*cli, *cache.Session, erro
 			return nil, nil, err
 		}
 		stream := jsonrpc2.NewHeaderStream(netConn)
-		jsonConn := jsonrpc2.NewConn(stream)
+		jsonConn = jsonrpc2.NewConn(stream)
 		svr = protocol.ServerDispatcher(jsonConn)
 		ctx = protocol.WithClient(ctx, client)
 
@@ -450,6 +457,7 @@ func (app *application) connect(ctx context.Context) (*cli, *cache.Session, erro
 	if err != nil {
 		return nil, nil, err
 	}
+	cli.conn = jsonConn
 	return cli, sess, nil
 }
 
@@ -518,7 +526,7 @@ func (client *client) initialize(ctx context.Context, server protocol.Server, pa
 		return nil, err
 	}
 	client.initializeResult = result
-	return &cli{client, server}, nil
+	return &cli{client: client, server: server}, nil
 }
 
 // client implements [protocol.Client] and defines the LSP client
@@ -546,6 +554,7 @@ type client struct {
 type cli struct {
 	*client
 	server protocol.Server
+	conn   jsonrpc2.Conn // non-nil in -remote mode; used for raw RPC in lsp.go
 }
 
 // cmdFile represents an open file in the gopls command LSP client.
@@ -787,6 +796,9 @@ func anySlice[T any](s []T) []any {
 }
 
 func (cli *client) ApplyEdit(ctx context.Context, p *protocol.ApplyWorkspaceEditParams) (*protocol.ApplyWorkspaceEditResult, error) {
+	if f := cli.app.applyEdit; f != nil {
+		return f(ctx, p)
+	}
 	if err := cli.applyWorkspaceEdit(&p.Edit); err != nil {
 		return &protocol.ApplyWorkspaceEditResult{FailureReason: err.Error()}, nil
 	}

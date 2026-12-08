@@ -26,9 +26,11 @@ package cmd_test
 // - Add tests for client-only commands: serve, help, api-json, licenses.
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -38,6 +40,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"golang.org/x/tools/gopls/internal/cmd"
 	"golang.org/x/tools/gopls/internal/debug"
 	"golang.org/x/tools/gopls/internal/protocol"
@@ -107,6 +110,8 @@ func TestSubcommandTelemetry(t *testing.T) {
 		{[]string{"definition"}, "gopls/subcommand:definition"},
 		{[]string{"inspect"}, "gopls/subcommand:inspect"},
 		{[]string{"references"}, "gopls/subcommand:references"},
+		{[]string{"lsp"}, ""},
+		{[]string{"lsp", "-input=-", "extra"}, "gopls/subcommand:lsp-input"},
 		{[]string{"remote", "debug", "a", "b"}, "gopls/subcommand:remote-debug"},
 		{[]string{"nosuchcmd"}, ""},
 		{[]string{"remote", "nosuchsubcmd"}, ""},
@@ -2073,6 +2078,279 @@ func TestCommandLineErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLSPInput tests the 'lsp' subcommand (lsp.go).
+func TestLSPInput(t *testing.T) {
+	t.Parallel()
+
+	const files = `
+-- go.mod --
+module example.com
+go 1.18
+
+-- a.go --
+package a
+
+func Helper() {}
+
+func Caller() {
+	Helper()
+}
+`
+
+	t.Run("multi_message", func(t *testing.T) {
+		t.Parallel()
+		tree := writeTree(t, files)
+		aPath := filepath.Join(tree, "a.go")
+		origA := mustReadFile(t, aPath)
+		aURI := protocol.URIFromPath(aPath)
+		newPath := filepath.Join(tree, "new.go")
+		if err := os.WriteFile(newPath, nil, 0666); err != nil {
+			t.Fatal(err)
+		}
+		newURI := protocol.URIFromPath(newPath)
+
+		largeText := "package a\n" + strings.Repeat("// padding line for >64KiB test\n", 2500) + "func Large() {}\n"
+		didOpenParams, err := json.Marshal(protocol.DidOpenTextDocumentParams{
+			TextDocument: protocol.TextDocumentItem{
+				URI:        aURI,
+				LanguageID: "go",
+				Version:    1,
+				Text:       largeText,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		type wantLine struct {
+			contains []string
+			excludes []string
+		}
+		steps := []struct {
+			in  string
+			out []wantLine
+		}{
+			{in: fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":%s}`, didOpenParams)}, // >64 KiB didOpen overlay
+			{in: ""}, // blank line skipped
+			{ // CRLF + string ID
+				in:  fmt.Sprintf(`{"jsonrpc":"2.0","id":"sym-1","method":"textDocument/documentSymbol","params":{"textDocument":{"uri":%q}}}`+"\r", aURI),
+				out: []wantLine{{contains: []string{`"id":"sym-1"`, `"Large"`}}},
+			},
+			{ // unimplemented method returns JSON-RPC MethodNotFound (-32601)
+				in:  fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"textDocument/declaration","params":{"textDocument":{"uri":%q},"position":{"line":0,"character":0}}}`, aURI),
+				out: []wantLine{{contains: []string{`"id":2`, `-32601`}}},
+			},
+			{ // handler error
+				in:  `{"jsonrpc":"2.0","id":3,"method":"workspace/executeCommand","params":{"command":"gopls.no_such_command"}}`,
+				out: []wantLine{{contains: []string{`"id":3`, `"error"`}}},
+			},
+			{ // omitted params
+				in:  `{"jsonrpc":"2.0","id":4,"method":"workspace/symbol"}`,
+				out: []wantLine{{contains: []string{`"id":4`}, excludes: []string{`"error"`}}},
+			},
+			{ // notification triggering workspace/applyEdit
+				in:  fmt.Sprintf(`{"jsonrpc":"2.0","method":"workspace/didCreateFiles","params":{"files":[{"uri":%q}]}}`, newURI),
+				out: []wantLine{{contains: []string{`"method":"workspace/applyEdit"`, `"id":"gopls-lsp:1"`}}},
+			},
+			{ // request triggering workspace/applyEdit before its own response
+				in: fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"workspace/executeCommand","params":{"command":"gopls.add_import","arguments":[{"ImportPath":"os","URI":%q}]}}`, aURI),
+				out: []wantLine{
+					{contains: []string{`"method":"workspace/applyEdit"`, `"id":"gopls-lsp:2"`}},
+					{contains: []string{`"id":5`}, excludes: []string{`"error"`}},
+				},
+			},
+		}
+
+		var inLines []string
+		var wantLines []wantLine
+		for _, s := range steps {
+			inLines = append(inLines, s.in)
+			wantLines = append(wantLines, s.out...)
+		}
+
+		// Deliberately omit trailing newline to cover EOF without '\n'.
+		inFile := filepath.Join(tree, "input.jsonl")
+		if err := os.WriteFile(inFile, []byte(strings.Join(inLines, "\n")), 0666); err != nil {
+			t.Fatal(err)
+		}
+
+		res := gopls(t, tree, "lsp", "-input="+inFile)
+		res.checkExit(true)
+
+		gotLines := strings.Split(strings.TrimSuffix(res.stdout, "\n"), "\n")
+		if len(gotLines) != len(wantLines) {
+			t.Fatalf("got %d stdout lines, want %d:\n%s", len(gotLines), len(wantLines), res.stdout)
+		}
+		for i, want := range wantLines {
+			got := gotLines[i]
+			for _, sub := range want.contains {
+				if !strings.Contains(got, sub) {
+					t.Errorf("line %d = %s, want substring %q", i, got, sub)
+				}
+			}
+			for _, sub := range want.excludes {
+				if strings.Contains(got, sub) {
+					t.Errorf("line %d = %s, unexpected substring %q", i, got, sub)
+				}
+			}
+		}
+		// applyEdit requests are printed to stdout without modifying files on disk.
+		checkContent(t, newPath, "")
+		checkContent(t, aPath, origA)
+	})
+
+	// Failing notification: prints line number to stderr, processes remaining lines, exits non-zero.
+	t.Run("failing_notification", func(t *testing.T) {
+		t.Parallel()
+		tree := writeTree(t, files)
+		aURI := protocol.URIFromPath(filepath.Join(tree, "a.go"))
+		input := strings.Join([]string{
+			`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":"not-an-object"}`,
+			fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":%q}}}`, aURI),
+		}, "\n") + "\n"
+		inFile := filepath.Join(tree, "input.jsonl")
+		if err := os.WriteFile(inFile, []byte(input), 0666); err != nil {
+			t.Fatal(err)
+		}
+		res := gopls(t, tree, "lsp", "-input="+inFile)
+		res.checkExit(false)
+		res.checkStderr(`line 1:`)
+		res.checkStdout(`"id":1`)
+	})
+
+	// -remote=auto parity with in-process execution.
+	t.Run("remote_parity", func(t *testing.T) {
+		t.Parallel()
+		needsAutoRemote(t)
+		tree := writeTree(t, files)
+		xdg := runtimeDir(t)
+		env := []string{"XDG_RUNTIME_DIR=" + xdg}
+		aURI := protocol.URIFromPath(filepath.Join(tree, "a.go"))
+		input := strings.Join([]string{
+			fmt.Sprintf(`{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":%q,"type":2}]}}`, aURI),
+			fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":%q}}}`, aURI),
+			fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"textDocument/declaration","params":{"textDocument":{"uri":%q},"position":{"line":0,"character":0}}}`, aURI),
+			fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"workspace/executeCommand","params":{"command":"gopls.add_import","arguments":[{"ImportPath":"os","URI":%q}]}}`, aURI),
+		}, "\n") + "\n"
+		inFile := filepath.Join(tree, "input.jsonl")
+		if err := os.WriteFile(inFile, []byte(input), 0666); err != nil {
+			t.Fatal(err)
+		}
+		want := gopls(t, tree, "lsp", "-input="+inFile)
+		want.checkExit(true)
+		if want.stdout == "" {
+			t.Fatal("in-process stdout is empty")
+		}
+
+		got := goplsWithEnv(t, tree, env, "-remote=auto;lsp1", "-remote.listen.timeout="+listenTimeout, "lsp", "-input="+inFile)
+		got.checkExit(true)
+		if diff := cmp.Diff(want.stdout, got.stdout); diff != "" {
+			t.Errorf("-remote stdout mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	// Invalid lines and CLI argument errors.
+	t.Run("invalid_lines", func(t *testing.T) {
+		t.Parallel()
+		tree := writeTree(t, files)
+		aURI := protocol.URIFromPath(filepath.Join(tree, "a.go"))
+
+		res := gopls(t, tree, "lsp")
+		res.checkExit(false)
+		res.checkStderr(`-input`)
+
+		res = gopls(t, tree, "lsp", "-input=-", "extra")
+		res.checkExit(false)
+		res.checkStderr(`positional`)
+
+		for _, tc := range []struct {
+			name    string
+			line    string
+			wantErr string
+		}{
+			{"malformed_json", `{not json`, `invalid character`},
+			{"response", `{"jsonrpc":"2.0","id":1,"result":null}`, `unexpected JSON-RPC response`},
+			{"non_server_method", `{"jsonrpc":"2.0","id":1,"method":"workspace/applyEdit","params":{}}`, `unknown or non-server method`},
+			{"lifecycle_initialize", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, `lifecycle method`},
+			{"notification_with_id", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"textDocument/didClose","params":{"textDocument":{"uri":%q}}}`, aURI), `is a notification`},
+			{"request_without_id", fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/documentSymbol","params":{"textDocument":{"uri":%q}}}`, aURI), `is a request`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				inFile := filepath.Join(t.TempDir(), tc.name+".jsonl")
+				// Leading blank line verifies 1-based line numbering.
+				if err := os.WriteFile(inFile, []byte("\n"+tc.line+"\n"), 0666); err != nil {
+					t.Fatal(err)
+				}
+				res := gopls(t, tree, "lsp", "-input="+inFile)
+				res.checkExit(false)
+				res.checkStderr(`line 2:`, tc.wantErr)
+			})
+		}
+	})
+
+	// Streaming stdin pipe: write request 1, read response 1, then write request 2.
+	t.Run("streaming_stdin", func(t *testing.T) {
+		t.Parallel()
+		testenv.NeedsTool(t, "go")
+		tree := writeTree(t, files)
+		aURI := protocol.URIFromPath(filepath.Join(tree, "a.go"))
+
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "lsp", "-input=-")
+		cmd.Env = append(os.Environ(), "ENTRYPOINT=goplsMain", "GOPACKAGESDRIVER=off")
+		cmd.Dir = tree
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdoutPipe, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		var waited bool
+		t.Cleanup(func() {
+			stdin.Close()
+			if !waited {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			}
+			if t.Failed() && stderr.Len() > 0 {
+				t.Logf("gopls stderr:\n%s", stderr.String())
+			}
+		})
+
+		// Read each response before writing the next request to verify per-line flushing.
+		out := bufio.NewReader(stdoutPipe)
+		for _, id := range []int{1, 2} {
+			req := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":%q}}}`+"\n", id, aURI)
+			if _, err := io.WriteString(stdin, req); err != nil {
+				t.Fatal(err)
+			}
+			resp, err := out.ReadString('\n')
+			if err != nil {
+				t.Fatalf("reading response %d: %v", id, err)
+			}
+			if !strings.Contains(resp, fmt.Sprintf(`"id":%d`, id)) || !strings.Contains(resp, `"Helper"`) {
+				t.Errorf("response %d = %s, want id:%d with Helper", id, resp, id)
+			}
+		}
+
+		if err := stdin.Close(); err != nil {
+			t.Fatal(err)
+		}
+		err = cmd.Wait()
+		waited = true
+		if err != nil {
+			t.Fatalf("gopls lsp exited with error: %v (stderr: %s)", err, stderr.String())
+		}
+	})
 }
 
 // -- test framework --

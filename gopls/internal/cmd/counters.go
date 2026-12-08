@@ -28,5 +28,14 @@ func countSubcommand(cmd command) {
 		return
 	}
 	bucket := strings.ReplaceAll(strings.TrimPrefix(cmdPath(cmd), "gopls "), " ", "-")
+	// Record -input mode separately so it stays distinct from future per-method
+	// subcommands (gopls/subcommand:lsp-<method>). Bare 'gopls lsp' without
+	// -input is an error, so don't emit an error-only bucket for it.
+	if l, ok := cmd.(*lsp); ok {
+		if l.Input == "" {
+			return
+		}
+		bucket = "lsp-input"
+	}
 	counter.Inc("gopls/subcommand:" + bucket)
 }
