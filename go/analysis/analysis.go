@@ -245,6 +245,9 @@ func (pass *Pass) String() string {
 // Facts are encoded and decoded using encoding/gob.
 // A Fact may implement the GobEncoder/GobDecoder interfaces
 // to customize its encoding. Fact encoding should not fail.
+// (A Fact type that cannot be serialized, for example because its
+// encode method returns [error.ErrUnsupported], cannot be used in
+// most drivers, which analyze each unit in a separate process.)
 //
 // A Fact should not be modified once exported.
 type Fact interface {

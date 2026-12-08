@@ -408,6 +408,12 @@ func applyDiffsAndCompare(pkg *types.Package, filename string, original, want []
 // Unexpected diagnostics and facts, and unmatched expectations, are
 // reported as errors to the Testing.
 //
+// Run also checks that each fact exported by the analyzer can be
+// serialized, and that encoding twice in a row produces the same
+// data. (A fact whose encode method returns [errors.ErrUnsupported]
+// is exempt from these checks, but such analyzers cannot be used in
+// most drivers, which analyze packages in separate processes.)
+//
 // Run reports an error to the Testing if loading or analysis failed.
 // Run also returns a Result for each package for which analysis was
 // attempted, even if unsuccessful. It is safe for a test to ignore all

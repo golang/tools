@@ -242,6 +242,9 @@ if the default encoding is unsuitable. Facts should be stateless.
 Because serialized facts may appear within build outputs, the gob encoding
 of a fact must be deterministic, to avoid spurious cache misses in
 build systems that use content-addressable caches.
+(A fact type that cannot be serialized, for example because its
+encode method returns [error.ErrUnsupported], cannot be used in
+most drivers, which analyze each unit in a separate process.)
 
 The Pass type has functions to import and export facts,
 associated either with an object or with a package:
