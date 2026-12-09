@@ -89,13 +89,9 @@ func (i *inspect) Run(ctx context.Context, args ...string) error {
 		IncludeSource: i.Src,
 	}
 	cmd := protocolcommand.NewInspectCommand("inspect target", params)
-	res, err := executeCommand(ctx, cli.server, cmd)
+	inspectResult, err := executeCommandResult[protocolcommand.InspectResult](ctx, cli.server, cmd)
 	if err != nil {
 		return fmt.Errorf("execute command: %v", err)
-	}
-	inspectResult, ok := res.(protocolcommand.InspectResult)
-	if !ok {
-		return fmt.Errorf("%T can't convert to command.InspectResult", res)
 	}
 	span, err := target.span(ctx, cli)
 	if err != nil {

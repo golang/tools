@@ -12,9 +12,11 @@ package cmd_test
 // (including ENTRYPOINT) to the daemon that it starts.
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -294,6 +296,80 @@ func TestRemoteAutoOptionsParity(t *testing.T) {
 			t.Errorf("codelens -remote stdout = <<%s>>, want <<%s>>", res.stdout, want.stdout)
 		}
 	}
+}
+
+// TestRemoteAutoCommandResults tests that subcommands that use values of
+// static type any in the protocol (such as command results) produce the
+// same output whether run in-process or against a daemon, which decodes
+// such values generically from JSON.
+func TestRemoteAutoCommandResults(t *testing.T) {
+	t.Parallel()
+	needsAutoRemote(t)
+
+	tree := writeTree(t, remoteFiles)
+	xdg := runtimeDir(t)
+	env := []string{"XDG_RUNTIME_DIR=" + xdg}
+	remoteArgs := func(args ...string) []string {
+		return append([]string{"-remote=auto;rt", "-remote.listen.timeout=" + listenTimeout}, args...)
+	}
+
+	t.Run("references", func(t *testing.T) {
+		want := gopls(t, tree, "references", "example.com.Hello")
+		want.checkExit(true)
+
+		got := goplsWithEnv(t, tree, env, remoteArgs("references", "example.com.Hello")...)
+		got.checkExit(true)
+		if got.stdout != want.stdout {
+			t.Errorf("references -remote stdout = <<%s>>, want <<%s>>", got.stdout, want.stdout)
+		}
+	})
+
+	t.Run("inspect", func(t *testing.T) {
+		want := gopls(t, tree, "inspect", "example.com.Hello")
+		want.checkExit(true)
+
+		got := goplsWithEnv(t, tree, env, remoteArgs("inspect", "example.com.Hello")...)
+		got.checkExit(true)
+		if got.stdout != want.stdout {
+			t.Errorf("inspect -remote stdout = <<%s>>, want <<%s>>", got.stdout, want.stdout)
+		}
+	})
+
+	// semtok reads the SemanticTokensProvider server capability.
+	t.Run("semtok", func(t *testing.T) {
+		want := gopls(t, tree, "semtok", "a.go")
+		want.checkExit(true)
+
+		got := goplsWithEnv(t, tree, env, remoteArgs("semtok", "a.go")...)
+		got.checkExit(true)
+		if got.stdout != want.stdout {
+			t.Errorf("semtok -remote stdout = <<%s>>, want <<%s>>", got.stdout, want.stdout)
+		}
+	})
+
+	// execute prints the JSON result of an arbitrary command. The order of
+	// object keys may differ (in-process results are encoded from Go
+	// structs, remote ones from maps), so compare the decoded values.
+	t.Run("execute", func(t *testing.T) {
+		args := []string{"execute", "gopls.resolve_target",
+			`{"textDocument": {"uri": "file://` + filepath.ToSlash(tree) + `/"}, "target": "example.com.Hello"}`}
+		want := gopls(t, tree, args...)
+		want.checkExit(true)
+		want.checkStdout(`"name": "Hello"`)
+
+		got := goplsWithEnv(t, tree, env, remoteArgs(args...)...)
+		got.checkExit(true)
+		var gotJSON, wantJSON any
+		if err := json.Unmarshal([]byte(got.stdout), &gotJSON); err != nil {
+			t.Fatalf("execute -remote stdout is not JSON: %v\n%s", err, got.stdout)
+		}
+		if err := json.Unmarshal([]byte(want.stdout), &wantJSON); err != nil {
+			t.Fatalf("execute stdout is not JSON: %v\n%s", err, want.stdout)
+		}
+		if !reflect.DeepEqual(gotJSON, wantJSON) {
+			t.Errorf("execute -remote stdout = <<%s>>, want <<%s>>", got.stdout, want.stdout)
+		}
+	})
 }
 
 // listenTimeout is the -remote.listen.timeout of the daemons started by these

@@ -1097,8 +1097,7 @@ func diagnoseFiles(ctx context.Context, server protocol.Server, files []protocol
 	cmd := protocolcommand.NewDiagnoseFilesCommand("Diagnose files", protocolcommand.DiagnoseFilesArgs{
 		Files: files,
 	})
-	_, err := executeCommand(ctx, server, cmd)
-	return err
+	return executeCommand(ctx, server, cmd)
 }
 
 func (cli *cli) terminate(ctx context.Context) {

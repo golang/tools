@@ -78,13 +78,9 @@ func resolveTarget(ctx context.Context, cli *cli, flags TargetQueryFlags, dir, t
 		Target:       targetQuery,
 	}
 	cmd := protocolcommand.NewResolveTargetCommand("resolve target", params)
-	res, err := executeCommand(ctx, cli.server, cmd)
+	resolveTargetResult, err := executeCommandResult[protocolcommand.ResolveTargetResult](ctx, cli.server, cmd)
 	if err != nil {
 		return nil, err
-	}
-	resolveTargetResult, ok := res.(protocolcommand.ResolveTargetResult)
-	if !ok {
-		return nil, fmt.Errorf("%T can't convert to command.ResolveTargetResult", res)
 	}
 	targets := make([]target, len(resolveTargetResult.Matches))
 	for i, m := range resolveTargetResult.Matches {

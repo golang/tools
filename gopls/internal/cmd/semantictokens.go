@@ -99,8 +99,11 @@ func (c *semanticToken) Run(ctx context.Context, args ...string) error {
 	if err != nil {
 		return err
 	}
-	legend := cli.initializeResult.Capabilities.SemanticTokensProvider.(protocol.SemanticTokensOptions).Legend
-	return decorate(legend, file, resp.Data)
+	provider, err := convertJSON[protocol.SemanticTokensOptions](cli.initializeResult.Capabilities.SemanticTokensProvider)
+	if err != nil {
+		return fmt.Errorf("server's semanticTokensProvider: %v", err)
+	}
+	return decorate(provider.Legend, file, resp.Data)
 }
 
 // mark provides a human-readable representation of protocol.SemanticTokens.

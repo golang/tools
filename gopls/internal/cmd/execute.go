@@ -89,14 +89,15 @@ func (e *execute) Run(ctx context.Context, args ...string) error {
 	}
 	defer cli.terminate(ctx)
 
-	res, err := executeCommand(ctx, cli.server, &protocol.Command{
+	// The result type depends on the command, so print its JSON as is.
+	res, err := executeCommandResult[json.RawMessage](ctx, cli.server, &protocol.Command{
 		Command:   cmd,
 		Arguments: jsonArgs,
 	})
 	if err != nil {
 		return err
 	}
-	if res != nil {
+	if string(res) != "null" {
 		data, err := json.MarshalIndent(res, "", "\t")
 		if err != nil {
 			log.Fatal(err)
@@ -106,11 +107,54 @@ func (e *execute) Run(ctx context.Context, args ...string) error {
 	return nil
 }
 
-// executeCommand executes a protocol.Command, displaying progress
-// messages and awaiting completion of asynchronous commands.
-func executeCommand(ctx context.Context, server protocol.Server, cmd *protocol.Command) (any, error) {
-	return server.ExecuteCommand(ctx, &protocol.ExecuteCommandParams{
+// executeCommand executes a protocol.Command, ignoring its result.
+// Use [executeCommandResult] for commands whose result is needed.
+func executeCommand(ctx context.Context, server protocol.Server, cmd *protocol.Command) error {
+	_, err := server.ExecuteCommand(ctx, &protocol.ExecuteCommandParams{
 		Command:   cmd.Command,
 		Arguments: cmd.Arguments,
 	})
+	return err
+}
+
+// executeCommandResult executes a protocol.Command and returns its
+// result as a value of type T.
+//
+// The result of [protocol.Server.ExecuteCommand] has static type any,
+// so it is converted to T using [convertJSON].
+func executeCommandResult[T any](ctx context.Context, server protocol.Server, cmd *protocol.Command) (T, error) {
+	res, err := server.ExecuteCommand(ctx, &protocol.ExecuteCommandParams{
+		Command:   cmd.Command,
+		Arguments: cmd.Arguments,
+	})
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	result, err := convertJSON[T](res)
+	if err != nil {
+		return result, fmt.Errorf("result of %s: %v", cmd.Command, err)
+	}
+	return result, nil
+}
+
+// convertJSON converts v to type T by encoding it as JSON and decoding
+// the result.
+//
+// It is needed for protocol values of static type any (such as command
+// results and some server capabilities), whose dynamic type depends on
+// how the server is connected: an in-process server provides the
+// server's Go value, but a remote server (-remote) provides the generic
+// decoding of its JSON form (such as map[string]any). The conversion
+// is applied even in-process, so that both modes behave alike.
+func convertJSON[T any](v any) (T, error) {
+	var result T
+	data, err := json.Marshal(v)
+	if err != nil {
+		return result, fmt.Errorf("encoding %T: %v", v, err)
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return result, fmt.Errorf("decoding as %T: %v", result, err)
+	}
+	return result, nil
 }

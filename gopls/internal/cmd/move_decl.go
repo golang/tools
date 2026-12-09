@@ -86,7 +86,7 @@ func (m *moveDecl) Run(ctx context.Context, args ...string) error {
 		Locations:   locs,
 		Destination: protocol.URIFromPath(dest),
 	})
-	if _, err := executeCommand(ctx, cli.server, cmd); err != nil {
+	if err := executeCommand(ctx, cli.server, cmd); err != nil {
 		return fmt.Errorf("moving %s: %v", strings.Join(names, ", "), err)
 	}
 	return nil

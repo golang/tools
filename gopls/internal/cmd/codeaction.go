@@ -184,7 +184,7 @@ func (cmd *codeaction) Run(ctx context.Context, args ...string) error {
 			if act.Command != nil {
 				// This may cause the server to make
 				// an ApplyEdit downcall to the client.
-				if _, err := executeCommand(ctx, cli.server, act.Command); err != nil {
+				if err := executeCommand(ctx, cli.server, act.Command); err != nil {
 					return err
 				}
 				// The specification says that commands should

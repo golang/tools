@@ -121,8 +121,7 @@ func (r *codelens) Run(ctx context.Context, args ...string) error {
 
 		// -exec: run the first matching code lens.
 		if r.Exec {
-			_, err := executeCommand(ctx, cli.server, lens.Command)
-			return err
+			return executeCommand(ctx, cli.server, lens.Command)
 		}
 
 		// No -exec: list matching code lenses.
