@@ -335,6 +335,19 @@ func TestRemoteAutoCommandResults(t *testing.T) {
 		}
 	})
 
+	// symbols reads the elements of a DocumentSymbol result.
+	t.Run("symbols", func(t *testing.T) {
+		want := gopls(t, tree, "symbols", "a.go")
+		want.checkExit(true)
+		want.checkStdout("Hello Constant")
+
+		got := goplsWithEnv(t, tree, env, remoteArgs("symbols", "a.go")...)
+		got.checkExit(true)
+		if got.stdout != want.stdout {
+			t.Errorf("symbols -remote stdout = <<%s>>, want <<%s>>", got.stdout, want.stdout)
+		}
+	})
+
 	// semtok reads the SemanticTokensProvider server capability.
 	t.Run("semtok", func(t *testing.T) {
 		want := gopls(t, tree, "semtok", "a.go")

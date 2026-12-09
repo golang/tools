@@ -6,7 +6,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"sort"
@@ -51,42 +50,18 @@ func (r *symbols) Run(ctx context.Context, args ...string) error {
 	if err != nil {
 		return err
 	}
-	for _, s := range symbols {
-		if m, ok := s.(map[string]any); ok {
-			s, err = mapToSymbol(m)
-			if err != nil {
-				return err
-			}
-		}
-		switch t := s.(type) {
-		case protocol.DocumentSymbol:
-			printDocumentSymbol(t)
-		case protocol.SymbolInformation:
-			printSymbolInformation(t)
-		}
+	// The protocol allows either DocumentSymbol or SymbolInformation
+	// elements, but the server sends SymbolInformation only to clients
+	// that lack hierarchical symbol support, which this one claims;
+	// see initParams.
+	docSymbols, err := convertJSON[[]protocol.DocumentSymbol](symbols)
+	if err != nil {
+		return fmt.Errorf("document symbols: %v", err)
+	}
+	for _, s := range docSymbols {
+		printDocumentSymbol(s)
 	}
 	return nil
-}
-
-func mapToSymbol(m map[string]any) (any, error) {
-	b, err := json.Marshal(m)
-	if err != nil {
-		return nil, err
-	}
-
-	if _, ok := m["selectionRange"]; ok {
-		var s protocol.DocumentSymbol
-		if err := json.Unmarshal(b, &s); err != nil {
-			return nil, err
-		}
-		return s, nil
-	}
-
-	var s protocol.SymbolInformation
-	if err := json.Unmarshal(b, &s); err != nil {
-		return nil, err
-	}
-	return s, nil
 }
 
 func printDocumentSymbol(s protocol.DocumentSymbol) {
@@ -98,10 +73,6 @@ func printDocumentSymbol(s protocol.DocumentSymbol) {
 	for _, c := range s.Children {
 		fmt.Printf("\t%s %s %s\n", c.Name, c.Kind, positionToString(c.SelectionRange))
 	}
-}
-
-func printSymbolInformation(s protocol.SymbolInformation) {
-	fmt.Printf("%s %s %s\n", s.Name, s.Kind, positionToString(s.Location.Range))
 }
 
 func positionToString(r protocol.Range) string {
