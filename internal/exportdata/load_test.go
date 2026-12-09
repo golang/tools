@@ -17,6 +17,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -94,6 +95,7 @@ func checkListPackage(t testing.TB, fset *token.FileSet, lp *listPackage, checke
 		files = append(files, f)
 	}
 	conf := types.Config{
+		Sizes: types.SizesFor("gc", runtime.GOARCH), // use host arch (not amd64) like 'go list -export'
 		Importer: importerFunc(func(path string) (*types.Package, error) {
 			if mapped, ok := lp.ImportMap[path]; ok {
 				path = mapped // e.g. vendoring
