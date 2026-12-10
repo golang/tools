@@ -70,9 +70,8 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 		case dirLoadScope:
 			// An absolute directory is a pattern for the package in it.
 			// If there is none, go list reports an error for this pattern
-			// alone. The trailing separator keeps go list from taking a
-			// file that has replaced a directory named like a Go source
-			// file for one, and all the other patterns with it.
+			// alone. The trailing separator keeps a file that replaced the
+			// directory from making go list read every pattern as a file.
 			query = append(query, string(scope)+string(filepath.Separator))
 
 		case fileLoadScope:
@@ -294,14 +293,6 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 			}
 			updates[mp.ID] = mp
 			s.shouldLoad.Delete(mp.ID)
-		}
-	}
-	// Like shouldLoad, forget the loaded directories with the metadata
-	// update, so that a snapshot cloned from this one does not load them
-	// again.
-	for _, scope := range scopes {
-		if dir, ok := scope.(dirLoadScope); ok {
-			s.newPackageDirs.Remove(string(dir))
 		}
 	}
 

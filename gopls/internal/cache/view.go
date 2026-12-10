@@ -593,51 +593,43 @@ func checkIgnored(suffix string) bool {
 }
 
 // isWorkspaceDir reports whether dir is in a workspace module, and is not
-// excluded from the pattern <root>/... with which gopls loads that module.
-// It approximates the go command's walk, using the ignore directives of
-// the nearest go.mod file; go list may differ, for example when go.work
-// lists a nested module before the module that contains it.
-func (s *Snapshot) isWorkspaceDir(ctx context.Context, dir string) bool {
-	// go list treats "..." in any pattern as a wildcard, so such a
-	// directory cannot be loaded on its own.
-	if strings.Contains(dir, "...") {
-		return false
-	}
+// skipped by go list ./... run at the root of that module. It approximates
+// the go command's walk, using the ignore directives of the nearest go.mod
+// file; go list may differ, for example when go.work lists a nested module
+// before the module that contains it.
+//
+// It returns (false, ctx.Err()) if the context is done, even if the file
+// reads succeed from a cache, and a nil error otherwise.
+func (s *Snapshot) isWorkspaceDir(ctx context.Context, dir string) (bool, error) {
 	// The nearest go.mod file must be that of a workspace module: dir may
 	// be in a nested module that is not in the workspace, or in no module.
 	modURI, err := findRootPattern(ctx, protocol.URIFromPath(dir), "go.mod", s)
-	if err != nil || !s.view.workspaceModFiles.Contains(modURI) {
-		return false
+	if err != nil {
+		return false, ctx.Err() // findRootPattern fails only if the context is done
 	}
-	// go list excludes a directory by its path relative to the module
-	// root, and the whole module by the name of its root. It skips the
-	// directories below one named vendor.
-	root := modURI.DirPath()
-	rel := strings.TrimPrefix(dir, root)
-	if checkIgnored(filepath.Base(root)) || checkIgnored(rel) || belowVendor(rel) {
-		return false
+	if !s.view.workspaceModFiles.Contains(modURI) {
+		return false, ctx.Err()
+	}
+	// go list excludes a directory by its path relative to the module root.
+	rel := strings.TrimPrefix(dir, modURI.DirPath())
+	if checkIgnored(rel) {
+		return false, ctx.Err()
 	}
 	// The ignore directives come from the snapshot's go.mod, which follows
 	// the editor's buffer. The go command reads the saved go.mod for a
 	// "<dir>/..." pattern, so while go.mod has unsaved edits to its ignore
 	// lines, the two can disagree. A go.mod that cannot be read or parsed
 	// has no directives.
-	fh, err := s.ReadFile(ctx, modURI)
-	if err != nil {
-		return true
+	var ignores []*modfile.Ignore
+	if fh, err := s.ReadFile(ctx, modURI); err == nil {
+		if pm, err := s.ParseMod(ctx, fh); err == nil {
+			ignores = pm.File.Ignore
+		}
 	}
-	pm, err := s.ParseMod(ctx, fh)
-	if err != nil {
-		return true
+	if ctx.Err() != nil {
+		return false, ctx.Err()
 	}
-	return !ignoredByDirective(pm.File.Ignore, rel)
-}
-
-// belowVendor reports whether an element of the path rel, other than the
-// last, is named vendor.
-func belowVendor(rel string) bool {
-	elems := strings.Split(filepath.ToSlash(rel), "/")
-	return slices.Contains(elems[:len(elems)-1], "vendor")
+	return !ignoredByDirective(ignores, rel), nil
 }
 
 // ignoredByDirective reports whether go list ignores the directory at the
@@ -827,8 +819,9 @@ func (s *Snapshot) initialize(ctx context.Context, firstAttempt bool) {
 
 	s.initialized = true
 	s.initialErr = initialErr
-	// The load above covered every workspace module whose go.mod file could
-	// be parsed; a change on disk to another reinitializes the workspace.
+	// Clear the recorded directories even if the load failed: it asked for
+	// every workspace module whose go.mod file parses and names a module,
+	// and a change on disk to a go.mod file reinitializes the workspace.
 	s.newPackageDirs.Clear()
 }
 
