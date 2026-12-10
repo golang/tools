@@ -1452,6 +1452,15 @@ const (
 		res.checkExit(false)
 		res.checkStderr("package not found: example.com/b")
 	}
+	{ // Go file path or position passed as target (golang/go#83951)
+		res := gopls(t, tree, "inspect", "-src", "./a/a.go")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(`invalid target "./a/a.go": expected a symbol (e.g. pkg.Symbol), not a Go file path`))
+
+		res = gopls(t, tree, "inspect", "a/a.go:6:6")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(`invalid target "a/a.go:6:6": expected a symbol (e.g. pkg.Symbol), not a file position`))
+	}
 	{ // success
 		res := gopls(t, tree, "inspect", "example.com/a.someFunctionName")
 		res.checkExit(true)

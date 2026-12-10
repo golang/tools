@@ -76,3 +76,12 @@ type with struct {
 
 // tests file operations with dotted directories
 //@resolvetarget("../pkg.with.x", "", toplevel_x)
+
+// A package directory ending in ".go" still resolves when followed by a symbol.
+//@resolvetarget("pkg.go.Sym", "", pkg_go_sym)
+//@resolvetarget("Sym", "pkg.go", pkg_go_sym)
+
+-- pkg.go/pkg.go --
+package pkggo
+
+var Sym = 1 //@target(pkg_go_sym, "mod.test/resolvetarget/pkg.go", "Sym", "Sym")
