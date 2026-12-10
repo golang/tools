@@ -7,10 +7,12 @@ package cache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,6 +22,10 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/settings"
 	"golang.org/x/tools/gopls/internal/test/integration/fake"
+	"golang.org/x/tools/internal/event"
+	"golang.org/x/tools/internal/event/core"
+	"golang.org/x/tools/internal/event/keys"
+	"golang.org/x/tools/internal/event/label"
 	"golang.org/x/tools/internal/testenv"
 )
 
@@ -836,4 +842,481 @@ func TestReloadWorkspaceSerialization(t *testing.T) {
 	if loads := atomic.LoadUint64(&loadID) - before; loads != 1 {
 		t.Errorf("concurrent awaitLoaded executed %d package loads, want 1", loads)
 	}
+}
+
+// TestReloadWorkspaceNewPackageDirs checks which directories changes on
+// disk record in Snapshot.newPackageDirs, that a workspace reload loads
+// them even in a module with no package yet, and that it forgets them
+// unless it is cancelled (golang/go#83278).
+func TestReloadWorkspaceNewPackageDirs(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+
+	// The module has no package yet.
+	dir := writeFiles(t, map[string]string{"go.mod": "module example.com/a\ngo 1.21\n"})
+	toURI := func(name string) protocol.DocumentURI {
+		return protocol.URIFromPath(filepath.Join(dir, name))
+	}
+
+	ctx := t.Context()
+	session := NewSession(ctx, New(nil))
+	defer session.Shutdown(ctx)
+
+	opts := settings.DefaultOptions()
+	env, err := FetchGoEnv(ctx, toURI(""), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, snapshot, release, err := session.NewView(ctx, &Folder{Dir: toURI(""), Name: "a", Options: opts, Env: *env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { release() }()
+
+	// change writes the files, reports them to the session as changed on
+	// disk, and sets snapshot to the result.
+	change := func(files map[string]string) {
+		t.Helper()
+		var mods []file.Modification
+		for name, content := range files {
+			if err := os.MkdirAll(filepath.Dir(toURI(name).Path()), 0777); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(toURI(name).Path(), []byte(content), 0666); err != nil {
+				t.Fatal(err)
+			}
+			mods = append(mods, file.Modification{URI: toURI(name), Action: file.Change, OnDisk: true})
+		}
+		if _, err := session.DidModifyFiles(ctx, mods); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		if snapshot, release, err = view.Snapshot(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// recorded reports an error unless snapshot records exactly the
+	// directories want, relative to the module root.
+	recorded := func(want ...string) {
+		t.Helper()
+		snapshot.mu.Lock()
+		defer snapshot.mu.Unlock()
+		var got []string
+		for d := range snapshot.newPackageDirs.All() {
+			got = append(got, filepath.ToSlash(strings.TrimPrefix(d, dir)))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("recorded directories are %q, want %q", got, want)
+		}
+	}
+	await := func() {
+		t.Helper()
+		if err := snapshot.awaitLoaded(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	await()
+
+	// In a module with no package yet, the reload loads the first package
+	// created on disk, with its test variant.
+	change(map[string]string{"p/p.go": "package p\n", "p/p_test.go": "package p\n"})
+	await()
+	for _, id := range []PackageID{"example.com/a/p", "example.com/a/p [example.com/a/p.test]"} {
+		if snapshot.Metadata(id) == nil {
+			t.Errorf("after the reload, %q is unknown", id)
+		}
+	}
+
+	// The load of a directory forgets it as it publishes the metadata, so
+	// that a snapshot cloned before reloadWorkspace returns does not load it
+	// again. The reload forgets the rest.
+	change(map[string]string{"o/o.go": "package o\n", "v/v.go": "package v\n"})
+	recorded("/o", "/v")
+	if err := snapshot.load(ctx, NoNetwork, dirLoadScope(toURI("o").Path())); err != nil {
+		t.Fatal(err)
+	}
+	recorded("/v")
+	await()
+	recorded()
+
+	// A change to a file excluded from the build is recorded only if it
+	// may have made the file part of the build.
+	const excluded = "//go:build ignore\n\npackage x\n"
+	change(map[string]string{"x/x.go": excluded})
+	recorded("/x")
+	await()
+	change(map[string]string{"x/x.go": excluded + "\nfunc _() {}\n"})
+	recorded()
+	change(map[string]string{"x/x.go": "package x\n"})
+	recorded("/x")
+	await()
+
+	// A directory that is not part of the workspace is forgotten too.
+	change(map[string]string{"testdata/t.go": "package t\n"})
+	recorded("/testdata")
+	await()
+	recorded()
+
+	// The directories that two changes recorded are kept by a reload that
+	// is cancelled during its load.
+	change(map[string]string{"q/q.go": "package q\n"})
+	change(map[string]string{"r/r.go": "package r\n"})
+	recorded("/q", "/r")
+	cancelled, cancel := context.WithCancel(ctx)
+	// The exporter is global to the process: no test of this package may
+	// run in parallel with this one.
+	event.SetExporter(func(ctx context.Context, _ core.Event, lm label.Map) context.Context {
+		if keys.Start.Get(lm) == "cache.snapshot.load" {
+			cancel()
+		}
+		return ctx
+	})
+	t.Cleanup(func() { event.SetExporter(nil) })
+	snapshot.reloadWorkspace(cancelled)
+	if cancelled.Err() == nil {
+		t.Fatal("the reload made no load")
+	}
+	recorded("/q", "/r")
+}
+
+// TestNewPackageDirTestVariants checks that the in-package test variant of
+// a new package is loaded although a load of an importer has already made
+// the package known, as a dependency: the workspace reload still loads the
+// recorded directory, and MetadataForFile loads that directory alone
+// (golang/go#83278).
+func TestNewPackageDirTestVariants(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+
+	const (
+		newPkg   = "example.com/a/n"
+		newTV    = "example.com/a/n [example.com/a/n.test]"
+		newXTest = "example.com/a/n_test [example.com/a/n.test]"
+		otherPkg = "example.com/a/o"
+	)
+
+	// setup loads a workspace in which package use imports the missing
+	// package n, creates n (with an external test) and testdata/t.go and
+	// changes the unrelated package o on disk, and loads use.go, as hover
+	// and completion do. It returns the resulting snapshot, a function
+	// that returns the URI of a file of the workspace, and a function that
+	// writes files (or deletes those with empty content), reports them as
+	// changed on disk and returns the next snapshot.
+	setup := func(t *testing.T) (*Snapshot, func(string) protocol.DocumentURI, func(map[string]string) *Snapshot) {
+		dir := writeFiles(t, map[string]string{
+			"go.mod":     "module example.com/a\ngo 1.21\n",
+			"use/use.go": "package use\n\nimport _ \"example.com/a/n\"\n",
+			"o/o.go":     "package o\n",
+		})
+		toURI := func(name string) protocol.DocumentURI {
+			return protocol.URIFromPath(filepath.Join(dir, name))
+		}
+		ctx := t.Context()
+		session := NewSession(ctx, New(nil))
+		t.Cleanup(func() { session.Shutdown(context.Background()) })
+
+		opts := settings.DefaultOptions()
+		env, err := FetchGoEnv(ctx, toURI(""), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, snapshot, release, err := session.NewView(ctx, &Folder{Dir: toURI(""), Name: "a", Options: opts, Env: *env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = snapshot.awaitLoaded(ctx)
+		release()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		change := func(files map[string]string) *Snapshot {
+			t.Helper()
+			var mods []file.Modification
+			for name, content := range files {
+				if content == "" {
+					if err := os.Remove(toURI(name).Path()); err != nil {
+						t.Fatal(err)
+					}
+					mods = append(mods, file.Modification{URI: toURI(name), Action: file.Delete, OnDisk: true, Version: -1})
+					continue
+				}
+				if err := os.MkdirAll(filepath.Dir(toURI(name).Path()), 0777); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(toURI(name).Path(), []byte(content), 0666); err != nil {
+					t.Fatal(err)
+				}
+				mods = append(mods, file.Modification{URI: toURI(name), Action: file.Change, OnDisk: true})
+			}
+			if _, err := session.DidModifyFiles(ctx, mods); err != nil {
+				t.Fatal(err)
+			}
+			snapshot, release, err := view.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(release)
+			return snapshot
+		}
+		snapshot = change(map[string]string{
+			"n/n.go":        "package n\n\nfunc N() int { return 1 }\n",
+			"n/n_test.go":   "package n\n\nvar _ = N()\n",
+			"n/x_test.go":   "package n_test\n",
+			"o/o.go":        "package o\n\nimport _ \"fmt\"\n",
+			"testdata/t.go": "package t\n",
+		})
+
+		if err := snapshot.load(ctx, NoNetwork, fileLoadScope(toURI("use/use.go"))); err != nil {
+			t.Fatal(err)
+		}
+		snapshot.mu.Lock()
+		recorded := snapshot.newPackageDirs.Contains(toURI("n").Path())
+		snapshot.mu.Unlock()
+		if !recorded || snapshot.Metadata(newPkg) == nil || snapshot.Metadata(newTV) != nil {
+			t.Fatalf("after loading use.go: directory n recorded = %t, %q known = %t, %q known = %t, want true, true, false; the test does not reach the case",
+				recorded, newPkg, snapshot.Metadata(newPkg) != nil, newTV, snapshot.Metadata(newTV) != nil)
+		}
+		return snapshot, toURI, change
+	}
+	// isRecorded reports whether s records dir as new.
+	isRecorded := func(s *Snapshot, dir string) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.newPackageDirs.Contains(dir)
+	}
+	// metadataLoads calls MetadataForFile(uri, true) and returns the
+	// number of loads it ran.
+	metadataLoads := func(t *testing.T, s *Snapshot, uri protocol.DocumentURI) uint64 {
+		t.Helper()
+		before := atomic.LoadUint64(&loadID)
+		if _, err := s.MetadataForFile(t.Context(), uri, true); err != nil {
+			t.Fatal(err)
+		}
+		return atomic.LoadUint64(&loadID) - before
+	}
+	// marks returns the packages that s marks 'shouldLoad'.
+	marks := func(s *Snapshot) []PackageID {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		var ids []PackageID
+		for id := range s.shouldLoad.All() {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+
+	t.Run("workspace reload", func(t *testing.T) {
+		s, _, _ := setup(t)
+
+		if err := s.awaitLoaded(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if s.Metadata(newTV) == nil {
+			t.Errorf("after the workspace reload, %q is unknown", newTV)
+		}
+	})
+
+	// MetadataForFile loads the recorded directory, not the workspace or
+	// the file: the directory is forgotten, but not testdata, its external
+	// test package is loaded, and the unrelated package stays marked.
+	for _, removeIntermediateTestVariants := range []bool{false, true} {
+		t.Run(fmt.Sprintf("MetadataForFile/%t", removeIntermediateTestVariants), func(t *testing.T) {
+			s, toURI, _ := setup(t)
+			uri := toURI("n/n.go")
+			xtestBefore := s.Metadata(newXTest) != nil
+
+			mps, err := s.MetadataForFile(t.Context(), uri, removeIntermediateTestVariants)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []PackageID
+			for _, mp := range mps {
+				got = append(got, mp.ID)
+			}
+			if diff := cmp.Diff([]PackageID{newPkg, newTV}, got); diff != "" {
+				t.Errorf("MetadataForFile(n.go, %t) mismatch (-want +got):\n%s", removeIntermediateTestVariants, diff)
+			}
+			s.mu.Lock()
+			recorded := s.newPackageDirs.Contains(uri.DirPath())
+			otherRecorded := s.newPackageDirs.Contains(toURI("testdata").Path())
+			_, marked := s.shouldLoad.Get(otherPkg)
+			s.mu.Unlock()
+			if recorded || !otherRecorded || !marked {
+				t.Errorf("after MetadataForFile(n.go, %t): directories n, testdata recorded = %t, %t, %q marked = %t, want false, true, true",
+					removeIntermediateTestVariants, recorded, otherRecorded, otherPkg, marked)
+			}
+			if xtest := s.Metadata(newXTest) != nil; xtestBefore || !xtest {
+				t.Errorf("%q known before and after MetadataForFile(n.go, %t) = %t, %t, want false, true",
+					newXTest, removeIntermediateTestVariants, xtestBefore, xtest)
+			}
+		})
+	}
+
+	// A recorded directory that is not part of the workspace is not
+	// loaded, but it is forgotten, as in reloadWorkspace.
+	t.Run("MetadataForFile/testdata", func(t *testing.T) {
+		s, toURI, _ := setup(t)
+		uri := toURI("testdata/t.go")
+		// A load of t.go gives it a package, so MetadataForFile checks
+		// its directory.
+		if err := s.load(t.Context(), NoNetwork, fileLoadScope(uri)); err != nil {
+			t.Fatal(err)
+		}
+		if !isRecorded(s, uri.DirPath()) {
+			t.Fatal("after loading t.go, directory testdata is not recorded; the test does not reach the case")
+		}
+
+		loads := metadataLoads(t, s, uri)
+		if recorded := isRecorded(s, uri.DirPath()); loads != 0 || recorded {
+			t.Errorf("MetadataForFile(t.go) ran %d loads, directory testdata recorded = %t after it, want 0, false", loads, recorded)
+		}
+	})
+
+	// A directory whose load fails is forgotten too, so the next call
+	// does not load it again.
+	t.Run("MetadataForFile/failed load", func(t *testing.T) {
+		s, toURI, _ := setup(t)
+		uri := toURI("n/n.go")
+		// go list fails on a broken go.mod. The change is not reported,
+		// so the snapshot still records directory n.
+		if err := os.WriteFile(toURI("go.mod").Path(), []byte("broken\n"), 0666); err != nil {
+			t.Fatal(err)
+		}
+
+		first := metadataLoads(t, s, uri)
+		if s.Metadata(newTV) != nil {
+			t.Fatalf("the load of directory n did not fail: %q is known; the test does not reach the case", newTV)
+		}
+		second := metadataLoads(t, s, uri)
+		if recorded := isRecorded(s, uri.DirPath()); first != 1 || second != 0 || recorded {
+			t.Errorf("two calls of MetadataForFile(n.go) ran %d, %d loads, directory n recorded = %t after them, want 1, 0, false",
+				first, second, recorded)
+		}
+	})
+
+	// When the in-package test variant of n is marked too, the load of the
+	// directory replaces the load of n.go: one load restores the variant
+	// and also loads the external test package.
+	t.Run("MetadataForFile/marked", func(t *testing.T) {
+		s, toURI, change := setup(t)
+		ctx := t.Context()
+		uri := toURI("n/n.go")
+		// A load of n.go restores n's test variant and keeps directory n
+		// recorded. A change to n's imports marks n and its variant, and a
+		// load of use.go restores n alone.
+		if err := s.load(ctx, NoNetwork, fileLoadScope(uri)); err != nil {
+			t.Fatal(err)
+		}
+		s = change(map[string]string{"n/n.go": "package n\n\nimport _ \"fmt\"\n\nfunc N() int { return 2 }\n"})
+		if err := s.load(ctx, NoNetwork, fileLoadScope(toURI("use/use.go"))); err != nil {
+			t.Fatal(err)
+		}
+		if !isRecorded(s, uri.DirPath()) || !slices.Contains(marks(s), newTV) || s.Metadata(newXTest) != nil {
+			t.Fatalf("after loading use.go: directory n recorded = %t, marked %q, %q known = %t, want true, %q among them, false; the test does not reach the case",
+				isRecorded(s, uri.DirPath()), marks(s), newXTest, s.Metadata(newXTest) != nil, newTV)
+		}
+
+		loads := metadataLoads(t, s, uri)
+		recorded := isRecorded(s, uri.DirPath())
+		if xtest := s.Metadata(newXTest) != nil; loads != 1 || recorded || !slices.Equal(marks(s), []PackageID{otherPkg}) || !xtest {
+			t.Errorf("MetadataForFile(n.go) ran %d loads, directory n recorded = %t, marked %q, %q known = %t after it, want 1, false, [%q], true",
+				loads, recorded, marks(s), newXTest, xtest, otherPkg)
+		}
+	})
+
+	// When the only in-package test file of n is deleted, its test variant
+	// stays marked, though no load can restore it. As a load of n.go does,
+	// the load of the directory clears the mark, so that the next call
+	// does not load n.go.
+	t.Run("MetadataForFile/deleted test file", func(t *testing.T) {
+		s, toURI, change := setup(t)
+		ctx := t.Context()
+		uri := toURI("n/n.go")
+		// A load of n.go makes n's test variant known and keeps directory n
+		// recorded. Deleting n_test.go marks n and its variant, and a load
+		// of use.go restores n alone.
+		if err := s.load(ctx, NoNetwork, fileLoadScope(uri)); err != nil {
+			t.Fatal(err)
+		}
+		s = change(map[string]string{"n/n_test.go": ""})
+		if err := s.load(ctx, NoNetwork, fileLoadScope(toURI("use/use.go"))); err != nil {
+			t.Fatal(err)
+		}
+		if !isRecorded(s, uri.DirPath()) || s.Metadata(newPkg) == nil || !slices.Contains(marks(s), newTV) {
+			t.Fatalf("after loading use.go: directory n recorded = %t, %q known = %t, marked %q, want true, true, %q among them; the test does not reach the case",
+				isRecorded(s, uri.DirPath()), newPkg, s.Metadata(newPkg) != nil, marks(s), newTV)
+		}
+		// A load of another directory keeps the mark.
+		s.clearShouldLoad(dirLoadScope(toURI("o").Path()))
+		if !slices.Contains(marks(s), newTV) {
+			t.Errorf("after a load of directory o, %q is no longer marked", newTV)
+		}
+
+		first := metadataLoads(t, s, uri)
+		marked := marks(s)
+		second := metadataLoads(t, s, uri)
+		if first != 1 || !slices.Equal(marked, []PackageID{otherPkg}) || second != 0 {
+			t.Errorf("two calls of MetadataForFile(n.go) ran %d loads, marked %q, then %d loads, want 1, [%q], 0",
+				first, marked, second, otherPkg)
+		}
+
+		// A load of the directory keeps the mark of an intermediate test
+		// variant of n, which only a workspace reload restores.
+		const itv = "example.com/a/n [example.com/a/o.test]"
+		s.mu.Lock()
+		s.shouldLoad.Set(itv, []PackagePath{newPkg, otherPkg}, nil)
+		s.mu.Unlock()
+		s.clearShouldLoad(dirLoadScope(uri.DirPath()))
+		if !slices.Contains(marks(s), itv) {
+			t.Errorf("after a load of directory n, %q is no longer marked", itv)
+		}
+	})
+
+	// A file with no package is loaded itself, not its recorded directory:
+	// a load of the directory would not give a package to a standalone
+	// file.
+	t.Run("MetadataForFile/standalone", func(t *testing.T) {
+		s, toURI, change := setup(t)
+		s = change(map[string]string{"s/s.go": "//go:build ignore\n\npackage main\n\nfunc main() {}\n"})
+		uri := toURI("s/s.go")
+		if !isRecorded(s, uri.DirPath()) {
+			t.Fatal("after creating s.go, directory s is not recorded; the test does not reach the case")
+		}
+
+		mps, err := s.MetadataForFile(t.Context(), uri, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(mps) == 0 {
+			t.Error("MetadataForFile(s.go) found no package")
+		}
+	})
+
+	// A directory whose load is cancelled stays recorded.
+	t.Run("MetadataForFile/cancelled", func(t *testing.T) {
+		s, toURI, _ := setup(t)
+		uri := toURI("n/n.go")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// The exporter is global to the process: no test of this package
+		// may run in parallel with this one.
+		event.SetExporter(func(ctx context.Context, _ core.Event, lm label.Map) context.Context {
+			if keys.Start.Get(lm) == "cache.snapshot.load" {
+				cancel()
+			}
+			return ctx
+		})
+		defer event.SetExporter(nil)
+
+		before := atomic.LoadUint64(&loadID)
+		_, err := s.MetadataForFile(ctx, uri, true)
+		if loads := atomic.LoadUint64(&loadID) - before; loads != 1 || !errors.Is(err, context.Canceled) {
+			t.Fatalf("MetadataForFile(n.go) ran %d loads and returned %v, want 1, %v; the test does not reach the case", loads, err, context.Canceled)
+		}
+		if !isRecorded(s, uri.DirPath()) {
+			t.Error("after a cancelled MetadataForFile(n.go), directory n is not recorded")
+		}
+	})
 }
