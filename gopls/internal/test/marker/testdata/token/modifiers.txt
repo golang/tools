@@ -70,3 +70,16 @@ func (recv *T) method(param int) (result int) { //@ token("recv", "parameter", "
 }
 
 var global int //@ token("global", "variable", "definition static number")
+
+-- static.go --
+package modifiers
+
+import "math"
+
+const pkgconst = 1 //@ token("pkgconst", "variable", "definition readonly static number")
+
+func _() {
+	const localconst = 2 //@ token("localconst", "variable", "definition readonly number")
+	_ = pkgconst + localconst //@ token("pkgconst", "variable", "readonly static number"), token("localconst", "variable", "readonly number")
+	_ = math.Pi //@ token("Pi", "variable", "readonly static number")
+}

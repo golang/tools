@@ -37,6 +37,7 @@ import (
 	"golang.org/x/tools/internal/collection/set"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/fmtstr"
+	"golang.org/x/tools/internal/typesinternal"
 )
 
 // semDebug enables comprehensive logging of decisions
@@ -613,6 +614,9 @@ func (tv *tokenVisitor) appendObjectModifiers(mods []semtok.Modifier, obj types.
 
 	case *types.Const:
 		mods = append(mods, semtok.ModReadonly)
+		if typesinternal.IsPackageLevel(obj) {
+			mods = append(mods, semtok.ModStatic)
+		}
 		return semtok.TokVariable, mods
 
 	case *types.Var:

@@ -88,7 +88,7 @@ const (
 	ModDefaultLibrary Modifier = "defaultLibrary" // for predeclared symbols
 	ModDefinition     Modifier = "definition"     // for the declaring identifier of a symbol
 	ModReadonly       Modifier = "readonly"       // for constants (TokVariable)
-	ModStatic         Modifier = "static"         // for package-level variables
+	ModStatic         Modifier = "static"         // for package-level variables and constants
 	// The section below defines the rest of the modifiers in standard modifiers
 	// that gopls does not use.
 	//
