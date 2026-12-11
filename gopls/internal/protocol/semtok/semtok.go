@@ -121,7 +121,7 @@ const (
 	ModSlice     Modifier = "slice"
 	ModString    Modifier = "string"
 	ModStruct    Modifier = "struct"
-	ModShadowing Modifier = "shadowing" // shadowing definition
+	ModShadowing Modifier = "shadowing" // for the declaration and each use of a shadowing symbol
 )
 
 // Modifiers is a slice of modifiers gopls will return as its server capabilities.

@@ -33,7 +33,7 @@ func _() {
 	b = true //@ token("b", "variable", "bool")
 
 	var c chan string //@ token("c", "variable", "definition chan shadowing")
-	c = make(chan string) //@ token("c", "variable", "chan")
+	c = make(chan string) //@ token("c", "variable", "chan shadowing")
 
 	type inter interface{} //@ token("inter", "type", "definition interface")
 
