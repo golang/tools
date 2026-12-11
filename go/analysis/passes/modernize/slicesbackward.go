@@ -67,6 +67,11 @@ func slicesbackward(pass *analysis.Pass) (any, error) {
 	var (
 		info  = pass.TypesInfo
 		index = pass.ResultOf[typeindexanalyzer.Analyzer].(*typeindex.Index)
+
+		// valueNames records the value variable chosen for each fixed loop.
+		// Fixes are computed from the original source, so a nested loop must
+		// not choose the same name as an enclosing one (go.dev/issue/82222).
+		valueNames = make(map[*ast.ForStmt]string)
 	)
 
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_23) {
@@ -325,6 +330,11 @@ func slicesbackward(pass *analysis.Pass) (any, error) {
 				// replaced don't count, since they disappear after the fix. (This
 				// matters, e.g., when the chosen name is the same as a dropped index var.)
 				fresh := func(name string) bool {
+					for curEnclosing := range curLoop.Parent().Enclosing((*ast.ForStmt)(nil)) {
+						if valueNames[curEnclosing.Node().(*ast.ForStmt)] == name {
+							return false
+						}
+					}
 					outer := lookup(info, bodyCur, name) // beginning of the loop body
 					if outer != nil {
 					nextUse:
@@ -366,6 +376,10 @@ func slicesbackward(pass *analysis.Pass) (any, error) {
 					Pos: firstSliceIdxAssign.Pos(),
 					End: firstSliceIdxAssign.End(),
 				})
+			}
+
+			if sliceIdxs > 0 {
+				valueNames[loop] = elemName
 			}
 
 			// Replace the loop header with a range over slices.Backward. By the

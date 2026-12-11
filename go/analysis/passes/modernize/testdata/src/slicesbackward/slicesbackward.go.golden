@@ -647,3 +647,35 @@ func shadowedSliceReassigned(s []int) {
 		}
 	}
 }
+
+type twoSlices struct{ a, b []int }
+
+// SHOULD fire for both loops: the inner value variable must not
+// shadow the outer one (go.dev/issue/82222).
+func nestedDefaultName(s twoSlices) {
+	for _, v := range slices.Backward(s.a) { // want "backward loop over slice can be modernized using slices.Backward"
+		for _, v0 := range slices.Backward(s.b) { // want "backward loop over slice can be modernized using slices.Backward"
+			println(v, v0)
+		}
+	}
+}
+
+// SHOULD fire for both loops, as above, with a name derived from the slice.
+func nestedSameSlice(items []int) {
+	for _, item := range slices.Backward(items) { // want "backward loop over slice can be modernized using slices.Backward"
+		for _, item0 := range slices.Backward(items) { // want "backward loop over slice can be modernized using slices.Backward"
+			println(item, item0)
+		}
+	}
+}
+
+// SHOULD fire for both loops. The inner loop doesn't use the outer
+// value, but it still gets a different name to avoid shadowing.
+func nestedOuterValueUnused(s twoSlices) {
+	for _, v := range slices.Backward(s.a) { // want "backward loop over slice can be modernized using slices.Backward"
+		println(v)
+		for _, v0 := range slices.Backward(s.b) { // want "backward loop over slice can be modernized using slices.Backward"
+			println(v0)
+		}
+	}
+}
