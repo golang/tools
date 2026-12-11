@@ -166,6 +166,17 @@ type Snapshot struct {
 	// when the workspace is reinitialized: both can make the file loadable.
 	unloadableFiles *persistent.Set[protocol.DocumentURI]
 
+	// newPackageDirs records directories that may hold a workspace package
+	// that no known package would cause to be loaded: the directories of Go
+	// files that have no known package, after a change to such a file that
+	// may affect metadata. A change that reinitializes the workspace may
+	// also record the directories of other files.
+	//
+	// The next workspace reload loads those that are part of the workspace
+	// and forgets them all, loaded or not, unless it is cancelled.
+	// Initialization clears them all.
+	newPackageDirs *persistent.Set[string]
+
 	// parseModPromises keeps track of any parseModPromises for the snapshot.
 	// The promises need not refer to only the view's go.mod file.
 	parseModPromises *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[parseModResult]
@@ -247,6 +258,7 @@ func (s *Snapshot) decref() {
 		s.modVulnPromises.Destroy()
 		s.modWhyPromises.Destroy()
 		s.unloadableFiles.Destroy()
+		s.newPackageDirs.Destroy()
 		s.moduleUpgrades.Destroy()
 		s.vulns.Destroy()
 		s.done()
@@ -1331,15 +1343,17 @@ func (s *Snapshot) AwaitInitialized(ctx context.Context) {
 	s.initialize(ctx, false)
 }
 
-// reloadWorkspace reloads the metadata for all invalidated workspace packages.
+// reloadWorkspace reloads the metadata for all invalidated workspace packages,
+// and loads the directories recorded in newPackageDirs.
 func (s *Snapshot) reloadWorkspace(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
 
-	// Fast path: return immediately if there are no invalidated packages to load.
+	// Fast path: return immediately if there are no invalidated packages
+	// or new directories to load.
 	s.mu.Lock()
-	empty := moreiters.Empty(s.shouldLoad.Keys())
+	empty := moreiters.Empty(s.shouldLoad.Keys()) && moreiters.Empty(s.newPackageDirs.All())
 	s.mu.Unlock()
 	if empty {
 		return
@@ -1374,11 +1388,26 @@ func (s *Snapshot) reloadWorkspace(ctx context.Context) {
 			scopes = append(scopes, packageLoadScope(pkgPath))
 		}
 	}
+	newDirs := slices.Collect(s.newPackageDirs.All())
 	s.mu.Unlock()
 
+	// Load the new directories that are part of the workspace. A directory
+	// is loaded even if a package in it is known by now: a load of an
+	// importer may have loaded that package as a dependency, without its
+	// test variants.
+	for _, dir := range newDirs {
+		ok, err := s.isWorkspaceDir(ctx, dir)
+		if err != nil {
+			return // as when the load is cancelled, keep shouldLoad and newPackageDirs
+		}
+		if ok {
+			scopes = append(scopes, dirLoadScope(dir))
+		}
+	}
+
 	// If another goroutine finished reloading while we waited on reloadSema,
-	// shouldLoad was cleared and scopes is empty.
-	if len(scopes) == 0 {
+	// shouldLoad and newPackageDirs were cleared.
+	if len(scopes) == 0 && len(newDirs) == 0 {
 		return
 	}
 
@@ -1390,9 +1419,14 @@ func (s *Snapshot) reloadWorkspace(ctx context.Context) {
 	err := s.load(ctx, NoNetwork, scopes...)
 
 	// Unless the context was canceled, set "shouldLoad" to false for all
-	// of the metadata we attempted to load.
+	// of the metadata we attempted to load, and forget the new directories.
 	if !errors.Is(err, context.Canceled) {
 		s.clearShouldLoad(scopes...)
+		s.mu.Lock()
+		for _, dir := range newDirs {
+			s.newPackageDirs.Remove(dir)
+		}
+		s.mu.Unlock()
 		if err != nil {
 			event.Error(ctx, "reloading workspace", err, s.Labels()...)
 		}
@@ -1691,6 +1725,7 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		workspacePackages: s.workspacePackages,
 		shouldLoad:        s.shouldLoad.Clone(),      // not cloneWithout: shouldLoad is cleared on loads
 		unloadableFiles:   s.unloadableFiles.Clone(), // not cloneWithout: typing in a file doesn't necessarily make it loadable
+		newPackageDirs:    s.newPackageDirs.Clone(),  // not cleared here: newPackageDirs is cleared on loads
 		parseModPromises:  cloneWithout(s.parseModPromises, changedFiles, &needsDiagnosis),
 		parseWorkPromises: cloneWithout(s.parseWorkPromises, changedFiles, &needsDiagnosis),
 		parseVetPromises:  cloneWithout(s.parseVetPromises, changedFiles, &needsDiagnosis),
@@ -1866,8 +1901,28 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 
 		// Mark all of the package IDs containing the given file.
 		filePackageIDs := invalidatedPackageIDs(uri, s.meta.ForFile, pkgFileChanged)
+		knownPackage := false // whether a package other than command-line-arguments is invalidated
 		for id := range filePackageIDs {
 			directIDs[id] = directIDs[id] || invalidateMetadata // may insert 'false'
+			knownPackage = knownPackage || !metadata.IsCommandLineArguments(id)
+		}
+
+		// A Go file whose change invalidates no known package may belong
+		// to a workspace package that nothing above would cause to be
+		// loaded: a new package, or one whose files were all excluded from
+		// the build until this change. Record its directory for the next
+		// workspace reload of a module view.
+		//
+		// A command-line-arguments package does not count as known: it is
+		// never reloaded, and tells nothing about the other files of its
+		// directory. An open file is not recorded, as it is loaded by its
+		// URI (see MetadataForFile), nor is a file that the directory
+		// filters exclude, as the load would drop its package. Only a Go
+		// file can invalidate metadata, except on reinitialization, which
+		// clears the directories.
+		if invalidateMetadata && newExists && !newOpen && !knownPackage &&
+			s.view.typ.usesModules() && !s.view.filterFunc()(uri) {
+			result.newPackageDirs.Add(uri.DirPath())
 		}
 
 		// contentChanged reports whether the content of

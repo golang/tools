@@ -837,3 +837,198 @@ func TestReloadWorkspaceSerialization(t *testing.T) {
 		t.Errorf("concurrent awaitLoaded executed %d package loads, want 1", loads)
 	}
 }
+
+// TestNewPackageDirs checks that a change on disk to a closed Go file with
+// no known package records its directory, and that the next workspace
+// reload loads the recorded directories that are part of the workspace,
+// with the test variants of their packages, and forgets them all
+// (golang/go#83278).
+func TestNewPackageDirs(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+
+	// The workspace has no package yet. Its second module lies below a
+	// directory that go list skips in the first.
+	dir := writeFiles(t, map[string]string{
+		"go.work":            "go 1.21\n\nuse .\nuse ./_examples/b\n",
+		"go.mod":             "module example.com/a\ngo 1.21\nignore ./ignored\n",
+		"_examples/b/go.mod": "module example.com/b\ngo 1.21\n",
+	})
+	toURI := func(name string) protocol.DocumentURI {
+		return protocol.URIFromPath(filepath.Join(dir, name))
+	}
+
+	ctx := t.Context()
+	session := NewSession(ctx, New(nil))
+	defer session.Shutdown(ctx)
+
+	opts := settings.DefaultOptions()
+	if _, errs := opts.Set(map[string]any{"directoryFilters": []any{"-excluded"}}); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	env, err := FetchGoEnv(ctx, toURI(""), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, snapshot, release, err := session.NewView(ctx, &Folder{Dir: toURI(""), Name: "a", Options: opts, Env: *env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { release() }()
+	if err := snapshot.awaitLoaded(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// modify reports the modifications and sets snapshot to the result.
+	modify := func(mods ...file.Modification) {
+		t.Helper()
+		if _, err := session.DidModifyFiles(ctx, mods); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		if snapshot, release, err = view.Snapshot(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// write writes the files and reports them as changed on disk.
+	write := func(files map[string]string) {
+		t.Helper()
+		var mods []file.Modification
+		for name, content := range files {
+			uri := toURI(name)
+			if err := os.MkdirAll(filepath.Dir(uri.Path()), 0777); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(uri.Path(), []byte(content), 0666); err != nil {
+				t.Fatal(err)
+			}
+			mods = append(mods, file.Modification{URI: uri, Action: file.Change, OnDisk: true})
+		}
+		modify(mods...)
+	}
+	// recorded reports an error unless snapshot records exactly the
+	// directories want, relative to the workspace root.
+	recorded := func(want ...string) {
+		t.Helper()
+		var got []string
+		snapshot.mu.Lock()
+		for d := range snapshot.newPackageDirs.All() {
+			rel, _ := filepath.Rel(dir, d)
+			got = append(got, filepath.ToSlash(rel))
+		}
+		snapshot.mu.Unlock()
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("recorded directories are %q, want %q", got, want)
+		}
+	}
+	// reload awaits the workspace reload, which must run one load and
+	// forget every recorded directory.
+	reload := func() {
+		t.Helper()
+		before := atomic.LoadUint64(&loadID)
+		if err := snapshot.awaitLoaded(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if loads := atomic.LoadUint64(&loadID) - before; loads != 1 {
+			t.Errorf("the workspace reload ran %d loads, want 1", loads)
+		}
+		recorded()
+	}
+	// known reports whether a package of snapshot contains the file.
+	known := func(name string) bool {
+		snapshot.mu.Lock()
+		defer snapshot.mu.Unlock()
+		return len(snapshot.meta.ForFile[toURI(name)]) > 0
+	}
+
+	// The reload loads the first package of a module, with its test variant.
+	write(map[string]string{"p/p.go": "package p\n", "p/p_test.go": "package p\n"})
+	recorded("p")
+	reload()
+	if snapshot.Metadata("example.com/a/p [example.com/a/p.test]") == nil {
+		t.Error("after the reload, the test variant of p is unknown")
+	}
+
+	// A directory that go list skips is recorded, but not loaded. The
+	// reload forgets it.
+	write(map[string]string{"testdata/t.go": "package t\n"})
+	recorded("testdata")
+	if err := snapshot.awaitLoaded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	recorded()
+
+	// A file in the directory of a known package, or excluded by the
+	// directory filters, is not recorded, nor is an open file, which is
+	// loaded by its URI. A directory of the second module is loaded,
+	// although go list skips _examples in the first. The same load reloads
+	// the known package.
+	write(map[string]string{
+		"p/new.go":           "package p\n",
+		"excluded/e.go":      "package e\n",
+		"q/q.go":             "package q\n",
+		"_examples/b/c/c.go": "package c\n",
+		"_tools/t.go":        "package t\n",
+		"ignored/i.go":       "package i\n",
+		"use/use.go":         "package use\n\nimport _ \"example.com/a/n\"\n", // n is missing
+	})
+	modify(file.Modification{URI: toURI("o/o.go"), Action: file.Open, Version: 1, Text: []byte("package o\n"), LanguageID: "go"})
+	recorded("_examples/b/c", "_tools", "ignored", "q", "use")
+	reload()
+	for name, wantKnown := range map[string]bool{
+		"p/new.go": true, "q/q.go": true, "_examples/b/c/c.go": true, "use/use.go": true,
+		"testdata/t.go": false, "_tools/t.go": false, "ignored/i.go": false, "excluded/e.go": false,
+	} {
+		if got := known(name); got != wantKnown {
+			t.Errorf("after the reload, %s has a package: %t, want %t", name, got, wantKnown)
+		}
+	}
+
+	// A change to a file excluded from the build records its directory
+	// only if it may have made the file part of the build.
+	const excluded = "//go:build ignore\n\npackage x\n"
+	write(map[string]string{"x/x.go": excluded})
+	recorded("x")
+	reload()
+	write(map[string]string{"x/x.go": excluded + "\nfunc _() {}\n"})
+	recorded()
+	write(map[string]string{"x/x.go": "package x\n"})
+	recorded("x")
+	reload()
+
+	// A load of an importer can make a new package known as a dependency
+	// only, before the reload. The reload still loads its directory, with
+	// the package's test variant.
+	write(map[string]string{"n/n.go": "package n\n", "n/n_test.go": "package n\n"})
+	if _, err := snapshot.MetadataForFile(ctx, toURI("use/use.go"), true); err != nil {
+		t.Fatal(err)
+	}
+	const nTV = "example.com/a/n [example.com/a/n.test]"
+	if snapshot.Metadata("example.com/a/n") == nil || snapshot.Metadata(nTV) != nil {
+		t.Fatal("after loading use.go, n is not known as a dependency only; the test does not reach the case")
+	}
+	recorded("n")
+	reload()
+	if snapshot.Metadata(nTV) == nil {
+		t.Errorf("after the reload, %q is unknown", nTV)
+	}
+
+	// The command-line-arguments package of an open file excluded from the
+	// build does not count as a known package of its directory.
+	modify(file.Modification{URI: toURI("g/gen.go"), Action: file.Open, Version: 1, Text: []byte("//go:build ignore\n\npackage main\n"), LanguageID: "go"})
+	if _, err := snapshot.MetadataForFile(ctx, toURI("g/gen.go"), true); err != nil {
+		t.Fatal(err)
+	}
+	write(map[string]string{"g/g.go": "package g\n"})
+	reload()
+	if !known("g/g.go") {
+		t.Error("after the reload, g/g.go has no package")
+	}
+
+	// A change to go.mod on disk reinitializes the workspace. A new
+	// directory is then loaded by the initial workspace load, not again by
+	// the reload.
+	write(map[string]string{"go.mod": "module example.com/a\ngo 1.21\nignore ./ignored\n// changed\n", "r/r.go": "package r\n"})
+	reload()
+}
