@@ -334,6 +334,9 @@ require random.org v1.2.3
 	})
 }
 
+// Test that missing-module diagnostics in a multi-module go.work workspace
+// are scoped to the module whose go.mod is missing the require, rather than
+// leaking into other workspace modules (golang/go#83976).
 func TestMissingModuleDiagnosticsMultiModuleGoWork(t *testing.T) {
 	const files = `
 -- go.work --

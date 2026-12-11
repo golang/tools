@@ -230,7 +230,7 @@ func missingModuleDiagnostics(ctx context.Context, snapshot *Snapshot, pm *Parse
 	}
 	// TODO(adonovan): opt: opportunities for parallelism abound.
 	for _, mp := range metas {
-		if mp.Module == nil || mp.Module.GoMod == "" || protocol.URIFromPath(mp.Module.GoMod) != pm.URI {
+		if mp.Module == nil || protocol.URIFromPath(mp.Module.GoMod) != pm.URI {
 			continue
 		}
 		// Read both lists of files of this package.
