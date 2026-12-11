@@ -265,6 +265,10 @@ constructor of each symbols's type:
 - `"string"`
 - `"struct"`
 
+The declaration and each use of a method receiver are marked with a
+non-standard `"receiver"` modifier, so that editors can style receivers
+apart from other parameters.
+
 Each identifier that refers to a symbol that shadows an existing symbol
 from an outer scope is marked with a non-standard `"shadowing"` modifier.
 This modifier allows editors to provide visual hints for shadowing declarations.
