@@ -388,6 +388,7 @@ func clientCapabilities(cfg EditorConfig) (protocol.ClientCapabilities, error) {
 		// Additional modifiers supported by this client:
 		"interface", "struct", "signature", "pointer", "array", "map", "slice",
 		"chan", "string", "shadowing", "number", "bool", "invalid", "format",
+		"receiver",
 	}
 	// Request that the server provide its complete list of code action kinds.
 	capabilities.TextDocument.CodeAction = protocol.CodeActionClientCapabilities{
