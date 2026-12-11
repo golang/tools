@@ -40,8 +40,6 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testenv.ExitIfSmallMachine()
-
 	// This executable also behaves as various flavors of
 	// GOPACKAGESDRIVER command for some tests, based on ENTRYPOINT.
 	entrypoint := os.Getenv("ENTRYPOINT")
