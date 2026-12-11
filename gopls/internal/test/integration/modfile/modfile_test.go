@@ -334,6 +334,116 @@ require random.org v1.2.3
 	})
 }
 
+func TestMissingModuleDiagnosticsMultiModuleGoWork(t *testing.T) {
+	const files = `
+-- go.work --
+go 1.18
+
+use (
+	./a
+	./b
+	./c
+)
+-- a/go.mod --
+module a.com
+
+go 1.18
+
+replace example.com => ../dep
+-- a/main.go --
+package main
+
+import "example.com/blah"
+
+var _ = blah.Name
+-- b/go.mod --
+module b.com
+
+go 1.18
+
+require example.com v0.0.0-00010101000000-000000000000
+
+replace example.com => ../dep
+-- b/main.go --
+package main
+
+import "example.com/blah"
+
+var _ = blah.Name
+-- c/go.mod --
+module c.com
+
+go 1.18
+
+replace example.com => ../dep
+-- c/main.go --
+package main
+
+import "example.com/blah"
+
+var _ = blah.Name
+-- dep/go.mod --
+module example.com
+
+go 1.18
+-- dep/blah/blah.go --
+package blah
+
+const Name = "Blah"
+`
+
+	const wantA = `module a.com
+
+go 1.18
+
+replace example.com => ../dep
+
+require example.com v0.0.0-00010101000000-000000000000
+`
+
+	Run(t, files, func(t *testing.T, env *Env) {
+		bModBefore := env.ReadWorkspaceFile("b/go.mod")
+		cModBefore := env.ReadWorkspaceFile("c/go.mod")
+
+		env.OpenFile("a/main.go")
+		env.OpenFile("b/main.go")
+		env.OpenFile("c/main.go")
+
+		var aDiags, cDiags protocol.PublishDiagnosticsParams
+		env.AfterChange(
+			NoDiagnostics(ForFile("b/main.go")),
+			Diagnostics(env.AtRegexp("a/main.go", `"example.com/blah"`), WithMessage("example.com is not in your go.mod file")),
+			Diagnostics(env.AtRegexp("c/main.go", `"example.com/blah"`), WithMessage("example.com is not in your go.mod file")),
+			ReadDiagnostics("a/main.go", &aDiags),
+			ReadDiagnostics("c/main.go", &cDiags),
+		)
+
+		if len(aDiags.Diagnostics) != 1 {
+			t.Fatalf("expected 1 diagnostic in a/main.go, got %d: %v", len(aDiags.Diagnostics), aDiags.Diagnostics)
+		}
+		if len(cDiags.Diagnostics) != 1 {
+			t.Fatalf("expected 1 diagnostic in c/main.go, got %d: %v", len(cDiags.Diagnostics), cDiags.Diagnostics)
+		}
+
+		env.ApplyQuickFixes("a/main.go", aDiags.Diagnostics)
+		env.AfterChange(
+			NoDiagnostics(ForFile("a/main.go")),
+			NoDiagnostics(ForFile("b/main.go")),
+			Diagnostics(env.AtRegexp("c/main.go", `"example.com/blah"`), WithMessage("example.com is not in your go.mod file")),
+		)
+
+		if got := env.ReadWorkspaceFile("a/go.mod"); got != wantA {
+			t.Fatalf("unexpected a/go.mod content:\n%s", compare.Text(wantA, got))
+		}
+		if got := env.ReadWorkspaceFile("b/go.mod"); got != bModBefore {
+			t.Fatalf("b/go.mod unexpectedly modified:\n%s", compare.Text(bModBefore, got))
+		}
+		if got := env.ReadWorkspaceFile("c/go.mod"); got != cModBefore {
+			t.Fatalf("c/go.mod unexpectedly modified:\n%s", compare.Text(cModBefore, got))
+		}
+	})
+}
+
 func TestIndirectDependencyFix(t *testing.T) {
 	const mod = `
 -- a/go.mod --
