@@ -223,13 +223,16 @@ func missingModuleDiagnostics(ctx context.Context, snapshot *Snapshot, pm *Parse
 	}
 
 	// Add diagnostics for missing modules anywhere they are imported in the
-	// workspace.
+	// module.
 	metas, err := snapshot.WorkspaceMetadata(ctx)
 	if err != nil {
 		return nil, err
 	}
 	// TODO(adonovan): opt: opportunities for parallelism abound.
 	for _, mp := range metas {
+		if mp.Module == nil || protocol.URIFromPath(mp.Module.GoMod) != pm.URI {
+			continue
+		}
 		// Read both lists of files of this package.
 		//
 		// Parallelism is not necessary here as the files will have already been
