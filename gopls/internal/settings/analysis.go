@@ -20,6 +20,7 @@ import (
 	"golang.org/x/tools/go/analysis/suite/fix"
 	"golang.org/x/tools/go/analysis/suite/vet"
 	"golang.org/x/tools/gopls/internal/analysis/deprecated"
+	"golang.org/x/tools/gopls/internal/analysis/doclink"
 	"golang.org/x/tools/gopls/internal/analysis/embeddirective"
 	"golang.org/x/tools/gopls/internal/analysis/errorsastypeshadow"
 	"golang.org/x/tools/gopls/internal/analysis/fillreturns"
@@ -173,6 +174,9 @@ func initAnalyzers() (res []*Analyzer) {
 		{analyzer: errorsastypeshadow.Analyzer}, // under evaluation
 		{analyzer: writestring.Analyzer},        // under evaluation
 		{analyzer: ptrtoerror.Analyzer},         // under evaluation
+
+		// A broken doc link is not a bug, so its severity is "information".
+		{analyzer: doclink.Analyzer, severity: protocol.SeverityInformation}, // under evaluation
 
 		// disabled due to high false positives
 		{analyzer: shadow.Analyzer, severity: protocol.SeverityHint, nonDefault: true},         // very noisy
