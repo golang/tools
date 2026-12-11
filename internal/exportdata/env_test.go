@@ -23,11 +23,6 @@ import (
 	"golang.org/x/tools/txtar"
 )
 
-func TestMain(m *testing.M) {
-	testenv.ExitIfSmallMachine()
-	os.Exit(m.Run())
-}
-
 // needsGoTool skips the test if the go command is not available.
 func needsGoTool(t testing.TB) { testenv.NeedsTool(t, "go") }
 

@@ -61,7 +61,6 @@ func TestMain(m *testing.M) {
 	gocommand.DebugHangingGoCommands = true
 
 	bug.PanicOnBugs = true
-	testenv.ExitIfSmallMachine()
 	// Disable GOPACKAGESDRIVER, as it can cause spurious test failures.
 	os.Setenv("GOPACKAGESDRIVER", "off") // ignore error
 	integration.FilterToolchainPathAndGOROOT()

@@ -144,7 +144,6 @@ func Main(m *testing.M) (code int) {
 		fmt.Printf("skipping all tests: exec not supported on %s/%s\n", runtime.GOOS, runtime.GOARCH)
 		return 0
 	}
-	testenv.ExitIfSmallMachine()
 
 	flag.Parse()
 
