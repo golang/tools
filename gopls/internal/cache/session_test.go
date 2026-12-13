@@ -740,6 +740,36 @@ func TestMetadataForFileTestVariants(t *testing.T) {
 		check(t, s, toURI("use/use.go"), false, []PackageID{usePkg, useITV})
 	})
 
+	t.Run("first test file", func(t *testing.T) {
+		// Creating a package's first test file leaves no prior test variant to
+		// mark (golang/go#83939). Loading an importer restores the ordinary
+		// package only as a dependency (without tests), so its shouldLoad mark
+		// must remain until the package itself is loaded.
+		files := map[string]string{
+			"go.mod":     "module example.com/a\ngo 1.18\n",
+			"hub/hub.go": "package hub\n\nfunc Pulse() int { return 1 }\n",
+			"use/use.go": "package use\n\nimport \"example.com/a/hub\"\n\nvar _ = hub.Pulse()\n",
+		}
+		s, toURI := setupWith(t, files, nil, func(toURI func(string) protocol.DocumentURI) file.Modification {
+			uri := toURI("hub/hub_test.go")
+			if err := os.WriteFile(uri.Path(), []byte("package hub\n\nvar _ = Pulse()\n"), 0o666); err != nil {
+				t.Fatal(err)
+			}
+			return file.Modification{URI: uri, Action: file.Create, OnDisk: true, Version: -1}
+		})
+
+		metadataIDs(t, s, toURI("use/use.go"), true)
+		if !marked(s, hubPkg) {
+			t.Fatalf("after loading use.go, %q is no longer marked for reloading", hubPkg)
+		}
+		hub := toURI("hub/hub.go")
+		check(t, s, hub, true, []PackageID{hubPkg, hubTV})
+		if marked(s, hubPkg) {
+			t.Errorf("after loading hub.go, %q is still marked for reloading", hubPkg)
+		}
+		checkNoLoad(t, s, hub, true)
+	})
+
 	t.Run("deleted test file", func(t *testing.T) {
 		// Deleting the only in-package test file invalidates a test variant
 		// that no load can restore.
