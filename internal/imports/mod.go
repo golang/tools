@@ -276,6 +276,7 @@ func (r *ModuleResolver) ClearForNewScan() Resolver {
 		mains:          r.mains,
 		mainByDir:      r.mainByDir,
 		modsByModPath:  r.modsByModPath,
+		modsByDir:      r.modsByDir,
 
 		scanSema:         make(chan struct{}, 1),
 		scannedRoots:     make(map[gopathwalk.Root]bool),

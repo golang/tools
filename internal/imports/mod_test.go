@@ -1450,3 +1450,38 @@ func TestClearModuleInfoAfterError(t *testing.T) {
 		t.Fatalf("GetResolver failed after fixing go.mod and calling ClearModuleInfo: %v", err)
 	}
 }
+
+func TestClearForNewScanPreservesModsByDir(t *testing.T) {
+	mt := setup(t, nil, `
+-- go.mod --
+module example.com/main
+
+require example.com/replaced v0.0.0
+replace example.com/replaced => ./local
+
+-- mainpkg/x.go --
+package mainpkg
+
+-- local/go.mod --
+module other.com/local
+
+-- local/p.go --
+package replacedpkg
+`, "")
+	defer mt.cleanup()
+
+	resolver, err := mt.env.GetResolver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt.env.UpdateResolver(resolver.ClearForNewScan())
+
+	pkg := mt.assertScanFinds("example.com/main/mainpkg", "mainpkg")
+	if pkg != nil && pkg.relevance != MaxRelevance-1 {
+		t.Errorf("main module package relevance = %v, want %v", pkg.relevance, MaxRelevance-1)
+	}
+	replaced := mt.assertScanFinds("example.com/replaced", "replacedpkg")
+	if replaced != nil && replaced.relevance != MaxRelevance-2 {
+		t.Errorf("replaced module package relevance = %v, want %v", replaced.relevance, MaxRelevance-2)
+	}
+}
