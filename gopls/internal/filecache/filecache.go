@@ -42,6 +42,7 @@ import (
 	"golang.org/x/tools/gopls/internal/util/bug"
 	"golang.org/x/tools/gopls/internal/util/lru"
 	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/robustio"
 )
 
 // Start causes the filecache to initialize and start garbage collection.
@@ -323,6 +324,50 @@ func writeFileNoTrunc(filename string, data []byte, perm os.FileMode) error {
 	return err
 }
 
+// ensureFile ensures that the file at path exists on disk with content,
+// atomically creating it via a temporary file and rename if it does not
+// already exist. It returns an error if the file already exists with
+// different content.
+//
+// Concurrent callers racing to initialize the same file never observe a
+// partially written (e.g. empty) file (golang/go#84063).
+func ensureFile(path string, content []byte) error {
+	if prev, err := robustio.ReadFile(path); err == nil {
+		if !bytes.Equal(prev, content) {
+			return fmt.Errorf("%s: content mismatch (%x vs %x)", path, prev, content)
+		}
+		return nil
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.Write(content); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := robustio.Rename(tmp.Name(), path); err != nil {
+		os.Remove(tmp.Name())
+		// On platforms where renaming over an existing file fails (e.g. Plan 9),
+		// a concurrent process may have created path first; check its content
+		// before failing.
+		if prev, readErr := robustio.ReadFile(path); readErr == nil {
+			if !bytes.Equal(prev, content) {
+				return fmt.Errorf("%s: content mismatch (%x vs %x)", path, prev, content)
+			}
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
 // reserved kind strings
 const (
 	casKind = "cas" // content-addressable store files
@@ -478,13 +523,17 @@ var getCacheDir = sync.OnceValues(func() (string, error) {
 	// ...but record the full digest to detect collisions.
 	// The birthday paradox P(k) = 1 - exp(-k^2 / (2N)), where N = 1<<32,
 	// gives 50% odds of a 32-bit collision even with >77K different executables.
+	//
+	// Unlike [Set], which uses [writeFileNoTrunc] on the hot path and treats
+	// partial reads as [ErrNotFound], exe.sha256 is written once at startup
+	// and a short read causes a fatal [ErrNoCache] error, so we write it
+	// atomically via [ensureFile].
 	shaFile := filepath.Join(cacheDir, "exe.sha256")
-	if prev, err := os.ReadFile(shaFile); err == nil && !bytes.Equal(prev, hash[:]) {
-		return "", ErrNoCache{fmt.Errorf("gopls cache directory %s hash collision (%x vs %x)", cacheDir, prev, hash[:])}
+	if err := ensureFile(shaFile, hash[:]); err != nil {
+		return "", ErrNoCache{err}
 	}
-	if err := writeFileNoTrunc(shaFile, hash[:], 0600); err != nil {
-		return "", ErrNoCache{fmt.Errorf("can't write executable hash: %w", err)}
-	}
+	// Refresh exe.sha256's mtime so GC doesn't delete it as stale.
+	touch(shaFile)
 
 	return cacheDir, nil
 })
