@@ -1,11 +1,12 @@
 display selected identifier's references
 
 Usage:
-  gopls [flags] references [references-flags] <target>
+  gopls [flags] references [references-flags] [<target>]
 
 Example:
 	$ gopls references -pkg go/ast Decl
 	$ gopls references golang.org/x/tools/go/ast/inspector.Cursor
+	$ gopls references -pos helper/helper.go:8:6
 
 references-flags:
   -context=int

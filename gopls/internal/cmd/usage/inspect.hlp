@@ -1,11 +1,12 @@
 display the target's definition location, hover docs, and signature
 
 Usage:
-  gopls [flags] inspect [inspect-flags] <target>
+  gopls [flags] inspect [inspect-flags] [<target>]
 
 Example:
 	$ gopls inspect -pkg go/ast Decl
 	$ gopls inspect golang.org/x/tools/go/ast/inspector.Cursor
+	$ gopls inspect -pos helper/helper.go:8:6
 
 inspect-flags:
   -full

@@ -796,6 +796,30 @@ func g() {
 		res.checkExit(true)
 		res.checkStdout("a.go:9:2-5", "b.go:10:4-7")
 	}
+	// -pos without a positional target (at definition and call site)
+	{
+		res := gopls(t, tree, "references", "-pos=a/a.go:5:6")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain("a.go:9:2-5", "b.go:10:4-7")
+
+		res = gopls(t, tree, "references", "-declaration", "-pos=b/b.go:10:4")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain("a.go:5:6-9", "a.go:9:2-5", "b.go:10:4-7")
+	}
+	// -pos flag/argument conflict errors
+	{
+		res := gopls(t, tree, "references", "-pkg=example.com/a", "-pos=a/a.go:5:6")
+		res.checkExit(false)
+		res.checkStderr("cannot use -pkg with -pos")
+
+		res = gopls(t, tree, "references", "-pkg=example.com/a", "-pos=a/a.go", "Foo")
+		res.checkExit(false)
+		res.checkStderr("cannot use -pkg with -pos")
+
+		res = gopls(t, tree, "references", "-pos=a/a.go:5:6", "Foo", "Bar")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta("references with -pos expects 0 or 1 argument (target)"))
+	}
 	// -declaration flag includes declaration at a.go:5:6-9
 	{
 		res := gopls(t, tree, "references", "-declaration", "example.com/a.Foo")
@@ -1445,6 +1469,13 @@ const (
 	// Doc for C
 	C string = ""
 )
+
+-- a/b.go --
+package a
+
+func caller() {
+	someFunctionName()
+}
 `)
 
 	{ // no files
@@ -1465,6 +1496,33 @@ const (
 		res = gopls(t, tree, "inspect", "a/a.go:6:6")
 		res.checkExit(false)
 		res.checkStderr(regexp.QuoteMeta(`invalid target "a/a.go:6:6": expected a symbol (e.g. pkg.Symbol), not a file position`))
+	}
+	{ // -pos without a positional target (at definition and call site)
+		res := gopls(t, tree, "inspect", "-pos=a/a.go:6:6")
+		res.checkExit(true)
+		res.checkStdout(regexp.QuoteMeta("a.go:6:6-22"))
+		res.checkStdout("Doc for someFunctionName")
+		res.checkStdout(regexp.QuoteMeta("func someFunctionName()"))
+
+		// Inspecting a call site resolves to the callee's definition and source.
+		res = gopls(t, tree, "inspect", "-src", "-pos=a/b.go:4:2")
+		res.checkExit(true)
+		res.checkStdout(regexp.QuoteMeta("a.go:6:6-22"))
+		res.checkStdout("Doc for someFunctionName")
+		res.checkStdout(regexp.QuoteMeta("panic(a)"))
+	}
+	{ // -pos flag/argument conflict errors
+		res := gopls(t, tree, "inspect", "-pkg=example.com/a", "-pos=a/a.go:6:6")
+		res.checkExit(false)
+		res.checkStderr("cannot use -pkg with -pos")
+
+		res = gopls(t, tree, "inspect", "-pkg=example.com/a", "-pos=a/a.go", "someFunctionName")
+		res.checkExit(false)
+		res.checkStderr("cannot use -pkg with -pos")
+
+		res = gopls(t, tree, "inspect", "-pos=a/a.go:6:6", "someFunctionName", "extra")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta("inspect with -pos expects 0 or 1 argument (target)"))
 	}
 	{ // success
 		res := gopls(t, tree, "inspect", "example.com/a.someFunctionName")

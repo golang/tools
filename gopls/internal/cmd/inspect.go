@@ -38,7 +38,7 @@ type inspect struct {
 
 func (i *inspect) Name() string   { return "inspect" }
 func (i *inspect) Parent() string { return i.app.Name() }
-func (i *inspect) Usage() string  { return "[inspect-flags] <target>" }
+func (i *inspect) Usage() string  { return "[inspect-flags] [<target>]" }
 func (i *inspect) ShortHelp() string {
 	return "display the target's definition location, hover docs, and signature"
 }
@@ -47,14 +47,30 @@ func (i *inspect) DetailedHelp(f *flag.FlagSet) {
 Example:
 	$ gopls inspect -pkg go/ast Decl
 	$ gopls inspect golang.org/x/tools/go/ast/inspector.Cursor
+	$ gopls inspect -pos helper/helper.go:8:6
 
 inspect-flags:
 `)
 	printFlagDefaults(f)
 }
 func (i *inspect) Run(ctx context.Context, args ...string) error {
-	if len(args) != 1 {
-		return commandLineErrorf("inspect expects 1 argument (target)")
+	var targetArg string
+	switch len(args) {
+	case 0:
+		if !i.Pos.IsValid() {
+			return commandLineErrorf("inspect expects 1 argument (target), or 0 arguments with -pos")
+		}
+	case 1:
+		targetArg = args[0]
+	default:
+		if i.Pos.IsValid() {
+			return commandLineErrorf("inspect with -pos expects 0 or 1 argument (target)")
+		}
+		return commandLineErrorf("inspect expects 1 argument (target), or 0 arguments with -pos")
+	}
+	spec, err := i.parseTarget(targetArg)
+	if err != nil {
+		return err
 	}
 	// Plaintext makes more sense for the command line, unless the user
 	// requests markdown.
@@ -74,17 +90,28 @@ func (i *inspect) Run(ctx context.Context, args ...string) error {
 		return err
 	}
 	defer cli.terminate(ctx)
-	root, err := os.Getwd() // resolve relative to the user's current dir
-	if err != nil {
-		return fmt.Errorf("finding workdir: %v", err)
-	}
-	target, err := resolveSingleTarget(ctx, cli, i.TargetQueryFlags, root, args[0])
+
+	loc, err := spec.resolveLocation(ctx, cli)
 	if err != nil {
 		return err
 	}
+	if spec.query == "" {
+		// Position targets may point to a reference (e.g. a call site) or a
+		// single point on a declaration. Resolve to the definition location so
+		// Definition and -src report the declaration itself.
+		locs, err := cli.server.Definition(ctx, &protocol.DefinitionParams{
+			TextDocumentPositionParams: protocol.LocationTextDocumentPositionParams(loc),
+		})
+		if err != nil {
+			return err
+		}
+		if len(locs) > 0 {
+			loc = locs[0] // identifiers have at most 1 definition (imports return one per file)
+		}
+	}
 
 	params := protocolcommand.InspectArgs{
-		Location:      target.loc,
+		Location:      loc,
 		Markdown:      i.Markdown,
 		IncludeSource: i.Src,
 	}
@@ -93,7 +120,11 @@ func (i *inspect) Run(ctx context.Context, args ...string) error {
 	if err != nil {
 		return fmt.Errorf("execute command: %v", err)
 	}
-	span, err := target.span(ctx, cli)
+	file, err := cli.openFile(ctx, loc.URI)
+	if err != nil {
+		return err
+	}
+	defSpan, err := file.locationSpan(loc)
 	if err != nil {
 		return err
 	}
@@ -104,7 +135,7 @@ func (i *inspect) Run(ctx context.Context, args ...string) error {
 		docs = inspectResult.Synopsis
 	}
 	result := &inspectJSON{
-		Definition: span,
+		Definition: defSpan,
 		Docs:       docs,
 		Signature:  inspectResult.Signature,
 		// TODO: Potentially add methods and promoted fields

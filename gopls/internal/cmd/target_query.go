@@ -7,6 +7,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"golang.org/x/tools/gopls/internal/protocol"
@@ -19,6 +20,91 @@ type TargetQueryFlags struct {
 	Pos locationFlag `flag:"pos" help:"targets a file span."`
 }
 
+// targetSpec is a validated target ready to resolve to a [protocol.Location].
+//
+// If query is empty, pos is a direct file position.
+// Otherwise, query is a symbol query optionally scoped by pkg or pos (never both).
+type targetSpec struct {
+	pos   span
+	pkg   string
+	query string
+}
+
+// parseTarget validates the target flags in f together with an optional
+// positional <target> argument (empty when omitted).
+//
+// Supported forms:
+//
+//	gopls CMD -pkg pkg Symbol
+//	gopls CMD -pos file.go:8:6
+//	gopls CMD -pos file.go Symbol
+//	gopls CMD pkg.Symbol
+//
+// TODO: TBD whether to support position shorthand without -pos:
+//
+//	gopls CMD file.go:8:6
+func (f TargetQueryFlags) parseTarget(targetArg string) (targetSpec, error) {
+	hasPkg := f.Pkg != ""
+	hasPos := f.Pos.IsValid()
+
+	switch {
+	case hasPkg && hasPos:
+		return targetSpec{}, commandLineErrorf("cannot use -pkg with -pos")
+
+	case hasPkg: // gopls CMD -pkg pkg Symbol
+		if targetArg == "" {
+			return targetSpec{}, commandLineErrorf("missing target argument")
+		}
+		return targetSpec{pkg: f.Pkg, query: targetArg}, nil
+
+	case hasPos:
+		if targetArg == "" { // gopls CMD -pos file.go:8:6
+			return targetSpec{pos: f.Pos.span}, nil
+		} else { // gopls CMD -pos file.go Symbol
+			return targetSpec{pos: f.Pos.span, query: targetArg}, nil
+		}
+
+	default: // gopls CMD pkg.Symbol
+		if targetArg == "" {
+			return targetSpec{}, commandLineErrorf("missing target argument")
+		}
+		return targetSpec{query: targetArg}, nil
+	}
+}
+
+// resolveLocation resolves s to a single [protocol.Location], either directly
+// from its file span or via gopls.resolve_target.
+//
+// TODO(hxjiang): consider returning target with a guaranteed loc and
+// best-effort pkg/name so callers can include the resolved symbol in error
+// messages, especially once regex queries are supported.
+func (s targetSpec) resolveLocation(ctx context.Context, cli *cli) (protocol.Location, error) {
+	if s.query == "" {
+		// TODO(hxjiang): reject imprecise positions (e.g. a bare file or range
+		// without a target symbol) once span parsing distinguishes bare files
+		// from explicit points/ranges.
+		file, err := cli.openFile(ctx, s.pos.URI())
+		if err != nil {
+			return protocol.Location{}, err
+		}
+		return file.spanLocation(s.pos)
+	}
+
+	root, err := os.Getwd() // resolve relative to the user's current dir
+	if err != nil {
+		return protocol.Location{}, fmt.Errorf("finding workdir: %v", err)
+	}
+	flags := TargetQueryFlags{
+		Pkg: s.pkg,
+		Pos: locationFlag{s.pos},
+	}
+	t, err := resolveSingleTarget(ctx, cli, flags, root, s.query)
+	if err != nil {
+		return protocol.Location{}, err
+	}
+	return t.loc, nil
+}
+
 type target struct {
 	pkg  string
 	name string
@@ -27,14 +113,6 @@ type target struct {
 
 func (t *target) qualifiedName() string {
 	return fmt.Sprintf("%s.%s", t.pkg, t.name)
-}
-
-func (t *target) span(ctx context.Context, cli *cli) (span, error) {
-	file, err := cli.openFile(ctx, t.loc.URI)
-	if err != nil {
-		return span{}, err
-	}
-	return file.locationSpan(t.loc)
 }
 
 // resolveSingleTarget calls gopls.resolve_target and validates that only a single target was found.

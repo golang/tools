@@ -39,13 +39,14 @@ type references struct {
 
 func (r *references) Name() string      { return "references" }
 func (r *references) Parent() string    { return r.app.Name() }
-func (r *references) Usage() string     { return "[references-flags] <target>" }
+func (r *references) Usage() string     { return "[references-flags] [<target>]" }
 func (r *references) ShortHelp() string { return "display selected identifier's references" }
 func (r *references) DetailedHelp(f *flag.FlagSet) {
 	fmt.Fprint(f.Output(), `
 Example:
 	$ gopls references -pkg go/ast Decl
 	$ gopls references golang.org/x/tools/go/ast/inspector.Cursor
+	$ gopls references -pos helper/helper.go:8:6
 
 references-flags:
 `)
@@ -53,8 +54,23 @@ references-flags:
 }
 
 func (r *references) Run(ctx context.Context, args ...string) error {
-	if len(args) != 1 {
-		return commandLineErrorf("references expects 1 argument (target)")
+	var targetArg string
+	switch len(args) {
+	case 0:
+		if !r.Pos.IsValid() {
+			return commandLineErrorf("references expects 1 argument (target), or 0 arguments with -pos")
+		}
+	case 1:
+		targetArg = args[0]
+	default:
+		if r.Pos.IsValid() {
+			return commandLineErrorf("references with -pos expects 0 or 1 argument (target)")
+		}
+		return commandLineErrorf("references expects 1 argument (target), or 0 arguments with -pos")
+	}
+	spec, err := r.parseTarget(targetArg)
+	if err != nil {
+		return err
 	}
 	if r.Context < 0 {
 		return commandLineErrorf("-context must not be negative")
@@ -69,11 +85,7 @@ func (r *references) Run(ctx context.Context, args ...string) error {
 	}
 	defer cli.terminate(ctx)
 
-	root, err := os.Getwd() // resolve relative to the user's current dir
-	if err != nil {
-		return fmt.Errorf("finding workdir: %v", err)
-	}
-	target, err := resolveSingleTarget(ctx, cli, r.TargetQueryFlags, root, args[0])
+	loc, err := spec.resolveLocation(ctx, cli)
 	if err != nil {
 		return err
 	}
@@ -82,7 +94,7 @@ func (r *references) Run(ctx context.Context, args ...string) error {
 		Context: protocol.ReferenceContext{
 			IncludeDeclaration: r.IncludeDeclaration,
 		},
-		TextDocumentPositionParams: protocol.LocationTextDocumentPositionParams(target.loc),
+		TextDocumentPositionParams: protocol.LocationTextDocumentPositionParams(loc),
 	}
 	locations, err := cli.server.References(ctx, &p)
 	if err != nil {
