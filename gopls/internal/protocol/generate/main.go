@@ -122,6 +122,7 @@ func processinline() {
 	writeserver()
 	writeprotocol()
 	writejsons()
+	writemethods()
 
 	checkTables()
 }
@@ -277,6 +278,32 @@ func (e *UnmarshalError) Error() string {
 	formatTo("tsjson.go", out.Bytes())
 }
 
+func writemethods() {
+	out := new(bytes.Buffer)
+	fmt.Fprintln(out, fileHdr)
+	out.WriteString(`import "reflect"
+
+// MethodInfo describes an LSP method on [Server].
+type MethodInfo struct {
+	Method       string       // LSP method name, e.g. "textDocument/definition"
+	Name         string       // Go method name on Server, e.g. "Definition"
+	Params       reflect.Type // parameter struct type, or nil if none
+	Notification bool         // true for notifications, false for requests
+	Short        string       // one-line description
+	Doc          string       // LSP specification URL, if any
+}
+
+// ServerMethods returns metadata for every method on [Server], sorted by Method.
+func ServerMethods() []MethodInfo {
+	return []MethodInfo{
+`)
+	for _, k := range smethods.keys() {
+		out.WriteString(smethods[k])
+	}
+	out.WriteString("\t}\n}\n")
+	formatTo("tsmethods.go", out.Bytes())
+}
+
 // formatTo formats the Go source and writes it to *outputdir/basename.
 func formatTo(basename string, src []byte) {
 	formatted, err := format.Source(src)
@@ -414,6 +441,11 @@ func checkTables() {
 	for k := range goplsType {
 		if !usedGoplsType.Contains(k) {
 			log.Printf("unused goplsType[%q]->%s", k, goplsType[k])
+		}
+	}
+	for k := range methodShortDocs {
+		if !usedMethodShortDocs.Contains(k) {
+			log.Printf("unused methodShortDocs[%q]", k)
 		}
 	}
 }
