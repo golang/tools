@@ -34,6 +34,14 @@ go 1.25
 //@resolvetarget("a", "mod.test/resolvetarget/notfound", err="package not found: mod.test/resolvetarget/notfound")
 //@resolvetarget("github.com/unknown/pkg.v2.Symbol", "", err="package not found: github.com/unknown/pkg")
 
+// Go file path and file position errors (golang/go#83951)
+//@resolvetarget("./a/a.go", "", err="invalid target \"./a/a.go\": expected a symbol (e.g. pkg.Symbol), not a Go file path")
+//@resolvetarget("a.go", "", err="invalid target \"a.go\": expected a symbol (e.g. pkg.Symbol), not a Go file path")
+//@resolvetarget("/abs/a.go", "", err="invalid target \"/abs/a.go\": expected a symbol (e.g. pkg.Symbol), not a Go file path")
+//@resolvetarget("a.go", "mod.test/resolvetarget/a", err="invalid target \"a.go\": expected a symbol (e.g. pkg.Symbol), not a Go file path")
+//@resolvetarget("./a/a.go:1:1", "", err="invalid target \"./a/a.go:1:1\": expected a symbol (e.g. pkg.Symbol), not a file position")
+//@resolvetarget("a.go:#42", "", err="invalid target \"a.go:#42\": expected a symbol (e.g. pkg.Symbol), not a file position")
+
 // Target not found errors
 //@resolvetarget("mod.test/resolvetarget/b.NotFound", "", err="target NotFound not found in mod.test/resolvetarget/b")
 //@resolvetarget("NotFound", "mod.test/resolvetarget/b", err="target NotFound not found in mod.test/resolvetarget/b")

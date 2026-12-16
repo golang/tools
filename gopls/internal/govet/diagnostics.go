@@ -98,9 +98,9 @@ func Diagnostics(ctx context.Context, snapshot *cache.Snapshot, workspacePkgs []
 func diagnoseOne(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, dirPath string, inWorkspace, fromStd, allowGlobal bool) ([]*cache.Diagnostic, error) {
 	pv, err := snapshot.ParseVet(ctx, fh)
 	if err != nil {
-		return nil, err
-	}
-	if len(pv.ParseErrors) > 0 {
+		if pv == nil || len(pv.ParseErrors) == 0 {
+			return nil, err
+		}
 		return pv.ParseErrors, nil
 	}
 

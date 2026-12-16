@@ -244,7 +244,7 @@ the [`semanticTokens`](../settings.md#semanticTokens) setting.
 #### <a href="#semantic-tokens-shadowing" id="semantic-tokens-shadowing">Shadowing semantic modifier</a>
 
 Gopls emits a `"shadowing"` semantic token modifier for each identifier that
-shadows an existing symbol from an outer scope. Such declarations can be
+shadows an existing symbol from an outer scope. Such identifiers can be
 highlighted with bold and underline with:
 
 ```lua

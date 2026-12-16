@@ -719,15 +719,23 @@ func (s *Snapshot) MetadataForFile(ctx context.Context, uri protocol.DocumentURI
 	pkgs := s.meta.ForFile[uri]
 
 	shouldLoad := false // whether a load of uri would restore packages marked 'shouldLoad'
-	for _, pkg := range pkgs {
-		if p, _ := s.shouldLoad.Get(pkg.ID); len(p) > 0 {
+	if len(pkgs) > 0 && !moreiters.Empty(s.shouldLoad.Keys()) {
+		if slices.ContainsFunc(pkgs, func(pkg *metadata.Package) bool {
+			if !slices.Contains(pkg.GoFiles, uri) {
+				return false
+			}
+			p, _ := s.shouldLoad.Get(pkg.ID)
+			return len(p) > 0
+		}) {
+			// Only reload if a file-scoped load will load uri as Go in the
+			// package (matching clearShouldLoad), skipping non-Go overlays and
+			// standalone files; the GoFiles check above excludes assembly.
+			shouldLoad = s.fileLoadsAsGoLocked(uri)
+		} else if inPackage, _ := s.markedTestVariantsLocked(uri, pkgs); inPackage {
+			// A load of an importer may have restored the package containing uri as
+			// a dependency, without its in-package test variant (golang/go#83277).
 			shouldLoad = true
 		}
-	}
-	// A load of an importer may have restored the package containing uri as
-	// a dependency, without its in-package test variant (golang/go#83277).
-	if inPackage, _ := s.markedTestVariantsLocked(uri, pkgs); inPackage {
-		shouldLoad = true
 	}
 
 	// Check if uri is known to be unloadable.
@@ -1109,6 +1117,11 @@ func (s *Snapshot) clearShouldLoad(scopes ...loadScope) {
 	for _, scope := range scopes {
 		switch scope := scope.(type) {
 		case packageLoadScope:
+			// A package-path load (from reloadWorkspace) queries scopePath with
+			// its tests (and reloadWorkspace also includes each marked variant's
+			// ForTest path), so clear every mark naming scopePath as either its
+			// PkgPath or ForTest path—even if loading failed or the package was
+			// removed.
 			scopePath := PackagePath(scope)
 			var toDelete []PackageID
 			for id, pkgPaths := range s.shouldLoad.All() {
@@ -1120,18 +1133,41 @@ func (s *Snapshot) clearShouldLoad(scopes ...loadScope) {
 				s.shouldLoad.Delete(id)
 			}
 		case fileLoadScope:
+			// A file-scoped load (from MetadataForFile) queries "file=<uri>",
+			// which loads the packages containing uri as a Go file and, for
+			// ordinary packages, their in-package test variants—not external
+			// test packages or intermediate test variants for other packages.
+			// Skip files that load does not treat as Go in a package (assembly,
+			// non-Go overlays, standalone files) so they do not drop marks
+			// without restoring the package.
+			//
+			// TODO(golang/go#83939): re-evaluate this early exit when tracking
+			// external test (_test) package reloads separately from shouldLoad.
+			if moreiters.Empty(s.shouldLoad.Keys()) {
+				continue
+			}
 			uri := protocol.DocumentURI(scope)
 			pkgs := s.meta.ForFile[uri]
 			var toDelete []PackageID
+			var paths []PackagePath
 			for _, pkg := range pkgs {
+				if !slices.Contains(pkg.GoFiles, uri) {
+					continue
+				}
 				toDelete = append(toDelete, pkg.ID)
+				if pkg.ForTest == "" && !slices.Contains(paths, pkg.PkgPath) {
+					paths = append(paths, pkg.PkgPath)
+				}
+			}
+			if len(toDelete) == 0 || !s.fileLoadsAsGoLocked(uri) {
+				continue
 			}
 			// A load of a file of an ordinary package also loads its
 			// in-package test variant. Clear the variant's mark even if the
 			// load did not restore it, for example because its last
 			// _test.go file was deleted; otherwise MetadataForFile would
 			// load uri again on every call.
-			if paths := s.ordinaryPkgPathsLocked(uri, pkgs); len(paths) > 0 {
+			if len(paths) > 0 {
 				for id, pkgPaths := range s.shouldLoad.All() {
 					if isInPackageTestVariantMark(pkgPaths) && slices.Contains(paths, pkgPaths[0]) {
 						toDelete = append(toDelete, id)
@@ -1182,6 +1218,24 @@ func isInPackageTestVariantMark(pkgPaths []PackagePath) bool {
 	return len(pkgPaths) == 2 && pkgPaths[0] == pkgPaths[1]
 }
 
+// fileLoadsAsGoLocked reports whether a fileLoadScope load of uri loads it as
+// Go source in a package (see [Snapshot.load]), excluding non-Go overlays and
+// standalone files that would not restore a package or its tests. Callers must
+// also check that uri is in a package's GoFiles to exclude assembly files.
+//
+// s.mu must be held.
+func (s *Snapshot) fileLoadsAsGoLocked(uri protocol.DocumentURI) bool {
+	if fh, ok := s.files.get(uri); ok {
+		if s.FileKind(fh) != file.Go {
+			return false // e.g. an overlay with another language ID
+		}
+		if content, err := fh.Content(); err == nil && isStandaloneFile(content, s.Options().StandaloneTags) {
+			return false // loaded alone, as command-line-arguments
+		}
+	}
+	return true
+}
+
 // ordinaryPkgPathsLocked returns the distinct package paths of the
 // ordinary packages (not test variants) in pkgs that contain uri as a Go
 // file. A load of uri loads each such package with its in-package test
@@ -1196,15 +1250,8 @@ func (s *Snapshot) ordinaryPkgPathsLocked(uri protocol.DocumentURI, pkgs []*meta
 			paths = append(paths, pkg.PkgPath)
 		}
 	}
-	if len(paths) > 0 {
-		if fh, ok := s.files.get(uri); ok {
-			if s.FileKind(fh) != file.Go {
-				return nil // e.g. an overlay with another language ID
-			}
-			if content, err := fh.Content(); err == nil && isStandaloneFile(content, s.Options().StandaloneTags) {
-				return nil // loaded alone, as command-line-arguments
-			}
-		}
+	if len(paths) > 0 && !s.fileLoadsAsGoLocked(uri) {
+		return nil
 	}
 	return paths
 }

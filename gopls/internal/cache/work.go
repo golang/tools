@@ -27,28 +27,23 @@ type ParsedWorkFile struct {
 func (s *Snapshot) ParseWork(ctx context.Context, fh file.Handle) (*ParsedWorkFile, error) {
 	uri := fh.URI()
 
-	s.mu.Lock()
-	entry, hit := s.parseWorkPromises.Get(uri)
-	s.mu.Unlock()
-
 	type parseWorkKey file.Identity
 	type parseWorkResult struct {
 		parsed *ParsedWorkFile
 		err    error
 	}
 
-	// cache miss?
+	s.mu.Lock()
+	entry, hit := s.parseWorkPromises.Get(uri)
 	if !hit {
-		promise, release := s.store.Promise(parseWorkKey(fh.Identity()), func(ctx context.Context, _ any) any {
+		var release func()
+		entry, release = s.store.Promise(parseWorkKey(fh.Identity()), func(ctx context.Context, _ any) any {
 			parsed, err := parseWorkImpl(ctx, fh)
 			return parseWorkResult{parsed, err}
 		})
-
-		entry = promise
-		s.mu.Lock()
 		s.parseWorkPromises.Set(uri, entry, func(_, _ any) { release() })
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 
 	// Await result.
 	v, err := s.awaitPromise(ctx, entry)

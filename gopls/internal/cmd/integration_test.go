@@ -595,9 +595,17 @@ package a
 func _() {
 	fmt.Println()
 }
+-- b.go --
+package a
+func f() {
+	strings.Contains("a", "b")
+}
+-- c.go --
+package a
+func g() {}
 `)
 
-	want := `
+	wantA := `
 package a
 
 import "fmt"
@@ -606,31 +614,53 @@ func _() {
 }
 `[1:]
 
-	// no arguments
+	wantB := `
+package a
+
+import "strings"
+func f() {
+	strings.Contains("a", "b")
+}
+`[1:]
+
+	// no files => nop
 	{
 		res := gopls(t, tree, "imports")
-		res.checkExit(false)
-		res.checkStderr("expects 1 argument")
+		res.checkExit(true)
+		res.checkStdout("^$")
 	}
 	// default: print with imports
 	{
 		res := gopls(t, tree, "imports", "a.go")
 		res.checkExit(true)
-		if res.stdout != want {
-			t.Errorf("imports: got <<%s>>, want <<%s>>", res.stdout, want)
+		if res.stdout != wantA {
+			t.Errorf("imports: got <<%s>>, want <<%s>>", res.stdout, wantA)
 		}
 	}
-	// -diff: show a unified diff
+	// -list: show only names of edited files
 	{
-		res := gopls(t, tree, "imports", "-diff", "a.go")
+		res := gopls(t, tree, "imports", "-list", "a.go", "b.go", "c.go")
+		res.checkExit(true)
+		res.checkStdout("a.go")
+		res.checkStdout("b.go")
+		if strings.Contains(res.stdout, "c.go") {
+			t.Errorf("imports -list: unexpectedly listed unchanged c.go: %s", res.stdout)
+		}
+	}
+	// -diff: show unified diffs for multiple files
+	{
+		res := gopls(t, tree, "imports", "-diff", "a.go", "b.go", "c.go")
 		res.checkExit(true)
 		res.checkStdout(regexp.QuoteMeta(`+import "fmt"`))
+		res.checkStdout(regexp.QuoteMeta(`+import "strings"`))
 	}
-	// -write: update file
+	// -write: update multiple files in place
 	{
-		res := gopls(t, tree, "imports", "-write", "a.go")
+		res := gopls(t, tree, "imports", "-write", "a.go", "b.go", "c.go")
 		res.checkExit(true)
-		checkContent(t, filepath.Join(tree, "a.go"), want)
+		res.checkStdout("^$")
+		checkContent(t, filepath.Join(tree, "a.go"), wantA)
+		checkContent(t, filepath.Join(tree, "b.go"), wantB)
 	}
 }
 
@@ -1421,6 +1451,15 @@ const (
 		res := gopls(t, tree, "inspect", "example.com/b.someFunctionName")
 		res.checkExit(false)
 		res.checkStderr("package not found: example.com/b")
+	}
+	{ // Go file path or position passed as target (golang/go#83951)
+		res := gopls(t, tree, "inspect", "-src", "./a/a.go")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(`invalid target "./a/a.go": expected a symbol (e.g. pkg.Symbol), not a Go file path`))
+
+		res = gopls(t, tree, "inspect", "a/a.go:6:6")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(`invalid target "a/a.go:6:6": expected a symbol (e.g. pkg.Symbol), not a file position`))
 	}
 	{ // success
 		res := gopls(t, tree, "inspect", "example.com/a.someFunctionName")

@@ -77,14 +77,15 @@ func (s *Snapshot) ModTidy(ctx context.Context, pm *ParsedModule) (*TidiedModule
 			return nil, err
 		}
 
-		promise := memoize.NewPromise("modTidy", func(ctx context.Context, arg any) any {
-			tidied, err := modTidyImpl(ctx, arg.(*Snapshot), pm)
-			return modTidyResult{tidied, err}
-		})
-
-		entry = promise
 		s.mu.Lock()
-		s.modTidyPromises.Set(uri, entry, nil)
+		entry, hit = s.modTidyPromises.Get(uri)
+		if !hit {
+			entry = memoize.NewPromise("modTidy", func(ctx context.Context, arg any) any {
+				tidied, err := modTidyImpl(ctx, arg.(*Snapshot), pm)
+				return modTidyResult{tidied, err}
+			})
+			s.modTidyPromises.Set(uri, entry, nil)
+		}
 		s.mu.Unlock()
 	}
 

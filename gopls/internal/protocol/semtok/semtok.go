@@ -121,7 +121,7 @@ const (
 	ModSlice     Modifier = "slice"
 	ModString    Modifier = "string"
 	ModStruct    Modifier = "struct"
-	ModShadowing Modifier = "shadowing" // shadowing definition
+	ModShadowing Modifier = "shadowing" // for the declaration and each use of a shadowing symbol
 	ModReceiver  Modifier = "receiver"  // for method receivers (TokParameter)
 )
 

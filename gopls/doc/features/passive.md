@@ -270,8 +270,11 @@ non-standard `"receiver"` modifier, so that editors can style receivers
 apart from other parameters.
 
 Each identifier that refers to a symbol that shadows an existing symbol
-from an outer scope is marked with a non-standard `"shadowing"` modifier.
-This modifier allows editors to provide visual hints for shadowing declarations.
+from an outer scope is marked with a non-standard `"shadowing"` modifier,
+at the declaration and at each use.
+This modifier allows editors to provide visual hints for shadowing symbols.
+The declaration also carries `"definition"`, so editors can style shadowing
+declarations apart from their uses.
 
 Settings:
 - The [`semanticTokens`](../settings.md#semanticTokens) setting determines whether
