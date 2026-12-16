@@ -44,12 +44,6 @@ package sub
 -- sub/go.vet --
 enable . example.com/check.Foo //@def("Foo", foo)
 
--- bad/bad.go --
-package bad
-
--- bad/go.vet --
-enable bad example.com/check.Foo //@def("Foo")
-
 -- go.vet --
 // Working cases: cursor at start/end of fully qualified symbol.
 enable ./... example.com/check.Foo      //@def(re"()example", foo), def(re"Foo()", foo)

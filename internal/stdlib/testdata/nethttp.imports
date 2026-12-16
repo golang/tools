@@ -1,8 +1,6 @@
 bufio
 bytes
-compress/flate
-compress/gzip
-container/list
+cmp
 context
 crypto/tls
 encoding/base64
@@ -12,8 +10,10 @@ vendor/golang.org/x/net/http/httpguts
 vendor/golang.org/x/net/http/httpproxy
 vendor/golang.org/x/net/idna
 internal/godebug
+internal/mediatype
 io
 io/fs
+iter
 log
 maps
 math
@@ -25,6 +25,7 @@ net/http/httptrace
 net/http/internal
 net/http/internal/ascii
 net/http/internal/http2
+net/http/internal/httpcommon
 net/textproto
 net/url
 os

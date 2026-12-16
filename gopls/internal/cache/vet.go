@@ -25,13 +25,9 @@ type ParsedVetFile struct {
 	ParseErrors []*Diagnostic
 }
 
-// ParseVet parses a go.vet file, using a cache.
+// ParseVet parses a go.vet file, using a cache. It may return partial results and an error.
 func (s *Snapshot) ParseVet(ctx context.Context, fh file.Handle) (*ParsedVetFile, error) {
 	uri := fh.URI()
-
-	s.mu.Lock()
-	entry, hit := s.parseVetPromises.Get(uri)
-	s.mu.Unlock()
 
 	type parseVetKey file.Identity
 	type parseVetResult struct {
@@ -39,18 +35,17 @@ func (s *Snapshot) ParseVet(ctx context.Context, fh file.Handle) (*ParsedVetFile
 		err    error
 	}
 
-	// cache miss?
+	s.mu.Lock()
+	entry, hit := s.parseVetPromises.Get(uri)
 	if !hit {
-		promise, release := s.store.Promise(parseVetKey(fh.Identity()), func(ctx context.Context, _ any) any {
+		var release func()
+		entry, release = s.store.Promise(parseVetKey(fh.Identity()), func(ctx context.Context, _ any) any {
 			parsed, err := parseVetImpl(ctx, fh)
 			return parseVetResult{parsed, err}
 		})
-
-		entry = promise
-		s.mu.Lock()
 		s.parseVetPromises.Set(uri, entry, func(_, _ any) { release() })
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 
 	// Await result.
 	v, err := s.awaitPromise(ctx, entry)
@@ -97,5 +92,5 @@ func parseVetImpl(ctx context.Context, fh file.Handle) (*ParsedVetFile, error) {
 		File:        vf,
 		Mapper:      m,
 		ParseErrors: parseErrors,
-	}, nil
+	}, parseErr
 }

@@ -24,27 +24,21 @@ func (s *Snapshot) ModWhy(ctx context.Context, fh file.Handle) (map[string]strin
 		return nil, fmt.Errorf("%s is not a go.mod file", uri)
 	}
 
-	s.mu.Lock()
-	entry, hit := s.modWhyPromises.Get(uri)
-	s.mu.Unlock()
-
 	type modWhyResult struct {
 		why map[string]string
 		err error
 	}
 
-	// cache miss?
+	s.mu.Lock()
+	entry, hit := s.modWhyPromises.Get(uri)
 	if !hit {
-		promise := memoize.NewPromise("modWhy", func(ctx context.Context, arg any) any {
+		entry = memoize.NewPromise("modWhy", func(ctx context.Context, arg any) any {
 			why, err := modWhyImpl(ctx, arg.(*Snapshot), fh)
 			return modWhyResult{why, err}
 		})
-
-		entry = promise
-		s.mu.Lock()
 		s.modWhyPromises.Set(uri, entry, nil)
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 
 	// Await result.
 	v, err := s.awaitPromise(ctx, entry)

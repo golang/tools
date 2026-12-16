@@ -10,6 +10,7 @@ import (
 	"golang.org/x/tools/gopls/internal/file"
 	"golang.org/x/tools/gopls/internal/goasm"
 	"golang.org/x/tools/gopls/internal/golang"
+	"golang.org/x/tools/gopls/internal/govet"
 	"golang.org/x/tools/gopls/internal/label"
 	"golang.org/x/tools/gopls/internal/mod"
 	"golang.org/x/tools/gopls/internal/protocol"
@@ -35,26 +36,31 @@ func (s *server) Hover(ctx context.Context, params *protocol.HoverParams) (_ *pr
 	}
 	defer release()
 
-	switch snapshot.FileKind(fh) {
+	var pkgURL golang.PkgURLFunc
+	kind := snapshot.FileKind(fh)
+	if (kind == file.Asm || kind == file.Go || kind == file.Vet) &&
+		snapshot.Options().LinksInHover == settings.LinksInHover_Gopls {
+		web, err := s.getWeb()
+		if err != nil {
+			event.Error(ctx, "failed to start web server", err)
+		} else {
+			pkgURL = func(path golang.PackagePath, fragment string) protocol.URI {
+				return web.PkgURL(snapshot.View().ID(), path, fragment)
+			}
+		}
+	}
+
+	switch kind {
 	case file.Asm:
-		return goasm.Hover(ctx, snapshot, fh, params.Range)
+		return goasm.Hover(ctx, snapshot, pkgURL, fh, params.Range)
 	case file.Mod:
 		return mod.Hover(ctx, snapshot, fh, params.Range)
 	case file.Go:
-		var pkgURL func(path golang.PackagePath, fragment string) protocol.URI
-		if snapshot.Options().LinksInHover == settings.LinksInHover_Gopls {
-			web, err := s.getWeb()
-			if err != nil {
-				event.Error(ctx, "failed to start web server", err)
-			} else {
-				pkgURL = func(path golang.PackagePath, fragment string) protocol.URI {
-					return web.PkgURL(snapshot.View().ID(), path, fragment)
-				}
-			}
-		}
-		return golang.Hover(ctx, snapshot, fh, params.Range, pkgURL)
+		return golang.Hover(ctx, snapshot, pkgURL, fh, params.Range)
 	case file.Tmpl:
 		return template.Hover(ctx, snapshot, fh, params.Range)
+	case file.Vet:
+		return govet.Hover(ctx, snapshot, pkgURL, fh, params.Range)
 	case file.Work:
 		return work.Hover(ctx, snapshot, fh, params.Range)
 	}

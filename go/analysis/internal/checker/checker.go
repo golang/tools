@@ -51,6 +51,13 @@ var (
 
 	// IncludeTests indicates whether test files should be analyzed too.
 	IncludeTests = true
+
+	// Tags is the value of the -tags flag: a comma-separated list of
+	// extra build tags. It is meaningful only to this driver, which
+	// loads packages from source; under 'go vet', the go command
+	// applies build constraints itself and passes unitchecker the
+	// resulting list of files.
+	Tags string
 )
 
 // RegisterFlags registers command-line flags used by the analysis driver.
@@ -64,6 +71,7 @@ func RegisterFlags() {
 	flag.StringVar(&MemProfile, "memprofile", "", "write memory profile to this file")
 	flag.StringVar(&Trace, "trace", "", "write trace log to this file")
 	flag.BoolVar(&IncludeTests, "test", IncludeTests, "indicates whether test files should be analyzed, too")
+	flag.StringVar(&Tags, "tags", "", "comma-separated list of extra build tags (see: go help buildconstraint)")
 }
 
 // Run loads the packages specified by args using go/packages,
@@ -313,6 +321,9 @@ func load(patterns []string, allSyntax bool) ([]*packages.Package, error) {
 		//
 		// Dir:   os.Getenv("PWD"),
 		Tests: IncludeTests,
+	}
+	if Tags != "" {
+		conf.BuildFlags = append(conf.BuildFlags, "-tags="+Tags)
 	}
 	initial, err := packages.Load(&conf, patterns...)
 	if err == nil && len(initial) == 0 {

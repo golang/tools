@@ -196,6 +196,7 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 	moduleErrs := make(map[string][]packages.Error) // module path -> errors
 	filterFunc := s.view.filterFunc()
 	newMetadata := make(map[PackageID]*metadata.Package)
+	loadedRoots := make(set.Set[PackageID], len(pkgs))
 	for _, pkg := range pkgs {
 		if pkg.Module != nil && strings.Contains(pkg.Module.Path, "command-line-arguments") {
 			// golang/go#61543: modules containing "command-line-arguments" cause
@@ -259,7 +260,9 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 		if allFilesExcluded(pkg.GoFiles, filterFunc) {
 			continue
 		}
-		buildMetadata(newMetadata, cfg.Dir, standalone, pkg)
+		if mp := buildMetadata(newMetadata, cfg.Dir, standalone, pkg); mp != nil {
+			loadedRoots.Insert(mp.ID)
+		}
 	}
 
 	s.mu.Lock()
@@ -285,7 +288,6 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 				}
 			}
 			updates[mp.ID] = mp
-			s.shouldLoad.Delete(mp.ID)
 		}
 	}
 
@@ -295,6 +297,15 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 
 	meta := s.meta.Update(updates)
 	workspacePackages := computeWorkspacePackagesLocked(ctx, s, meta)
+	// Keep shouldLoad marks for workspace packages only pulled in transitively
+	// as dependencies (without tests), so a newly added first test file is not
+	// missed (golang/go#83939). Clear non-workspace dependencies as well so
+	// reinitialization does not leave them queued for reloadWorkspace.
+	for id := range newMetadata {
+		if _, isWorkspace := workspacePackages.Value(id); loadedRoots.Contains(id) || !isWorkspace {
+			s.shouldLoad.Delete(id)
+		}
+	}
 	s.meta = meta
 	s.workspacePackages = workspacePackages
 

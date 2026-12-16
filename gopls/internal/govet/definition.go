@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"go/token"
+	"go/types"
 	"slices"
 
 	"golang.org/x/tools/gopls/internal/cache"
@@ -27,81 +28,13 @@ func Definition(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, r
 	if err != nil {
 		return nil, err
 	}
-	if pv.File == nil { // syntax errors
-		return nil, nil
-	}
-
-	// Find the package path and symbol under rng.
-	var pkgPath, symbol string
-	{
-		startOffset, endOffset, err := pv.Mapper.RangeOffsets(rng)
-		if err != nil {
-			return nil, err
-		}
-
-		// TODO(hxjiang): extract a helper to find the enclosing [vetfile.Decl]
-		// once other go.vet features (e.g. hover, references) need it.
-		//
-		// Decls are in strictly ascending, non-overlapping byte order.
-		i, ok := slices.BinarySearchFunc(pv.File.Decls, startOffset, func(d *vetfile.Decl, offset int) int {
-			if d.Syntax.End.Byte < offset {
-				return -1
-			}
-			if d.Syntax.Start.Byte > offset {
-				return +1
-			}
-			return 0
-		})
-		if !ok { // no enclosing declaration
-			return nil, nil
-		}
-		enclosing := pv.File.Decls[i]
-		if enclosing.Name != "" { // disable by analyzer name (no Go symbol)
-			return nil, nil
-		}
-		scopeIdx := 1
-		if enclosing.Syntax.InBlock {
-			scopeIdx = 0
-		}
-		refIdx := scopeIdx + 1
-		refStart, refEnd, err := tokenSpan(pv.Mapper.Content, enclosing.Syntax, refIdx, refIdx+1)
-		if err != nil {
-			return nil, err
-		}
-		// Only the qualified pkg.Var token has a static Go declaration;
-		// suite member names (e.g. pkg.Suite[a, b]) are Analyzer.Name values
-		// determined at runtime and cannot be reliably located statically.
-		if !(refStart <= startOffset && endOffset <= refEnd) {
-			return nil, nil
-		}
-		pkgPath, symbol = enclosing.Var.PkgPath, enclosing.Var.Name
-	}
-
-	mp, err := snapshot.NarrowestMetadataForPath(ctx, metadata.PackagePath(pkgPath))
-	if err != nil {
-		if errors.Is(err, cache.ErrNoPackageMetadata) {
-			// The package is not in the workspace metadata graph (e.g., an
-			// external analyzer package not imported by any Go file, or a
-			// missing dependency). Treat it as unresolved for now.
-			// TODO(golang/go#82464): load unimported analyzer packages on
-			// demand, and consider returning err once go.vet files are enabled
-			// by default.
-			return nil, nil
-		}
+	decl, _, err := enclosingVar(pv.File, pv.Mapper, rng)
+	if err != nil || decl == nil {
 		return nil, err
 	}
-	if mp.ForTest != "" || mp.Name == "main" { // test-only or non-importable package
-		return nil, nil
-	}
-
-	pkgs, err := snapshot.TypeCheck(ctx, mp.ID)
-	if err != nil {
+	pkg, obj, err := lookupVar(ctx, snapshot, metadata.PackagePath(decl.Var.PkgPath), decl.Var.Name)
+	if err != nil || obj == nil {
 		return nil, err
-	}
-	pkg := pkgs[0]
-	obj := pkg.Types().Scope().Lookup(symbol)
-	if obj == nil || !obj.Pos().IsValid() { // unresolved or predeclared (e.g. unsafe.Sizeof)
-		return nil, nil
 	}
 
 	pos := obj.Pos()
@@ -114,4 +47,84 @@ func Definition(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, r
 		return nil, err
 	}
 	return []protocol.Location{loc}, nil
+}
+
+// lookupVar resolves (pkgPath, name) to its declaring package and Go object,
+// or (nil, nil, nil) if pkgPath is not loaded or name is unresolved.
+func lookupVar(ctx context.Context, snapshot *cache.Snapshot, pkgPath metadata.PackagePath, name string) (*cache.Package, types.Object, error) {
+	mp, err := snapshot.NarrowestMetadataForPath(ctx, pkgPath)
+	if err != nil {
+		if errors.Is(err, cache.ErrNoPackageMetadata) {
+			// The package is not in the workspace metadata graph (e.g., an
+			// external analyzer package not imported by any Go file, or a
+			// missing dependency). Treat it as unresolved for now.
+			// TODO(golang/go#82464): load unimported analyzer packages on
+			// demand, and consider returning err once go.vet files are enabled
+			// by default.
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	}
+	if mp.ForTest != "" || mp.Name == "main" { // test-only or non-importable package
+		return nil, nil, nil
+	}
+
+	pkgs, err := snapshot.TypeCheck(ctx, mp.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	pkg := pkgs[0]
+	obj := pkg.Types().Scope().Lookup(name)
+	if obj == nil || !obj.Pos().IsValid() { // unresolved or predeclared (e.g. unsafe.Sizeof)
+		return nil, nil, nil
+	}
+	return pkg, obj, nil
+}
+
+// enclosingVar returns the declaration whose qualified pkg.Var token encloses
+// rng in f, along with the range of that token, or (nil, protocol.Range{}, nil)
+// if rng does not lie within a qualified pkg.Var token.
+func enclosingVar(f *vetfile.File, mapper *protocol.Mapper, rng protocol.Range) (*vetfile.Decl, protocol.Range, error) {
+	startOffset, endOffset, err := mapper.RangeOffsets(rng)
+	if err != nil {
+		return nil, protocol.Range{}, err
+	}
+
+	// Decls are in strictly ascending, non-overlapping byte order.
+	i, ok := slices.BinarySearchFunc(f.Decls, startOffset, func(d *vetfile.Decl, offset int) int {
+		if d.Syntax.End.Byte < offset {
+			return -1
+		}
+		if d.Syntax.Start.Byte > offset {
+			return +1
+		}
+		return 0
+	})
+	if !ok { // no enclosing declaration
+		return nil, protocol.Range{}, nil
+	}
+	enclosing := f.Decls[i]
+	if enclosing.Name != "" { // disable by analyzer name (no Go symbol)
+		return nil, protocol.Range{}, nil
+	}
+	scopeIdx := 1
+	if enclosing.Syntax.InBlock {
+		scopeIdx = 0
+	}
+	refIdx := scopeIdx + 1
+	refStart, refEnd, err := tokenSpan(mapper.Content, enclosing.Syntax, refIdx, refIdx+1)
+	if err != nil {
+		return nil, protocol.Range{}, err
+	}
+	// Only the qualified pkg.Var token has a static Go declaration;
+	// suite member names (e.g. pkg.Suite[a, b]) are Analyzer.Name values
+	// determined at runtime and cannot be reliably located statically.
+	if !(refStart <= startOffset && endOffset <= refEnd) {
+		return nil, protocol.Range{}, nil
+	}
+	refRange, err := mapper.OffsetRange(refStart, refEnd)
+	if err != nil {
+		return nil, protocol.Range{}, err
+	}
+	return enclosing, refRange, nil
 }

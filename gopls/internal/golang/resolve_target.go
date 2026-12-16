@@ -39,7 +39,11 @@ import (
 //     is only a pkg name (no directory info given), we could look across the workspace
 //     for all pkgs of that name.
 //
-// TODO(aputman): Allow for packages to be the target themselves
+// TODO(aputman): Allow for packages to be the target themselves.
+// Note: [getPackagesAndTarget] currently rejects targets ending in ".go" as
+// file paths (since "go" is a keyword and cannot be a symbol name); this
+// heuristic will need to be revisited if bare package paths (which may end
+// in ".go") are allowed as targets.
 // TODO(aputman): Allow for Regex in `ResolveTargetParams.Target`
 // TODO(aputman): Apply resolution restriction: `ResolveTargetParams.Range`
 // TODO(aputman): Implement block-scope support for sub-targets (e.g. `a.Function.localvar`)
@@ -118,6 +122,16 @@ func ResolveTarget(ctx context.Context, snapshot *cache.Snapshot, params command
 // See [resolvePkgPath] for the forms a package path may take.
 func getPackagesAndTarget(ctx context.Context, snapshot *cache.Snapshot, params command.ResolveTargetParams) ([]*cache.Package, string, error) {
 	uri, target := params.TextDocument.URI, params.Target
+	// "go" is a reserved keyword and ":" is not valid in Go identifiers or
+	// import paths. Reject Go file paths and file positions explicitly rather
+	// than splitting on "." and reporting a confusing "package not found" error
+	// (golang/go#83951).
+	if strings.HasSuffix(target, ".go") {
+		return nil, "", fmt.Errorf("invalid target %q: expected a symbol (e.g. pkg.Symbol), not a Go file path", target)
+	}
+	if strings.Contains(target, ":") {
+		return nil, "", fmt.Errorf("invalid target %q: expected a symbol (e.g. pkg.Symbol), not a file position", target)
+	}
 	if params.PkgScope != "" {
 		pkgs, err := resolvePkgPath(ctx, snapshot, uri, params.PkgScope)
 		return pkgs, target, err
