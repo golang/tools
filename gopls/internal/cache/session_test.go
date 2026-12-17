@@ -951,39 +951,62 @@ func TestNewPackageDirs(t *testing.T) {
 	}
 
 	// A directory that go list skips is recorded, but not loaded. The
-	// reload forgets it.
+	// reload forgets it, without a load.
 	write(map[string]string{"testdata/t.go": "package t\n"})
 	recorded("testdata")
+	before := atomic.LoadUint64(&loadID)
 	if err := snapshot.awaitLoaded(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if loads := atomic.LoadUint64(&loadID) - before; loads != 0 {
+		t.Errorf("the reload of a skipped directory ran %d loads, want 0", loads)
 	}
 	recorded()
 
 	// A file in the directory of a known package, or excluded by the
 	// directory filters, is not recorded, nor is an open file, which is
 	// loaded by its URI. A directory of the second module is loaded,
-	// although go list skips _examples in the first. The same load reloads
-	// the known package.
+	// although go list skips _examples in the first. A directory named
+	// vendor is loaded, but none below it. The same load reloads the known
+	// package.
 	write(map[string]string{
 		"p/new.go":           "package p\n",
 		"excluded/e.go":      "package e\n",
 		"q/q.go":             "package q\n",
+		"q/_q.go":            "package q\n",
 		"_examples/b/c/c.go": "package c\n",
 		"_tools/t.go":        "package t\n",
 		"ignored/i.go":       "package i\n",
+		"q/vendor/v.go":      "package vendor\n",
+		"q/vendor/d/d.go":    "package d\n",
 		"use/use.go":         "package use\n\nimport _ \"example.com/a/n\"\n", // n is missing
 	})
 	modify(file.Modification{URI: toURI("o/o.go"), Action: file.Open, Version: 1, Text: []byte("package o\n"), LanguageID: "go"})
-	recorded("_examples/b/c", "_tools", "ignored", "q", "use")
+	modify(file.Modification{URI: toURI("q/_q.go"), Action: file.Open, Version: 1, Text: []byte("package q\n"), LanguageID: "go"})
+	recorded("_examples/b/c", "_tools", "ignored", "q", "q/vendor", "q/vendor/d", "use")
 	reload()
 	for name, wantKnown := range map[string]bool{
 		"p/new.go": true, "q/q.go": true, "_examples/b/c/c.go": true, "use/use.go": true,
 		"testdata/t.go": false, "_tools/t.go": false, "ignored/i.go": false, "excluded/e.go": false,
+		"q/vendor/v.go": true, "q/vendor/d/d.go": false,
 	} {
 		if got := known(name); got != wantKnown {
 			t.Errorf("after the reload, %s has a package: %t, want %t", name, got, wantKnown)
 		}
 	}
+
+	// An open file may be closed before anything loaded it by its URI. The
+	// reload after the close loads its directory, if the file is on disk.
+	write(map[string]string{"o/o.go": "package o\n"})
+	modify(file.Modification{URI: toURI("o/o.go"), Action: file.Close})
+	reload()
+	if !known("o/o.go") {
+		t.Error("after the reload, o/o.go has no package")
+	}
+
+	// Closing a file in the directory of a known package records nothing.
+	modify(file.Modification{URI: toURI("q/_q.go"), Action: file.Close})
+	recorded()
 
 	// A change to a file excluded from the build records its directory
 	// only if it may have made the file part of the build.
@@ -1014,12 +1037,16 @@ func TestNewPackageDirs(t *testing.T) {
 		t.Errorf("after the reload, %q is unknown", nTV)
 	}
 
-	// The command-line-arguments package of an open file excluded from the
+	// The command-line-arguments package of a file excluded from the
 	// build does not count as a known package of its directory.
+	// It does count for the file itself, so closing the file records nothing.
 	modify(file.Modification{URI: toURI("g/gen.go"), Action: file.Open, Version: 1, Text: []byte("//go:build ignore\n\npackage main\n"), LanguageID: "go"})
+	write(map[string]string{"g/gen.go": "//go:build ignore\n\npackage main\n"})
 	if _, err := snapshot.MetadataForFile(ctx, toURI("g/gen.go"), true); err != nil {
 		t.Fatal(err)
 	}
+	modify(file.Modification{URI: toURI("g/gen.go"), Action: file.Close})
+	recorded()
 	write(map[string]string{"g/g.go": "package g\n"})
 	reload()
 	if !known("g/g.go") {

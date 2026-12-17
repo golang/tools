@@ -611,8 +611,9 @@ func (s *Snapshot) isWorkspaceDir(ctx context.Context, dir string) (bool, error)
 		return false, ctx.Err()
 	}
 	// go list excludes a directory by its path relative to the module root.
+	// It visits a directory named vendor, but not its subdirectories.
 	rel := strings.TrimPrefix(dir, modURI.DirPath())
-	if checkIgnored(rel) {
+	if checkIgnored(rel) || strings.Contains("/"+filepath.ToSlash(rel), "/vendor/") {
 		return false, ctx.Err()
 	}
 	// The ignore directives come from the snapshot's go.mod, which follows

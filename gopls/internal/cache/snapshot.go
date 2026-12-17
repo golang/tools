@@ -169,8 +169,9 @@ type Snapshot struct {
 	// newPackageDirs records directories that may hold a workspace package
 	// that no known package would cause to be loaded: the directories of Go
 	// files that have no known package, after a change to such a file that
-	// may affect metadata. A change that reinitializes the workspace may
-	// also record the directories of other files.
+	// may affect metadata or when the file is closed before it is loaded.
+	// A change that reinitializes the workspace may also record the
+	// directories of other files.
 	//
 	// The next workspace reload loads those that are part of the workspace
 	// and forgets them all, loaded or not, unless it is cancelled.
@@ -1411,12 +1412,14 @@ func (s *Snapshot) reloadWorkspace(ctx context.Context) {
 		return
 	}
 
-	// For an ad-hoc view, we cannot reload by package path. Just reload the view.
-	if s.view.typ == AdHocView {
-		scopes = []loadScope{viewLoadScope{}}
+	var err error
+	if len(scopes) > 0 {
+		// For an ad-hoc view, we cannot reload by package path. Just reload the view.
+		if s.view.typ == AdHocView {
+			scopes = []loadScope{viewLoadScope{}}
+		}
+		err = s.load(ctx, NoNetwork, scopes...)
 	}
-
-	err := s.load(ctx, NoNetwork, scopes...)
 
 	// Unless the context was canceled, set "shouldLoad" to false for all
 	// of the metadata we attempted to load, and forget the new directories.
@@ -1886,7 +1889,8 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		// because the file type that matters is not what the *client* tells us,
 		// but what the Go command sees.
 		var invalidateMetadata, pkgFileChanged, importDeleted bool
-		if strings.HasSuffix(uri.Path(), ".go") {
+		isGo := strings.HasSuffix(uri.Path(), ".go")
+		if isGo {
 			invalidateMetadata, pkgFileChanged, importDeleted = metadataChanges(ctx, s, oldFH, newFH)
 		}
 		if invalidateMetadata {
@@ -1915,12 +1919,21 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		//
 		// A command-line-arguments package does not count as known: it is
 		// never reloaded, and tells nothing about the other files of its
-		// directory. An open file is not recorded, as it is loaded by its
-		// URI (see MetadataForFile), nor is a file that the directory
-		// filters exclude, as the load would drop its package. Only a Go
-		// file can invalidate metadata, except on reinitialization, which
-		// clears the directories.
-		if invalidateMetadata && newExists && !newOpen && !knownPackage &&
+		// directory. A file that the directory filters exclude is not
+		// recorded, as the load would drop its package. Only a Go file can
+		// invalidate metadata, except on reinitialization, which clears
+		// the directories.
+		//
+		// An open file is not recorded, as it is loaded by its URI (see
+		// MetadataForFile). If it is closed before that load, its package
+		// may stay undiscovered. So on close, record the directory of a
+		// Go file on disk if the file has no package of its own (not even
+		// command-line-arguments), is not known to be unloadable, and
+		// its directory has no known package. A close need not affect
+		// metadata, hence the separate check for a Go file.
+		if newExists && !newOpen && !knownPackage &&
+			(invalidateMetadata ||
+				oldOpen && isGo && len(s.meta.ForFile[uri]) == 0 && !s.unloadableFiles.Contains(uri)) &&
 			s.view.typ.usesModules() && !s.view.filterFunc()(uri) {
 			result.newPackageDirs.Add(uri.DirPath())
 		}
