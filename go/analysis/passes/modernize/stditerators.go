@@ -177,6 +177,9 @@ func stditerators(pass *analysis.Pass) (any, error) {
 			loop := curBody.Parent().Node()
 			// We generate a new name only if the preferred name is already declared here
 			// and is used within the loop body.
+			//
+			// TODO(golang/go#78617): avoid names chosen for enclosing
+			// loops, as slicesbackward does.
 			name := freshName(info, index, info.Scopes[loop], loop.Pos(), curBody, curBody, token.NoPos, row.elemname)
 			return name, nil
 		}

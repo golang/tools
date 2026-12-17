@@ -669,8 +669,20 @@ func nestedSameSlice(items []int) {
 	}
 }
 
-// SHOULD fire for both loops. The inner loop doesn't use the outer
-// value, but it still gets a different name to avoid shadowing.
+// SHOULD fire for all three loops, each with a different name.
+func nestedThreeLoops(s twoSlices) {
+	for i := len(s.a) - 1; i >= 0; i-- { // want "backward loop over slice can be modernized using slices.Backward"
+		for j := len(s.b) - 1; j >= 0; j-- { // want "backward loop over slice can be modernized using slices.Backward"
+			for k := len(s.a) - 1; k >= 0; k-- { // want "backward loop over slice can be modernized using slices.Backward"
+				println(s.a[i], s.b[j], s.a[k])
+			}
+		}
+	}
+}
+
+// SHOULD fire for both loops. When both fixes are applied together,
+// the inner loop gets a different name, even though it doesn't use
+// the outer value.
 func nestedOuterValueUnused(s twoSlices) {
 	for i := len(s.a) - 1; i >= 0; i-- { // want "backward loop over slice can be modernized using slices.Backward"
 		println(s.a[i])
