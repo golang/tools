@@ -863,9 +863,7 @@ func (ld *loader) refine(response *DriverResponse) ([]*Package, error) {
 			if lpkg.color == white {
 				lpkg.color = grey
 				stack = append(stack, lpkg) // push
-				stubs := lpkg.Imports       // the structure form has only stubs with the ID in the Imports
-				lpkg.Imports = make(map[string]*Package, len(stubs))
-				for importPath, ipkg := range stubs {
+				for importPath, ipkg := range lpkg.Imports {
 					var importErr error
 					imp := ld.pkgs[ipkg.ID]
 					if imp == nil {
@@ -879,6 +877,7 @@ func (ld *loader) refine(response *DriverResponse) ([]*Package, error) {
 							lpkg.importErrors = make(map[string]error)
 						}
 						lpkg.importErrors[importPath] = importErr
+						delete(lpkg.Imports, importPath)
 						continue
 					}
 

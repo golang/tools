@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -388,12 +389,7 @@ type jsonPackage struct {
 	SysoFiles         []string
 	Imports           []string
 	ImportMap         map[string]string
-	Deps              []string
 	Module            *Module
-	TestGoFiles       []string
-	TestImports       []string
-	XTestGoFiles      []string
-	XTestImports      []string
 	ForTest           string // q in a "p [q.test]" package, else ""
 	DepOnly           bool
 
@@ -543,13 +539,20 @@ func (state *golistState) createDriverResponse(words ...string) (*DriverResponse
 		}
 		seen[p.ImportPath] = p
 
+		goFiles := absJoin(p.Dir, p.GoFiles, p.CgoFiles)
+		var compiledGoFiles []string
+		if len(p.CgoFiles) == 0 && slices.Equal(p.CompiledGoFiles, p.GoFiles) {
+			compiledGoFiles = slices.Clone(goFiles)
+		} else {
+			compiledGoFiles = absJoin(p.Dir, p.CompiledGoFiles)
+		}
 		pkg := &Package{
 			Name:            p.Name,
 			ID:              p.ImportPath,
 			Dir:             p.Dir,
 			Target:          p.Target,
-			GoFiles:         absJoin(p.Dir, p.GoFiles, p.CgoFiles),
-			CompiledGoFiles: absJoin(p.Dir, p.CompiledGoFiles),
+			GoFiles:         goFiles,
+			CompiledGoFiles: compiledGoFiles,
 			OtherFiles:      absJoin(p.Dir, otherFiles(p)...),
 			EmbedFiles:      absJoin(p.Dir, p.EmbedFiles),
 			EmbedPatterns:   absJoin(p.Dir, p.EmbedPatterns),
@@ -791,6 +794,14 @@ func (state *golistState) getPkgPath(dir string) (string, bool, error) {
 
 // absJoin absolutizes and flattens the lists of files.
 func absJoin(dir string, fileses ...[]string) (res []string) {
+	total := 0
+	for _, files := range fileses {
+		total += len(files)
+	}
+	if total == 0 {
+		return nil
+	}
+	res = make([]string, 0, total)
 	for _, files := range fileses {
 		for _, file := range files {
 			if !filepath.IsAbs(file) {
@@ -821,9 +832,6 @@ func jsonFlag(cfg *Config, goVersion int) string {
 		addFields("Dir", "GoFiles", "IgnoredGoFiles", "IgnoredOtherFiles", "CFiles",
 			"CgoFiles", "CXXFiles", "MFiles", "HFiles", "FFiles", "SFiles",
 			"SwigFiles", "SwigCXXFiles", "SysoFiles")
-		if cfg.Tests {
-			addFields("TestGoFiles", "XTestGoFiles")
-		}
 	}
 	if cfg.Mode&(NeedTypes|NeedTypesInfo) != 0 {
 		// CompiledGoFiles seems to be required for the test case TestCgoNoSyntax,
@@ -833,15 +841,12 @@ func jsonFlag(cfg *Config, goVersion int) string {
 		addFields("Dir", "CompiledGoFiles")
 	}
 	if cfg.Mode&NeedCompiledGoFiles != 0 {
-		addFields("Dir", "CompiledGoFiles", "Export")
+		addFields("Dir", "CompiledGoFiles")
 	}
 	if cfg.Mode&NeedImports != 0 {
 		// When imports are requested, DepOnly is used to distinguish between packages
 		// explicitly requested and transitive imports of those packages.
 		addFields("DepOnly", "Imports", "ImportMap")
-		if cfg.Tests {
-			addFields("TestImports", "XTestImports")
-		}
 	}
 	if cfg.Mode&NeedDeps != 0 {
 		addFields("DepOnly")
