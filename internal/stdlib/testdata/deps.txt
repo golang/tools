@@ -1,0 +1,4231 @@
+archive/tar
+archive/tar -> bytes
+archive/tar -> errors
+archive/tar -> fmt
+archive/tar -> internal/godebug
+archive/tar -> io
+archive/tar -> io/fs
+archive/tar -> maps
+archive/tar -> math
+archive/tar -> os/user
+archive/tar -> path
+archive/tar -> path/filepath
+archive/tar -> reflect
+archive/tar -> runtime
+archive/tar -> slices
+archive/tar -> strconv
+archive/tar -> strings
+archive/tar -> sync
+archive/tar -> syscall
+archive/tar -> time
+archive/zip
+archive/zip -> bufio
+archive/zip -> compress/flate
+archive/zip -> encoding/binary
+archive/zip -> errors
+archive/zip -> fmt
+archive/zip -> hash
+archive/zip -> hash/crc32
+archive/zip -> internal/godebug
+archive/zip -> io
+archive/zip -> io/fs
+archive/zip -> os
+archive/zip -> path
+archive/zip -> path/filepath
+archive/zip -> slices
+archive/zip -> strings
+archive/zip -> sync
+archive/zip -> time
+archive/zip -> unicode/utf8
+bufio
+bufio -> bytes
+bufio -> errors
+bufio -> io
+bufio -> strings
+bufio -> unicode/utf8
+bytes
+bytes -> errors
+bytes -> internal/bytealg
+bytes -> internal/stringslite
+bytes -> io
+bytes -> iter
+bytes -> math/bits
+bytes -> unicode
+bytes -> unicode/utf8
+bytes -> unsafe
+cmp
+compress/bzip2
+compress/bzip2 -> bufio
+compress/bzip2 -> cmp
+compress/bzip2 -> io
+compress/bzip2 -> slices
+compress/flate
+compress/flate -> bufio
+compress/flate -> errors
+compress/flate -> fmt
+compress/flate -> io
+compress/flate -> math
+compress/flate -> math/bits
+compress/flate -> slices
+compress/flate -> strconv
+compress/flate -> sync
+compress/gzip
+compress/gzip -> bufio
+compress/gzip -> compress/flate
+compress/gzip -> encoding/binary
+compress/gzip -> errors
+compress/gzip -> fmt
+compress/gzip -> hash/crc32
+compress/gzip -> io
+compress/gzip -> time
+compress/lzw
+compress/lzw -> bufio
+compress/lzw -> errors
+compress/lzw -> fmt
+compress/lzw -> io
+compress/zlib
+compress/zlib -> bufio
+compress/zlib -> compress/flate
+compress/zlib -> encoding/binary
+compress/zlib -> errors
+compress/zlib -> fmt
+compress/zlib -> hash
+compress/zlib -> hash/adler32
+compress/zlib -> io
+container/heap
+container/heap -> sort
+container/list
+container/ring
+context
+context -> errors
+context -> internal/reflectlite
+context -> sync
+context -> sync/atomic
+context -> time
+crypto
+crypto -> hash
+crypto -> io
+crypto -> strconv
+crypto/aes
+crypto/aes -> crypto/cipher
+crypto/aes -> crypto/internal/boring
+crypto/aes -> crypto/internal/fips140/aes
+crypto/aes -> crypto/subtle
+crypto/aes -> internal/runtime/sys
+crypto/aes -> strconv
+crypto/aes -> unsafe
+crypto/cipher
+crypto/cipher -> bytes
+crypto/cipher -> crypto/internal/fips140/aes
+crypto/cipher -> crypto/internal/fips140/aes/gcm
+crypto/cipher -> crypto/internal/fips140/alias
+crypto/cipher -> crypto/internal/fips140only
+crypto/cipher -> crypto/subtle
+crypto/cipher -> errors
+crypto/cipher -> internal/byteorder
+crypto/cipher -> internal/runtime/sys
+crypto/cipher -> io
+crypto/cipher -> unsafe
+crypto/des
+crypto/des -> crypto/cipher
+crypto/des -> crypto/internal/fips140/alias
+crypto/des -> crypto/internal/fips140only
+crypto/des -> errors
+crypto/des -> internal/byteorder
+crypto/des -> strconv
+crypto/des -> sync
+crypto/dsa
+crypto/dsa -> crypto/internal/fips140only
+crypto/dsa -> crypto/internal/rand
+crypto/dsa -> errors
+crypto/dsa -> io
+crypto/dsa -> math/big
+crypto/ecdh
+crypto/ecdh -> bytes
+crypto/ecdh -> crypto
+crypto/ecdh -> crypto/internal/boring
+crypto/ecdh -> crypto/internal/fips140/ecdh
+crypto/ecdh -> crypto/internal/fips140/edwards25519
+crypto/ecdh -> crypto/internal/fips140/edwards25519/field
+crypto/ecdh -> crypto/internal/fips140only
+crypto/ecdh -> crypto/internal/rand
+crypto/ecdh -> crypto/subtle
+crypto/ecdh -> errors
+crypto/ecdh -> io
+crypto/ecdsa
+crypto/ecdsa -> bytes
+crypto/ecdsa -> crypto
+crypto/ecdsa -> crypto/ecdh
+crypto/ecdsa -> crypto/elliptic
+crypto/ecdsa -> crypto/internal/boring
+crypto/ecdsa -> crypto/internal/boring/bbig
+crypto/ecdsa -> crypto/internal/fips140/ecdsa
+crypto/ecdsa -> crypto/internal/fips140/nistec
+crypto/ecdsa -> crypto/internal/fips140cache
+crypto/ecdsa -> crypto/internal/fips140hash
+crypto/ecdsa -> crypto/internal/fips140only
+crypto/ecdsa -> crypto/internal/rand
+crypto/ecdsa -> crypto/sha512
+crypto/ecdsa -> crypto/subtle
+crypto/ecdsa -> errors
+crypto/ecdsa -> io
+crypto/ecdsa -> math/big
+crypto/ecdsa -> math/rand/v2
+crypto/ecdsa -> vendor/golang.org/x/crypto/cryptobyte
+crypto/ecdsa -> vendor/golang.org/x/crypto/cryptobyte/asn1
+crypto/ed25519
+crypto/ed25519 -> crypto
+crypto/ed25519 -> crypto/internal/fips140/ed25519
+crypto/ed25519 -> crypto/internal/fips140cache
+crypto/ed25519 -> crypto/internal/fips140only
+crypto/ed25519 -> crypto/internal/rand
+crypto/ed25519 -> crypto/rand
+crypto/ed25519 -> crypto/subtle
+crypto/ed25519 -> errors
+crypto/ed25519 -> internal/godebug
+crypto/ed25519 -> io
+crypto/ed25519 -> strconv
+crypto/elliptic
+crypto/elliptic -> crypto/internal/fips140/nistec
+crypto/elliptic -> crypto/subtle
+crypto/elliptic -> errors
+crypto/elliptic -> io
+crypto/elliptic -> math/big
+crypto/elliptic -> sync
+crypto/fips140
+crypto/fips140 -> crypto/internal/fips140
+crypto/fips140 -> crypto/internal/fips140/check
+crypto/fips140 -> internal/godebug
+crypto/fips140 -> unsafe
+crypto/hkdf
+crypto/hkdf -> crypto/internal/fips140/hkdf
+crypto/hkdf -> crypto/internal/fips140hash
+crypto/hkdf -> crypto/internal/fips140only
+crypto/hkdf -> crypto/subtle
+crypto/hkdf -> errors
+crypto/hkdf -> hash
+crypto/hmac
+crypto/hmac -> crypto/internal/boring
+crypto/hmac -> crypto/internal/fips140/check
+crypto/hmac -> crypto/internal/fips140/hmac
+crypto/hmac -> crypto/internal/fips140hash
+crypto/hmac -> crypto/internal/fips140only
+crypto/hmac -> crypto/subtle
+crypto/hmac -> hash
+crypto/hmac -> internal/runtime/sys
+crypto/hpke
+crypto/hpke -> bytes
+crypto/hpke -> crypto
+crypto/hpke -> crypto/cipher
+crypto/hpke -> crypto/ecdh
+crypto/hpke -> crypto/fips140
+crypto/hpke -> crypto/hkdf
+crypto/hpke -> crypto/internal/fips140/aes
+crypto/hpke -> crypto/internal/fips140/aes/gcm
+crypto/hpke -> crypto/internal/fips140/drbg
+crypto/hpke -> crypto/internal/rand
+crypto/hpke -> crypto/mlkem
+crypto/hpke -> crypto/sha256
+crypto/hpke -> crypto/sha3
+crypto/hpke -> crypto/sha512
+crypto/hpke -> crypto/subtle
+crypto/hpke -> errors
+crypto/hpke -> fmt
+crypto/hpke -> hash
+crypto/hpke -> internal/byteorder
+crypto/hpke -> slices
+crypto/hpke -> vendor/golang.org/x/crypto/chacha20poly1305
+crypto/internal/boring
+crypto/internal/boring -> crypto
+crypto/internal/boring -> crypto/internal/boring/sig
+crypto/internal/boring -> hash
+crypto/internal/boring/bbig
+crypto/internal/boring/bbig -> crypto/internal/boring
+crypto/internal/boring/bbig -> math/big
+crypto/internal/boring/bbig -> unsafe
+crypto/internal/boring/bcache
+crypto/internal/boring/bcache -> sync/atomic
+crypto/internal/boring/bcache -> unsafe
+crypto/internal/boring/sig
+crypto/internal/constanttime
+crypto/internal/cryptotest
+crypto/internal/cryptotest -> bytes
+crypto/internal/cryptotest -> crypto
+crypto/internal/cryptotest -> crypto/cipher
+crypto/internal/cryptotest -> crypto/internal/boring
+crypto/internal/cryptotest -> crypto/internal/fips140
+crypto/internal/cryptotest -> crypto/internal/impl
+crypto/internal/cryptotest -> crypto/subtle
+crypto/internal/cryptotest -> encoding/json
+crypto/internal/cryptotest -> fmt
+crypto/internal/cryptotest -> hash
+crypto/internal/cryptotest -> internal/asan
+crypto/internal/cryptotest -> internal/goarch
+crypto/internal/cryptotest -> internal/goos
+crypto/internal/cryptotest -> internal/msan
+crypto/internal/cryptotest -> internal/race
+crypto/internal/cryptotest -> internal/testenv
+crypto/internal/cryptotest -> internal/testhash
+crypto/internal/cryptotest -> io
+crypto/internal/cryptotest -> math/rand
+crypto/internal/cryptotest -> os
+crypto/internal/cryptotest -> os/exec
+crypto/internal/cryptotest -> reflect
+crypto/internal/cryptotest -> regexp
+crypto/internal/cryptotest -> runtime
+crypto/internal/cryptotest -> slices
+crypto/internal/cryptotest -> strconv
+crypto/internal/cryptotest -> strings
+crypto/internal/cryptotest -> syscall
+crypto/internal/cryptotest -> testing
+crypto/internal/cryptotest -> time
+crypto/internal/cryptotest/wycheproof
+crypto/internal/cryptotest/wycheproof -> crypto
+crypto/internal/cryptotest/wycheproof -> crypto/internal/cryptotest
+crypto/internal/cryptotest/wycheproof -> encoding/hex
+crypto/internal/cryptotest/wycheproof -> encoding/json
+crypto/internal/cryptotest/wycheproof -> flag
+crypto/internal/cryptotest/wycheproof -> fmt
+crypto/internal/cryptotest/wycheproof -> internal/testenv
+crypto/internal/cryptotest/wycheproof -> os
+crypto/internal/cryptotest/wycheproof -> path
+crypto/internal/cryptotest/wycheproof -> reflect
+crypto/internal/cryptotest/wycheproof -> testing
+crypto/internal/cryptotest/wycheproof -> unicode/utf8
+crypto/internal/cryptotest/x509limbo
+crypto/internal/cryptotest/x509limbo -> encoding/json
+crypto/internal/cryptotest/x509limbo -> errors
+crypto/internal/cryptotest/x509limbo -> fmt
+crypto/internal/cryptotest/x509limbo -> reflect
+crypto/internal/cryptotest/x509limbo -> regexp
+crypto/internal/cryptotest/x509limbo -> time
+crypto/internal/entropy
+crypto/internal/entropy -> crypto/internal/sysrand
+crypto/internal/entropy/scratch
+crypto/internal/entropy/scratch -> internal/bytealg
+crypto/internal/entropy/scratch -> sync
+crypto/internal/entropy/scratch -> syscall
+crypto/internal/entropy/v1.0.0
+crypto/internal/entropy/v1.0.0 -> crypto/internal/fips140deps/time
+crypto/internal/entropy/v1.0.0 -> errors
+crypto/internal/entropy/v1.0.0 -> math/bits
+crypto/internal/entropy/v1.0.0 -> sync/atomic
+crypto/internal/entropy/v1.0.0 -> unsafe
+crypto/internal/fips140
+crypto/internal/fips140 -> crypto/internal/fips140deps/godebug
+crypto/internal/fips140 -> errors
+crypto/internal/fips140 -> hash
+crypto/internal/fips140 -> runtime
+crypto/internal/fips140 -> strings
+crypto/internal/fips140 -> unsafe
+crypto/internal/fips140/aes
+crypto/internal/fips140/aes -> bytes
+crypto/internal/fips140/aes -> crypto/internal/fips140
+crypto/internal/fips140/aes -> crypto/internal/fips140/alias
+crypto/internal/fips140/aes -> crypto/internal/fips140/check
+crypto/internal/fips140/aes -> crypto/internal/fips140/subtle
+crypto/internal/fips140/aes -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/aes -> crypto/internal/fips140deps/cpu
+crypto/internal/fips140/aes -> crypto/internal/fips140deps/godebug
+crypto/internal/fips140/aes -> crypto/internal/impl
+crypto/internal/fips140/aes -> errors
+crypto/internal/fips140/aes -> math/bits
+crypto/internal/fips140/aes -> strconv
+crypto/internal/fips140/aes/gcm
+crypto/internal/fips140/aes/gcm -> crypto/internal/fips140
+crypto/internal/fips140/aes/gcm -> crypto/internal/fips140/aes
+crypto/internal/fips140/aes/gcm -> crypto/internal/fips140/alias
+crypto/internal/fips140/aes/gcm -> crypto/internal/fips140/check
+crypto/internal/fips140/aes/gcm -> crypto/internal/fips140/drbg
+crypto/internal/fips140/aes/gcm -> crypto/internal/fips140/subtle
+crypto/internal/fips140/aes/gcm -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/aes/gcm -> crypto/internal/fips140deps/cpu
+crypto/internal/fips140/aes/gcm -> crypto/internal/impl
+crypto/internal/fips140/aes/gcm -> errors
+crypto/internal/fips140/aes/gcm -> math
+crypto/internal/fips140/alias
+crypto/internal/fips140/alias -> unsafe
+crypto/internal/fips140/bigmod
+crypto/internal/fips140/bigmod -> crypto/internal/fips140/check
+crypto/internal/fips140/bigmod -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/bigmod -> crypto/internal/fips140deps/cpu
+crypto/internal/fips140/bigmod -> crypto/internal/impl
+crypto/internal/fips140/bigmod -> errors
+crypto/internal/fips140/bigmod -> math/bits
+crypto/internal/fips140/check
+crypto/internal/fips140/check -> crypto/internal/fips140
+crypto/internal/fips140/check -> crypto/internal/fips140/hmac
+crypto/internal/fips140/check -> crypto/internal/fips140/sha256
+crypto/internal/fips140/check -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/check -> crypto/internal/fips140deps/godebug
+crypto/internal/fips140/check -> io
+crypto/internal/fips140/check -> unsafe
+crypto/internal/fips140/check/checktest
+crypto/internal/fips140/check/checktest -> crypto/internal/fips140/check
+crypto/internal/fips140/check/checktest -> runtime
+crypto/internal/fips140/check/checktest -> unsafe
+crypto/internal/fips140/drbg
+crypto/internal/fips140/drbg -> bytes
+crypto/internal/fips140/drbg -> crypto/internal/entropy/scratch
+crypto/internal/fips140/drbg -> crypto/internal/entropy/v1.0.0
+crypto/internal/fips140/drbg -> crypto/internal/fips140
+crypto/internal/fips140/drbg -> crypto/internal/fips140/aes
+crypto/internal/fips140/drbg -> crypto/internal/fips140/check
+crypto/internal/fips140/drbg -> crypto/internal/fips140/subtle
+crypto/internal/fips140/drbg -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/drbg -> crypto/internal/sysrand
+crypto/internal/fips140/drbg -> errors
+crypto/internal/fips140/drbg -> io
+crypto/internal/fips140/drbg -> math/bits
+crypto/internal/fips140/drbg -> math/rand/v2
+crypto/internal/fips140/drbg -> slices
+crypto/internal/fips140/drbg -> sync
+crypto/internal/fips140/drbg -> sync/atomic
+crypto/internal/fips140/drbg -> unsafe
+crypto/internal/fips140/ecdh
+crypto/internal/fips140/ecdh -> bytes
+crypto/internal/fips140/ecdh -> crypto/internal/fips140
+crypto/internal/fips140/ecdh -> crypto/internal/fips140/check
+crypto/internal/fips140/ecdh -> crypto/internal/fips140/drbg
+crypto/internal/fips140/ecdh -> crypto/internal/fips140/nistec
+crypto/internal/fips140/ecdh -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/ecdh -> errors
+crypto/internal/fips140/ecdh -> io
+crypto/internal/fips140/ecdh -> math/bits
+crypto/internal/fips140/ecdh -> sync
+crypto/internal/fips140/ecdsa
+crypto/internal/fips140/ecdsa -> bytes
+crypto/internal/fips140/ecdsa -> crypto/internal/fips140
+crypto/internal/fips140/ecdsa -> crypto/internal/fips140/bigmod
+crypto/internal/fips140/ecdsa -> crypto/internal/fips140/check
+crypto/internal/fips140/ecdsa -> crypto/internal/fips140/drbg
+crypto/internal/fips140/ecdsa -> crypto/internal/fips140/hmac
+crypto/internal/fips140/ecdsa -> crypto/internal/fips140/nistec
+crypto/internal/fips140/ecdsa -> crypto/internal/fips140/sha512
+crypto/internal/fips140/ecdsa -> errors
+crypto/internal/fips140/ecdsa -> hash
+crypto/internal/fips140/ecdsa -> io
+crypto/internal/fips140/ecdsa -> math/bits
+crypto/internal/fips140/ecdsa -> sync
+crypto/internal/fips140/ed25519
+crypto/internal/fips140/ed25519 -> bytes
+crypto/internal/fips140/ed25519 -> crypto/internal/fips140
+crypto/internal/fips140/ed25519 -> crypto/internal/fips140/check
+crypto/internal/fips140/ed25519 -> crypto/internal/fips140/drbg
+crypto/internal/fips140/ed25519 -> crypto/internal/fips140/edwards25519
+crypto/internal/fips140/ed25519 -> crypto/internal/fips140/sha512
+crypto/internal/fips140/ed25519 -> errors
+crypto/internal/fips140/ed25519 -> strconv
+crypto/internal/fips140/ed25519 -> sync
+crypto/internal/fips140/edwards25519
+crypto/internal/fips140/edwards25519 -> crypto/internal/constanttime
+crypto/internal/fips140/edwards25519 -> crypto/internal/fips140/check
+crypto/internal/fips140/edwards25519 -> crypto/internal/fips140/edwards25519/field
+crypto/internal/fips140/edwards25519 -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/edwards25519 -> errors
+crypto/internal/fips140/edwards25519 -> math/bits
+crypto/internal/fips140/edwards25519 -> sync
+crypto/internal/fips140/edwards25519/field
+crypto/internal/fips140/edwards25519/field -> crypto/internal/fips140/check
+crypto/internal/fips140/edwards25519/field -> crypto/internal/fips140/subtle
+crypto/internal/fips140/edwards25519/field -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/edwards25519/field -> errors
+crypto/internal/fips140/edwards25519/field -> math/bits
+crypto/internal/fips140/hkdf
+crypto/internal/fips140/hkdf -> bytes
+crypto/internal/fips140/hkdf -> crypto/internal/fips140
+crypto/internal/fips140/hkdf -> crypto/internal/fips140/check
+crypto/internal/fips140/hkdf -> crypto/internal/fips140/hmac
+crypto/internal/fips140/hkdf -> crypto/internal/fips140/sha256
+crypto/internal/fips140/hkdf -> errors
+crypto/internal/fips140/hkdf -> hash
+crypto/internal/fips140/hmac
+crypto/internal/fips140/hmac -> bytes
+crypto/internal/fips140/hmac -> crypto/internal/fips140
+crypto/internal/fips140/hmac -> crypto/internal/fips140/sha256
+crypto/internal/fips140/hmac -> errors
+crypto/internal/fips140/hmac -> hash
+crypto/internal/fips140/mldsa
+crypto/internal/fips140/mldsa -> bytes
+crypto/internal/fips140/mldsa -> crypto/internal/constanttime
+crypto/internal/fips140/mldsa -> crypto/internal/fips140
+crypto/internal/fips140/mldsa -> crypto/internal/fips140/check
+crypto/internal/fips140/mldsa -> crypto/internal/fips140/drbg
+crypto/internal/fips140/mldsa -> crypto/internal/fips140/sha256
+crypto/internal/fips140/mldsa -> crypto/internal/fips140/sha3
+crypto/internal/fips140/mldsa -> crypto/internal/fips140/subtle
+crypto/internal/fips140/mldsa -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/mldsa -> errors
+crypto/internal/fips140/mldsa -> math/bits
+crypto/internal/fips140/mldsa -> sync
+crypto/internal/fips140/mldsa -> unsafe
+crypto/internal/fips140/mlkem
+crypto/internal/fips140/mlkem -> bytes
+crypto/internal/fips140/mlkem -> crypto/internal/constanttime
+crypto/internal/fips140/mlkem -> crypto/internal/fips140
+crypto/internal/fips140/mlkem -> crypto/internal/fips140/check
+crypto/internal/fips140/mlkem -> crypto/internal/fips140/drbg
+crypto/internal/fips140/mlkem -> crypto/internal/fips140/sha256
+crypto/internal/fips140/mlkem -> crypto/internal/fips140/sha3
+crypto/internal/fips140/mlkem -> crypto/internal/fips140/subtle
+crypto/internal/fips140/mlkem -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/mlkem -> errors
+crypto/internal/fips140/mlkem -> sync
+crypto/internal/fips140/nistec
+crypto/internal/fips140/nistec -> crypto/internal/constanttime
+crypto/internal/fips140/nistec -> crypto/internal/fips140/check
+crypto/internal/fips140/nistec -> crypto/internal/fips140/nistec/fiat
+crypto/internal/fips140/nistec -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/nistec -> errors
+crypto/internal/fips140/nistec -> math/bits
+crypto/internal/fips140/nistec -> runtime
+crypto/internal/fips140/nistec -> sync
+crypto/internal/fips140/nistec -> unsafe
+crypto/internal/fips140/nistec/fiat
+crypto/internal/fips140/nistec/fiat -> crypto/internal/fips140/check
+crypto/internal/fips140/nistec/fiat -> crypto/internal/fips140/subtle
+crypto/internal/fips140/nistec/fiat -> errors
+crypto/internal/fips140/nistec/fiat -> math/bits
+crypto/internal/fips140/pbkdf2
+crypto/internal/fips140/pbkdf2 -> bytes
+crypto/internal/fips140/pbkdf2 -> crypto/internal/fips140
+crypto/internal/fips140/pbkdf2 -> crypto/internal/fips140/check
+crypto/internal/fips140/pbkdf2 -> crypto/internal/fips140/hmac
+crypto/internal/fips140/pbkdf2 -> crypto/internal/fips140/sha256
+crypto/internal/fips140/pbkdf2 -> crypto/internal/fips140/subtle
+crypto/internal/fips140/pbkdf2 -> errors
+crypto/internal/fips140/pbkdf2 -> hash
+crypto/internal/fips140/rsa
+crypto/internal/fips140/rsa -> bytes
+crypto/internal/fips140/rsa -> crypto/internal/constanttime
+crypto/internal/fips140/rsa -> crypto/internal/fips140
+crypto/internal/fips140/rsa -> crypto/internal/fips140/bigmod
+crypto/internal/fips140/rsa -> crypto/internal/fips140/check
+crypto/internal/fips140/rsa -> crypto/internal/fips140/drbg
+crypto/internal/fips140/rsa -> crypto/internal/fips140/subtle
+crypto/internal/fips140/rsa -> errors
+crypto/internal/fips140/rsa -> hash
+crypto/internal/fips140/rsa -> io
+crypto/internal/fips140/rsa -> sync
+crypto/internal/fips140/sha256
+crypto/internal/fips140/sha256 -> bytes
+crypto/internal/fips140/sha256 -> crypto/internal/fips140
+crypto/internal/fips140/sha256 -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/sha256 -> crypto/internal/fips140deps/cpu
+crypto/internal/fips140/sha256 -> crypto/internal/impl
+crypto/internal/fips140/sha256 -> errors
+crypto/internal/fips140/sha256 -> hash
+crypto/internal/fips140/sha256 -> math/bits
+crypto/internal/fips140/sha3
+crypto/internal/fips140/sha3 -> bytes
+crypto/internal/fips140/sha3 -> crypto/internal/fips140
+crypto/internal/fips140/sha3 -> crypto/internal/fips140/check
+crypto/internal/fips140/sha3 -> crypto/internal/fips140/subtle
+crypto/internal/fips140/sha3 -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/sha3 -> crypto/internal/fips140deps/cpu
+crypto/internal/fips140/sha3 -> crypto/internal/impl
+crypto/internal/fips140/sha3 -> errors
+crypto/internal/fips140/sha3 -> hash
+crypto/internal/fips140/sha3 -> math/bits
+crypto/internal/fips140/sha3 -> slices
+crypto/internal/fips140/sha3 -> unsafe
+crypto/internal/fips140/sha512
+crypto/internal/fips140/sha512 -> bytes
+crypto/internal/fips140/sha512 -> crypto/internal/fips140
+crypto/internal/fips140/sha512 -> crypto/internal/fips140/check
+crypto/internal/fips140/sha512 -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/sha512 -> crypto/internal/fips140deps/cpu
+crypto/internal/fips140/sha512 -> crypto/internal/impl
+crypto/internal/fips140/sha512 -> errors
+crypto/internal/fips140/sha512 -> hash
+crypto/internal/fips140/sha512 -> math/bits
+crypto/internal/fips140/ssh
+crypto/internal/fips140/ssh -> crypto/internal/fips140/check
+crypto/internal/fips140/ssh -> hash
+crypto/internal/fips140/subtle
+crypto/internal/fips140/subtle -> crypto/internal/constanttime
+crypto/internal/fips140/subtle -> crypto/internal/fips140/alias
+crypto/internal/fips140/subtle -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/subtle -> math/bits
+crypto/internal/fips140/tls12
+crypto/internal/fips140/tls12 -> bytes
+crypto/internal/fips140/tls12 -> crypto/internal/fips140
+crypto/internal/fips140/tls12 -> crypto/internal/fips140/check
+crypto/internal/fips140/tls12 -> crypto/internal/fips140/hmac
+crypto/internal/fips140/tls12 -> crypto/internal/fips140/sha256
+crypto/internal/fips140/tls12 -> crypto/internal/fips140/sha512
+crypto/internal/fips140/tls12 -> errors
+crypto/internal/fips140/tls12 -> hash
+crypto/internal/fips140/tls13
+crypto/internal/fips140/tls13 -> bytes
+crypto/internal/fips140/tls13 -> crypto/internal/fips140
+crypto/internal/fips140/tls13 -> crypto/internal/fips140/check
+crypto/internal/fips140/tls13 -> crypto/internal/fips140/hkdf
+crypto/internal/fips140/tls13 -> crypto/internal/fips140/sha256
+crypto/internal/fips140/tls13 -> crypto/internal/fips140deps/byteorder
+crypto/internal/fips140/tls13 -> errors
+crypto/internal/fips140/tls13 -> hash
+crypto/internal/fips140cache
+crypto/internal/fips140cache -> runtime
+crypto/internal/fips140cache -> sync
+crypto/internal/fips140cache -> weak
+crypto/internal/fips140deps
+crypto/internal/fips140deps/byteorder
+crypto/internal/fips140deps/byteorder -> internal/byteorder
+crypto/internal/fips140deps/cpu
+crypto/internal/fips140deps/cpu -> internal/cpu
+crypto/internal/fips140deps/cpu -> internal/goarch
+crypto/internal/fips140deps/godebug
+crypto/internal/fips140deps/godebug -> internal/godebug
+crypto/internal/fips140deps/time
+crypto/internal/fips140deps/time -> unsafe
+crypto/internal/fips140hash
+crypto/internal/fips140hash -> hash
+crypto/internal/fips140only
+crypto/internal/fips140only -> crypto/fips140
+crypto/internal/fips140only -> crypto/internal/fips140
+crypto/internal/fips140only -> crypto/internal/fips140hash
+crypto/internal/fips140only -> hash
+crypto/internal/fips140test
+crypto/internal/impl
+crypto/internal/impl -> strings
+crypto/internal/rand
+crypto/internal/rand -> crypto/internal/boring
+crypto/internal/rand -> crypto/internal/fips140/drbg
+crypto/internal/rand -> crypto/internal/randutil
+crypto/internal/rand -> crypto/subtle
+crypto/internal/rand -> internal/godebug
+crypto/internal/rand -> io
+crypto/internal/rand -> unsafe
+crypto/internal/randutil
+crypto/internal/randutil -> io
+crypto/internal/randutil -> math/rand/v2
+crypto/internal/sysrand
+crypto/internal/sysrand -> errors
+crypto/internal/sysrand -> internal/syscall/unix
+crypto/internal/sysrand -> math
+crypto/internal/sysrand -> os
+crypto/internal/sysrand -> runtime
+crypto/internal/sysrand -> sync
+crypto/internal/sysrand -> sync/atomic
+crypto/internal/sysrand -> syscall
+crypto/internal/sysrand -> time
+crypto/internal/sysrand -> unsafe
+crypto/internal/sysrand/internal/seccomp
+crypto/internal/sysrand/internal/seccomp -> errors
+crypto/internal/upki
+crypto/internal/upki -> bytes
+crypto/internal/upki -> cmp
+crypto/internal/upki -> crypto/sha256
+crypto/internal/upki -> crypto/x509
+crypto/internal/upki -> encoding/binary
+crypto/internal/upki -> errors
+crypto/internal/upki -> fmt
+crypto/internal/upki -> io
+crypto/internal/upki -> io/fs
+crypto/internal/upki -> math/bits
+crypto/internal/upki -> os
+crypto/internal/upki -> path/filepath
+crypto/internal/upki -> slices
+crypto/internal/upki -> syscall
+crypto/internal/upki -> vendor/golang.org/x/crypto/cryptobyte
+crypto/internal/upki -> vendor/golang.org/x/crypto/cryptobyte/asn1
+crypto/md5
+crypto/md5 -> crypto
+crypto/md5 -> crypto/internal/fips140only
+crypto/md5 -> errors
+crypto/md5 -> hash
+crypto/md5 -> internal/byteorder
+crypto/md5 -> math/bits
+crypto/mldsa
+crypto/mldsa -> crypto
+crypto/mldsa -> crypto/internal/fips140/mldsa
+crypto/mldsa -> crypto/subtle
+crypto/mldsa -> errors
+crypto/mldsa -> io
+crypto/mlkem
+crypto/mlkem -> crypto
+crypto/mlkem -> crypto/internal/fips140/mlkem
+crypto/mlkem -> crypto/subtle
+crypto/mlkem/mlkemtest
+crypto/mlkem/mlkemtest -> crypto/internal/fips140/mlkem
+crypto/mlkem/mlkemtest -> crypto/internal/fips140only
+crypto/mlkem/mlkemtest -> crypto/mlkem
+crypto/mlkem/mlkemtest -> errors
+crypto/pbkdf2
+crypto/pbkdf2 -> crypto/internal/fips140/pbkdf2
+crypto/pbkdf2 -> crypto/internal/fips140hash
+crypto/pbkdf2 -> crypto/internal/fips140only
+crypto/pbkdf2 -> crypto/subtle
+crypto/pbkdf2 -> errors
+crypto/pbkdf2 -> hash
+crypto/rand
+crypto/rand -> crypto/internal/boring
+crypto/rand -> crypto/internal/fips140/drbg
+crypto/rand -> crypto/internal/fips140only
+crypto/rand -> crypto/internal/rand
+crypto/rand -> crypto/subtle
+crypto/rand -> errors
+crypto/rand -> io
+crypto/rand -> math/big
+crypto/rand -> unsafe
+crypto/rc4
+crypto/rc4 -> crypto/internal/fips140/alias
+crypto/rc4 -> crypto/internal/fips140only
+crypto/rc4 -> errors
+crypto/rc4 -> strconv
+crypto/rsa
+crypto/rsa -> crypto
+crypto/rsa -> crypto/internal/boring
+crypto/rsa -> crypto/internal/boring/bbig
+crypto/rsa -> crypto/internal/fips140/bigmod
+crypto/rsa -> crypto/internal/fips140/rsa
+crypto/rsa -> crypto/internal/fips140hash
+crypto/rsa -> crypto/internal/fips140only
+crypto/rsa -> crypto/internal/rand
+crypto/rsa -> crypto/rand
+crypto/rsa -> crypto/subtle
+crypto/rsa -> errors
+crypto/rsa -> fmt
+crypto/rsa -> hash
+crypto/rsa -> internal/godebug
+crypto/rsa -> io
+crypto/rsa -> math
+crypto/rsa -> math/big
+crypto/sha1
+crypto/sha1 -> crypto
+crypto/sha1 -> crypto/internal/boring
+crypto/sha1 -> crypto/internal/fips140only
+crypto/sha1 -> crypto/internal/impl
+crypto/sha1 -> errors
+crypto/sha1 -> hash
+crypto/sha1 -> internal/byteorder
+crypto/sha1 -> internal/cpu
+crypto/sha1 -> math/bits
+crypto/sha256
+crypto/sha256 -> crypto
+crypto/sha256 -> crypto/internal/boring
+crypto/sha256 -> crypto/internal/fips140/check
+crypto/sha256 -> crypto/internal/fips140/sha256
+crypto/sha256 -> crypto/subtle
+crypto/sha256 -> hash
+crypto/sha3
+crypto/sha3 -> crypto
+crypto/sha3 -> crypto/internal/fips140/sha3
+crypto/sha3 -> crypto/internal/fips140hash
+crypto/sha3 -> crypto/subtle
+crypto/sha3 -> hash
+crypto/sha512
+crypto/sha512 -> crypto
+crypto/sha512 -> crypto/internal/boring
+crypto/sha512 -> crypto/internal/fips140/sha512
+crypto/sha512 -> crypto/subtle
+crypto/sha512 -> hash
+crypto/subtle
+crypto/subtle -> crypto/internal/constanttime
+crypto/subtle -> crypto/internal/fips140/subtle
+crypto/subtle -> internal/runtime/sys
+crypto/subtle -> unsafe
+crypto/tls
+crypto/tls -> bytes
+crypto/tls -> container/list
+crypto/tls -> context
+crypto/tls -> crypto
+crypto/tls -> crypto/aes
+crypto/tls -> crypto/cipher
+crypto/tls -> crypto/des
+crypto/tls -> crypto/ecdh
+crypto/tls -> crypto/ecdsa
+crypto/tls -> crypto/ed25519
+crypto/tls -> crypto/elliptic
+crypto/tls -> crypto/fips140
+crypto/tls -> crypto/hkdf
+crypto/tls -> crypto/hmac
+crypto/tls -> crypto/hpke
+crypto/tls -> crypto/internal/boring
+crypto/tls -> crypto/internal/fips140/aes
+crypto/tls -> crypto/internal/fips140/aes/gcm
+crypto/tls -> crypto/internal/fips140/tls12
+crypto/tls -> crypto/internal/fips140/tls13
+crypto/tls -> crypto/internal/upki
+crypto/tls -> crypto/md5
+crypto/tls -> crypto/mldsa
+crypto/tls -> crypto/mlkem
+crypto/tls -> crypto/rand
+crypto/tls -> crypto/rc4
+crypto/tls -> crypto/rsa
+crypto/tls -> crypto/sha1
+crypto/tls -> crypto/sha256
+crypto/tls -> crypto/sha512
+crypto/tls -> crypto/subtle
+crypto/tls -> crypto/tls/internal/fips140tls
+crypto/tls -> crypto/x509
+crypto/tls -> encoding/pem
+crypto/tls -> errors
+crypto/tls -> fmt
+crypto/tls -> hash
+crypto/tls -> internal/byteorder
+crypto/tls -> internal/cpu
+crypto/tls -> internal/godebug
+crypto/tls -> io
+crypto/tls -> net
+crypto/tls -> net/netip
+crypto/tls -> os
+crypto/tls -> path/filepath
+crypto/tls -> runtime
+crypto/tls -> slices
+crypto/tls -> sort
+crypto/tls -> strconv
+crypto/tls -> strings
+crypto/tls -> sync
+crypto/tls -> sync/atomic
+crypto/tls -> time
+crypto/tls -> unsafe
+crypto/tls -> vendor/golang.org/x/crypto/chacha20poly1305
+crypto/tls -> vendor/golang.org/x/crypto/cryptobyte
+crypto/tls -> weak
+crypto/tls/internal/fips140tls
+crypto/tls/internal/fips140tls -> crypto/fips140
+crypto/tls/internal/fips140tls -> sync/atomic
+crypto/x509
+crypto/x509 -> bytes
+crypto/x509 -> crypto
+crypto/x509 -> crypto/aes
+crypto/x509 -> crypto/cipher
+crypto/x509 -> crypto/des
+crypto/x509 -> crypto/dsa
+crypto/x509 -> crypto/ecdh
+crypto/x509 -> crypto/ecdsa
+crypto/x509 -> crypto/ed25519
+crypto/x509 -> crypto/elliptic
+crypto/x509 -> crypto/fips140
+crypto/x509 -> crypto/md5
+crypto/x509 -> crypto/mldsa
+crypto/x509 -> crypto/mlkem
+crypto/x509 -> crypto/rsa
+crypto/x509 -> crypto/sha1
+crypto/x509 -> crypto/sha256
+crypto/x509 -> crypto/sha512
+crypto/x509 -> crypto/x509/pkix
+crypto/x509 -> encoding/asn1
+crypto/x509 -> encoding/hex
+crypto/x509 -> encoding/pem
+crypto/x509 -> errors
+crypto/x509 -> fmt
+crypto/x509 -> internal/godebug
+crypto/x509 -> internal/goos
+crypto/x509 -> io
+crypto/x509 -> io/fs
+crypto/x509 -> iter
+crypto/x509 -> maps
+crypto/x509 -> math
+crypto/x509 -> math/big
+crypto/x509 -> math/bits
+crypto/x509 -> net
+crypto/x509 -> net/netip
+crypto/x509 -> net/url
+crypto/x509 -> os
+crypto/x509 -> path/filepath
+crypto/x509 -> runtime
+crypto/x509 -> slices
+crypto/x509 -> strconv
+crypto/x509 -> strings
+crypto/x509 -> sync
+crypto/x509 -> time
+crypto/x509 -> unicode
+crypto/x509 -> unicode/utf16
+crypto/x509 -> unicode/utf8
+crypto/x509 -> unsafe
+crypto/x509 -> vendor/golang.org/x/crypto/cryptobyte
+crypto/x509 -> vendor/golang.org/x/crypto/cryptobyte/asn1
+crypto/x509/pkix
+crypto/x509/pkix -> encoding/asn1
+crypto/x509/pkix -> encoding/hex
+crypto/x509/pkix -> fmt
+crypto/x509/pkix -> math/big
+crypto/x509/pkix -> strings
+crypto/x509/pkix -> time
+database/sql
+database/sql -> bytes
+database/sql -> context
+database/sql -> database/sql/driver
+database/sql -> database/sql/internal
+database/sql -> errors
+database/sql -> fmt
+database/sql -> io
+database/sql -> maps
+database/sql -> math/rand/v2
+database/sql -> reflect
+database/sql -> runtime
+database/sql -> slices
+database/sql -> strconv
+database/sql -> sync
+database/sql -> sync/atomic
+database/sql -> time
+database/sql -> unicode
+database/sql -> unicode/utf8
+database/sql -> unsafe
+database/sql -> uuid
+database/sql/driver
+database/sql/driver -> context
+database/sql/driver -> database/sql/internal
+database/sql/driver -> errors
+database/sql/driver -> fmt
+database/sql/driver -> reflect
+database/sql/driver -> strconv
+database/sql/driver -> time
+database/sql/driver -> uuid
+database/sql/internal
+debug/buildinfo
+debug/buildinfo -> bytes
+debug/buildinfo -> debug/elf
+debug/buildinfo -> debug/macho
+debug/buildinfo -> debug/pe
+debug/buildinfo -> debug/plan9obj
+debug/buildinfo -> encoding/binary
+debug/buildinfo -> errors
+debug/buildinfo -> fmt
+debug/buildinfo -> internal/saferio
+debug/buildinfo -> internal/xcoff
+debug/buildinfo -> io
+debug/buildinfo -> io/fs
+debug/buildinfo -> os
+debug/buildinfo -> runtime/debug
+debug/buildinfo -> unsafe
+debug/dwarf
+debug/dwarf -> bytes
+debug/dwarf -> encoding/binary
+debug/dwarf -> errors
+debug/dwarf -> fmt
+debug/dwarf -> io
+debug/dwarf -> path
+debug/dwarf -> sort
+debug/dwarf -> strconv
+debug/dwarf -> strings
+debug/elf
+debug/elf -> bytes
+debug/elf -> compress/zlib
+debug/elf -> debug/dwarf
+debug/elf -> encoding/binary
+debug/elf -> errors
+debug/elf -> fmt
+debug/elf -> internal/saferio
+debug/elf -> internal/zstd
+debug/elf -> io
+debug/elf -> math
+debug/elf -> os
+debug/elf -> strconv
+debug/elf -> strings
+debug/elf -> unsafe
+debug/gosym
+debug/gosym -> bytes
+debug/gosym -> encoding/binary
+debug/gosym -> fmt
+debug/gosym -> internal/abi
+debug/gosym -> internal/saferio
+debug/gosym -> sort
+debug/gosym -> strconv
+debug/gosym -> strings
+debug/gosym -> sync
+debug/macho
+debug/macho -> bytes
+debug/macho -> compress/zlib
+debug/macho -> debug/dwarf
+debug/macho -> encoding/binary
+debug/macho -> fmt
+debug/macho -> internal/saferio
+debug/macho -> io
+debug/macho -> os
+debug/macho -> path/filepath
+debug/macho -> strconv
+debug/macho -> strings
+debug/pe
+debug/pe -> bytes
+debug/pe -> compress/zlib
+debug/pe -> debug/dwarf
+debug/pe -> encoding/binary
+debug/pe -> errors
+debug/pe -> fmt
+debug/pe -> internal/saferio
+debug/pe -> io
+debug/pe -> os
+debug/pe -> strconv
+debug/pe -> strings
+debug/pe -> unsafe
+debug/plan9obj
+debug/plan9obj -> encoding/binary
+debug/plan9obj -> errors
+debug/plan9obj -> fmt
+debug/plan9obj -> internal/saferio
+debug/plan9obj -> io
+debug/plan9obj -> os
+embed
+embed -> errors
+embed -> internal/bytealg
+embed -> internal/stringslite
+embed -> io
+embed -> io/fs
+embed -> time
+embed/internal/embedtest
+encoding
+encoding/ascii85
+encoding/ascii85 -> io
+encoding/ascii85 -> strconv
+encoding/asn1
+encoding/asn1 -> bytes
+encoding/asn1 -> errors
+encoding/asn1 -> fmt
+encoding/asn1 -> internal/saferio
+encoding/asn1 -> math
+encoding/asn1 -> math/big
+encoding/asn1 -> reflect
+encoding/asn1 -> runtime
+encoding/asn1 -> slices
+encoding/asn1 -> strconv
+encoding/asn1 -> strings
+encoding/asn1 -> time
+encoding/asn1 -> unicode/utf16
+encoding/asn1 -> unicode/utf8
+encoding/base32
+encoding/base32 -> internal/byteorder
+encoding/base32 -> io
+encoding/base32 -> math
+encoding/base32 -> slices
+encoding/base32 -> strconv
+encoding/base64
+encoding/base64 -> internal/byteorder
+encoding/base64 -> io
+encoding/base64 -> math
+encoding/base64 -> slices
+encoding/base64 -> strconv
+encoding/binary
+encoding/binary -> errors
+encoding/binary -> io
+encoding/binary -> math
+encoding/binary -> reflect
+encoding/binary -> slices
+encoding/binary -> sync
+encoding/csv
+encoding/csv -> bufio
+encoding/csv -> bytes
+encoding/csv -> errors
+encoding/csv -> fmt
+encoding/csv -> io
+encoding/csv -> strings
+encoding/csv -> unicode
+encoding/csv -> unicode/utf8
+encoding/gob
+encoding/gob -> bufio
+encoding/gob -> encoding
+encoding/gob -> encoding/binary
+encoding/gob -> errors
+encoding/gob -> fmt
+encoding/gob -> internal/saferio
+encoding/gob -> io
+encoding/gob -> maps
+encoding/gob -> math
+encoding/gob -> math/bits
+encoding/gob -> os
+encoding/gob -> reflect
+encoding/gob -> sync
+encoding/gob -> sync/atomic
+encoding/gob -> unicode
+encoding/gob -> unicode/utf8
+encoding/hex
+encoding/hex -> errors
+encoding/hex -> fmt
+encoding/hex -> io
+encoding/hex -> slices
+encoding/hex -> strings
+encoding/json
+encoding/json -> bytes
+encoding/json -> cmp
+encoding/json -> encoding
+encoding/json -> encoding/json/internal
+encoding/json -> encoding/json/internal/jsonflags
+encoding/json -> encoding/json/internal/jsonopts
+encoding/json -> encoding/json/internal/jsonwire
+encoding/json -> encoding/json/jsontext
+encoding/json -> encoding/json/v2
+encoding/json -> errors
+encoding/json -> fmt
+encoding/json -> io
+encoding/json -> reflect
+encoding/json -> strconv
+encoding/json -> strings
+encoding/json/internal
+encoding/json/internal -> errors
+encoding/json/internal/jsonflags
+encoding/json/internal/jsonflags -> encoding/json/internal
+encoding/json/internal/jsonopts
+encoding/json/internal/jsonopts -> encoding/json/internal
+encoding/json/internal/jsonopts -> encoding/json/internal/jsonflags
+encoding/json/internal/jsontest
+encoding/json/internal/jsontest -> bytes
+encoding/json/internal/jsontest -> embed
+encoding/json/internal/jsontest -> errors
+encoding/json/internal/jsontest -> fmt
+encoding/json/internal/jsontest -> internal/zstd
+encoding/json/internal/jsontest -> io
+encoding/json/internal/jsontest -> io/fs
+encoding/json/internal/jsontest -> path
+encoding/json/internal/jsontest -> runtime
+encoding/json/internal/jsontest -> slices
+encoding/json/internal/jsontest -> strings
+encoding/json/internal/jsontest -> sync
+encoding/json/internal/jsontest -> time
+encoding/json/internal/jsonwire
+encoding/json/internal/jsonwire -> cmp
+encoding/json/internal/jsonwire -> encoding/json/internal/jsonflags
+encoding/json/internal/jsonwire -> errors
+encoding/json/internal/jsonwire -> io
+encoding/json/internal/jsonwire -> math
+encoding/json/internal/jsonwire -> slices
+encoding/json/internal/jsonwire -> strconv
+encoding/json/internal/jsonwire -> strings
+encoding/json/internal/jsonwire -> unicode
+encoding/json/internal/jsonwire -> unicode/utf16
+encoding/json/internal/jsonwire -> unicode/utf8
+encoding/json/jsontext
+encoding/json/jsontext -> bytes
+encoding/json/jsontext -> encoding/json/internal
+encoding/json/jsontext -> encoding/json/internal/jsonflags
+encoding/json/jsontext -> encoding/json/internal/jsonopts
+encoding/json/jsontext -> encoding/json/internal/jsonwire
+encoding/json/jsontext -> errors
+encoding/json/jsontext -> io
+encoding/json/jsontext -> iter
+encoding/json/jsontext -> math
+encoding/json/jsontext -> math/bits
+encoding/json/jsontext -> slices
+encoding/json/jsontext -> strconv
+encoding/json/jsontext -> strings
+encoding/json/jsontext -> sync
+encoding/json/jsontext -> unicode/utf8
+encoding/json/v2
+encoding/json/v2 -> bytes
+encoding/json/v2 -> cmp
+encoding/json/v2 -> encoding
+encoding/json/v2 -> encoding/base32
+encoding/json/v2 -> encoding/base64
+encoding/json/v2 -> encoding/binary
+encoding/json/v2 -> encoding/hex
+encoding/json/v2 -> encoding/json/internal
+encoding/json/v2 -> encoding/json/internal/jsonflags
+encoding/json/v2 -> encoding/json/internal/jsonopts
+encoding/json/v2 -> encoding/json/internal/jsonwire
+encoding/json/v2 -> encoding/json/jsontext
+encoding/json/v2 -> errors
+encoding/json/v2 -> fmt
+encoding/json/v2 -> io
+encoding/json/v2 -> math
+encoding/json/v2 -> math/bits
+encoding/json/v2 -> reflect
+encoding/json/v2 -> slices
+encoding/json/v2 -> strconv
+encoding/json/v2 -> strings
+encoding/json/v2 -> sync
+encoding/json/v2 -> time
+encoding/json/v2 -> unicode
+encoding/json/v2 -> unicode/utf8
+encoding/pem
+encoding/pem -> bytes
+encoding/pem -> encoding/base64
+encoding/pem -> errors
+encoding/pem -> io
+encoding/pem -> slices
+encoding/pem -> strings
+encoding/xml
+encoding/xml -> bufio
+encoding/xml -> bytes
+encoding/xml -> encoding
+encoding/xml -> errors
+encoding/xml -> fmt
+encoding/xml -> io
+encoding/xml -> reflect
+encoding/xml -> runtime
+encoding/xml -> strconv
+encoding/xml -> strings
+encoding/xml -> sync
+encoding/xml -> unicode
+encoding/xml -> unicode/utf8
+errors
+errors -> internal/reflectlite
+errors -> unsafe
+expvar
+expvar -> encoding/json
+expvar -> internal/godebug
+expvar -> log
+expvar -> math
+expvar -> net/http
+expvar -> os
+expvar -> runtime
+expvar -> slices
+expvar -> strconv
+expvar -> sync
+expvar -> sync/atomic
+expvar -> unicode/utf8
+flag
+flag -> encoding
+flag -> errors
+flag -> fmt
+flag -> io
+flag -> iter
+flag -> os
+flag -> reflect
+flag -> runtime
+flag -> slices
+flag -> strconv
+flag -> strings
+flag -> time
+fmt
+fmt -> errors
+fmt -> internal/fmtsort
+fmt -> internal/stringslite
+fmt -> io
+fmt -> math
+fmt -> os
+fmt -> reflect
+fmt -> slices
+fmt -> strconv
+fmt -> sync
+fmt -> unicode/utf8
+go/analysis
+go/analysis -> flag
+go/analysis -> fmt
+go/analysis -> go/ast
+go/analysis -> go/token
+go/analysis -> go/types
+go/analysis -> reflect
+go/analysis -> time
+go/ast
+go/ast -> bytes
+go/ast -> cmp
+go/ast -> fmt
+go/ast -> go/scanner
+go/ast -> go/token
+go/ast -> io
+go/ast -> iter
+go/ast -> os
+go/ast -> reflect
+go/ast -> slices
+go/ast -> strconv
+go/ast -> strings
+go/ast -> unicode
+go/ast -> unicode/utf8
+go/build
+go/build -> bufio
+go/build -> bytes
+go/build -> errors
+go/build -> fmt
+go/build -> go/ast
+go/build -> go/build/constraint
+go/build -> go/doc
+go/build -> go/parser
+go/build -> go/scanner
+go/build -> go/token
+go/build -> internal/buildcfg
+go/build -> internal/godebug
+go/build -> internal/goroot
+go/build -> internal/goversion
+go/build -> internal/platform
+go/build -> internal/syslist
+go/build -> io
+go/build -> io/fs
+go/build -> os
+go/build -> os/exec
+go/build -> path
+go/build -> path/filepath
+go/build -> runtime
+go/build -> slices
+go/build -> strconv
+go/build -> strings
+go/build -> unicode
+go/build -> unicode/utf8
+go/build -> unsafe
+go/build/constraint
+go/build/constraint -> errors
+go/build/constraint -> strconv
+go/build/constraint -> strings
+go/build/constraint -> unicode
+go/build/constraint -> unicode/utf8
+go/constant
+go/constant -> fmt
+go/constant -> go/token
+go/constant -> math
+go/constant -> math/big
+go/constant -> math/bits
+go/constant -> strconv
+go/constant -> strings
+go/constant -> sync
+go/constant -> unicode/utf8
+go/doc
+go/doc -> cmp
+go/doc -> fmt
+go/doc -> go/ast
+go/doc -> go/doc/comment
+go/doc -> go/token
+go/doc -> internal/lazyregexp
+go/doc -> io
+go/doc -> path
+go/doc -> slices
+go/doc -> strconv
+go/doc -> strings
+go/doc -> unicode
+go/doc -> unicode/utf8
+go/doc/comment
+go/doc/comment -> bytes
+go/doc/comment -> fmt
+go/doc/comment -> slices
+go/doc/comment -> sort
+go/doc/comment -> strconv
+go/doc/comment -> strings
+go/doc/comment -> unicode
+go/doc/comment -> unicode/utf8
+go/format
+go/format -> bytes
+go/format -> fmt
+go/format -> go/ast
+go/format -> go/parser
+go/format -> go/printer
+go/format -> go/token
+go/format -> io
+go/format -> strings
+go/importer
+go/importer -> go/build
+go/importer -> go/internal/gccgoimporter
+go/importer -> go/internal/gcimporter
+go/importer -> go/internal/srcimporter
+go/importer -> go/token
+go/importer -> go/types
+go/importer -> io
+go/importer -> runtime
+go/internal/gccgoimporter
+go/internal/gccgoimporter -> bufio
+go/internal/gccgoimporter -> bytes
+go/internal/gccgoimporter -> debug/elf
+go/internal/gccgoimporter -> errors
+go/internal/gccgoimporter -> fmt
+go/internal/gccgoimporter -> go/constant
+go/internal/gccgoimporter -> go/token
+go/internal/gccgoimporter -> go/types
+go/internal/gccgoimporter -> internal/xcoff
+go/internal/gccgoimporter -> io
+go/internal/gccgoimporter -> os
+go/internal/gccgoimporter -> os/exec
+go/internal/gccgoimporter -> path/filepath
+go/internal/gccgoimporter -> strconv
+go/internal/gccgoimporter -> strings
+go/internal/gccgoimporter -> text/scanner
+go/internal/gccgoimporter -> unicode/utf8
+go/internal/gcimporter
+go/internal/gcimporter -> bufio
+go/internal/gcimporter -> cmp
+go/internal/gcimporter -> fmt
+go/internal/gcimporter -> go/token
+go/internal/gcimporter -> go/types
+go/internal/gcimporter -> go/types/exportdata
+go/internal/gcimporter -> internal/exportdata
+go/internal/gcimporter -> internal/pkgbits
+go/internal/gcimporter -> io
+go/internal/gcimporter -> os
+go/internal/gcimporter -> slices
+go/internal/gcimporter -> strings
+go/internal/gcimporter -> sync
+go/internal/srcimporter
+go/internal/srcimporter -> fmt
+go/internal/srcimporter -> go/ast
+go/internal/srcimporter -> go/build
+go/internal/srcimporter -> go/parser
+go/internal/srcimporter -> go/token
+go/internal/srcimporter -> go/types
+go/internal/srcimporter -> io
+go/internal/srcimporter -> os
+go/internal/srcimporter -> os/exec
+go/internal/srcimporter -> path/filepath
+go/internal/srcimporter -> strings
+go/internal/srcimporter -> sync
+go/internal/srcimporter -> unsafe
+go/parser
+go/parser -> bytes
+go/parser -> errors
+go/parser -> fmt
+go/parser -> go/ast
+go/parser -> go/build/constraint
+go/parser -> go/scanner
+go/parser -> go/token
+go/parser -> io
+go/parser -> io/fs
+go/parser -> os
+go/parser -> path/filepath
+go/parser -> strings
+go/parser -> sync
+go/printer
+go/printer -> fmt
+go/printer -> go/ast
+go/printer -> go/build/constraint
+go/printer -> go/doc/comment
+go/printer -> go/token
+go/printer -> io
+go/printer -> math
+go/printer -> os
+go/printer -> slices
+go/printer -> strconv
+go/printer -> strings
+go/printer -> sync
+go/printer -> text/tabwriter
+go/printer -> unicode
+go/printer -> unicode/utf8
+go/scanner
+go/scanner -> bytes
+go/scanner -> fmt
+go/scanner -> go/token
+go/scanner -> io
+go/scanner -> path/filepath
+go/scanner -> sort
+go/scanner -> strconv
+go/scanner -> unicode
+go/scanner -> unicode/utf8
+go/token
+go/token -> cmp
+go/token -> fmt
+go/token -> iter
+go/token -> slices
+go/token -> strconv
+go/token -> sync
+go/token -> sync/atomic
+go/token -> unicode
+go/token -> unicode/utf8
+go/types
+go/types -> bytes
+go/types -> cmp
+go/types -> container/heap
+go/types -> errors
+go/types -> fmt
+go/types -> go/ast
+go/types -> go/constant
+go/types -> go/parser
+go/types -> go/token
+go/types -> go/version
+go/types -> hash/maphash
+go/types -> internal/goversion
+go/types -> internal/types/errors
+go/types -> io
+go/types -> iter
+go/types -> math
+go/types -> os
+go/types -> path/filepath
+go/types -> runtime
+go/types -> slices
+go/types -> sort
+go/types -> strconv
+go/types -> strings
+go/types -> sync
+go/types -> sync/atomic
+go/types -> unicode
+go/types -> unicode/utf8
+go/types -> unsafe
+go/types/exportdata
+go/types/exportdata -> bytes
+go/types/exportdata -> encoding/binary
+go/types/exportdata -> fmt
+go/types/exportdata -> go/constant
+go/types/exportdata -> go/token
+go/types/exportdata -> go/types
+go/types/exportdata -> io
+go/types/exportdata -> iter
+go/types/exportdata -> math
+go/types/exportdata -> math/big
+go/types/exportdata -> reflect
+go/types/exportdata -> slices
+go/types/exportdata -> sort
+go/types/exportdata -> strconv
+go/types/exportdata -> strings
+go/types/exportdata -> sync
+go/types/internal/contraire
+go/types/internal/contraire -> fmt
+go/types/internal/contraire -> math/rand
+go/types/internal/contraire -> strings
+go/types/internal/validate
+go/types/internal/validate -> fmt
+go/types/internal/validate -> go/types
+go/version
+go/version -> internal/gover
+go/version -> strings
+hash
+hash -> io
+hash/adler32
+hash/adler32 -> errors
+hash/adler32 -> hash
+hash/adler32 -> internal/byteorder
+hash/adler32 -> simd/archsimd
+hash/crc32
+hash/crc32 -> errors
+hash/crc32 -> hash
+hash/crc32 -> internal/byteorder
+hash/crc32 -> internal/cpu
+hash/crc32 -> sync
+hash/crc32 -> sync/atomic
+hash/crc32 -> unsafe
+hash/crc64
+hash/crc64 -> errors
+hash/crc64 -> hash
+hash/crc64 -> internal/byteorder
+hash/crc64 -> sync
+hash/fnv
+hash/fnv -> errors
+hash/fnv -> hash
+hash/fnv -> internal/byteorder
+hash/fnv -> math/bits
+hash/maphash
+hash/maphash -> hash
+hash/maphash -> internal/abi
+hash/maphash -> internal/runtime/maps
+hash/maphash -> unsafe
+html
+html -> strings
+html -> sync
+html -> unicode/utf8
+html/template
+html/template -> bytes
+html/template -> encoding/json
+html/template -> fmt
+html/template -> html
+html/template -> internal/godebug
+html/template -> io
+html/template -> io/fs
+html/template -> maps
+html/template -> os
+html/template -> path
+html/template -> path/filepath
+html/template -> reflect
+html/template -> regexp
+html/template -> slices
+html/template -> strconv
+html/template -> strings
+html/template -> sync
+html/template -> text/template
+html/template -> text/template/parse
+html/template -> unicode
+html/template -> unicode/utf8
+image
+image -> bufio
+image -> errors
+image -> image/color
+image -> io
+image -> math/bits
+image -> strconv
+image -> sync
+image -> sync/atomic
+image/color
+image/color/palette
+image/color/palette -> image/color
+image/draw
+image/draw -> image
+image/draw -> image/color
+image/draw -> image/internal/imageutil
+image/gif
+image/gif -> bufio
+image/gif -> bytes
+image/gif -> compress/lzw
+image/gif -> errors
+image/gif -> fmt
+image/gif -> image
+image/gif -> image/color
+image/gif -> image/color/palette
+image/gif -> image/draw
+image/gif -> internal/byteorder
+image/gif -> io
+image/gif -> math/bits
+image/internal/imageutil
+image/internal/imageutil -> image
+image/jpeg
+image/jpeg -> bufio
+image/jpeg -> errors
+image/jpeg -> image
+image/jpeg -> image/color
+image/jpeg -> image/internal/imageutil
+image/jpeg -> io
+image/png
+image/png -> bufio
+image/png -> compress/zlib
+image/png -> encoding/binary
+image/png -> fmt
+image/png -> hash
+image/png -> hash/crc32
+image/png -> image
+image/png -> image/color
+image/png -> io
+image/png -> strconv
+index/suffixarray
+index/suffixarray -> bytes
+index/suffixarray -> encoding/binary
+index/suffixarray -> errors
+index/suffixarray -> io
+index/suffixarray -> math
+index/suffixarray -> regexp
+index/suffixarray -> slices
+index/suffixarray -> sort
+internal/abi
+internal/abi -> internal/goarch
+internal/abi -> unsafe
+internal/analysis/fipsdit
+internal/analysis/fipsdit -> fmt
+internal/analysis/fipsdit -> go/ast
+internal/analysis/fipsdit -> go/token
+internal/analysis/fipsdit -> go/types
+internal/analysis/fipsdit -> slices
+internal/analysis/fipsdit -> strings
+internal/analysis/fipsdit -> vendor/golang.org/x/tools/go/analysis
+internal/analysis/fipsdit -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+internal/analysis/gotestchecker
+internal/analysis/gotestchecker -> bytes
+internal/analysis/gotestchecker -> cmp
+internal/analysis/gotestchecker -> context
+internal/analysis/gotestchecker -> encoding/binary
+internal/analysis/gotestchecker -> encoding/gob
+internal/analysis/gotestchecker -> encoding/json
+internal/analysis/gotestchecker -> errors
+internal/analysis/gotestchecker -> flag
+internal/analysis/gotestchecker -> fmt
+internal/analysis/gotestchecker -> go/analysis
+internal/analysis/gotestchecker -> go/ast
+internal/analysis/gotestchecker -> go/parser
+internal/analysis/gotestchecker -> go/token
+internal/analysis/gotestchecker -> go/types
+internal/analysis/gotestchecker -> go/types/exportdata
+internal/analysis/gotestchecker -> internal/analysis/gotestchecker/fob
+internal/analysis/gotestchecker -> internal/analysis/gotestchecker/protocol
+internal/analysis/gotestchecker -> internal/profile
+internal/analysis/gotestchecker -> internal/testlog
+internal/analysis/gotestchecker -> log
+internal/analysis/gotestchecker -> maps
+internal/analysis/gotestchecker -> math
+internal/analysis/gotestchecker -> net/url
+internal/analysis/gotestchecker -> os
+internal/analysis/gotestchecker -> path/filepath
+internal/analysis/gotestchecker -> reflect
+internal/analysis/gotestchecker -> runtime
+internal/analysis/gotestchecker -> runtime/debug
+internal/analysis/gotestchecker -> runtime/pprof
+internal/analysis/gotestchecker -> slices
+internal/analysis/gotestchecker -> strconv
+internal/analysis/gotestchecker -> strings
+internal/analysis/gotestchecker -> sync
+internal/analysis/gotestchecker -> sync/atomic
+internal/analysis/gotestchecker -> time
+internal/analysis/gotestchecker -> unicode
+internal/analysis/gotestchecker -> vendor/golang.org/x/tools/go/types/objectpath
+internal/analysis/gotestchecker/fob
+internal/analysis/gotestchecker/fob -> bytes
+internal/analysis/gotestchecker/fob -> encoding/binary
+internal/analysis/gotestchecker/fob -> fmt
+internal/analysis/gotestchecker/fob -> math
+internal/analysis/gotestchecker/fob -> math/bits
+internal/analysis/gotestchecker/fob -> reflect
+internal/analysis/gotestchecker/fob -> slices
+internal/analysis/gotestchecker/protocol
+internal/analysis/gotestchecker/protocol -> bytes
+internal/analysis/gotestchecker/protocol -> encoding/binary
+internal/analysis/gotestchecker/protocol -> encoding/json
+internal/analysis/gotestchecker/protocol -> fmt
+internal/analysis/gotestchecker/protocol -> os
+internal/analysis/gotestchecker/protocol -> slices
+internal/analysis/gotestchecker/protocol -> strings
+internal/analysis/gotestchecker/protocol -> time
+internal/analysis/suite/fix
+internal/analysis/suite/fix -> vendor/golang.org/x/tools/go/analysis/suite/fix
+internal/analysis/suite/vet
+internal/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/suite/vet
+internal/analysis/unitchecker
+internal/analysis/unitchecker -> vendor/golang.org/x/tools/go/analysis
+internal/analysis/unitchecker -> vendor/golang.org/x/tools/go/analysis/unitchecker
+internal/asan
+internal/asan -> unsafe
+internal/bisect
+internal/bisect -> runtime
+internal/bisect -> sync
+internal/bisect -> sync/atomic
+internal/buildcfg
+internal/buildcfg -> fmt
+internal/buildcfg -> internal/goexperiment
+internal/buildcfg -> os
+internal/buildcfg -> path/filepath
+internal/buildcfg -> reflect
+internal/buildcfg -> runtime
+internal/buildcfg -> strconv
+internal/buildcfg -> strings
+internal/buildcfg -> vendor/golang.org/x/sys/cpu
+internal/bytealg
+internal/bytealg -> internal/cpu
+internal/bytealg -> unsafe
+internal/byteorder
+internal/cfg
+internal/cgrouptest
+internal/cgrouptest -> fmt
+internal/cgrouptest -> internal/runtime/cgroup
+internal/cgrouptest -> os
+internal/cgrouptest -> path/filepath
+internal/cgrouptest -> slices
+internal/cgrouptest -> strconv
+internal/cgrouptest -> strings
+internal/cgrouptest -> syscall
+internal/cgrouptest -> testing
+internal/chacha8rand
+internal/chacha8rand -> internal/byteorder
+internal/chacha8rand -> internal/cpu
+internal/chacha8rand -> internal/goarch
+internal/chacha8rand -> unsafe
+internal/copyright
+internal/coverage
+internal/coverage/calloc
+internal/coverage/cfile
+internal/coverage/cfile -> encoding/binary
+internal/coverage/cfile -> encoding/json
+internal/coverage/cfile -> fmt
+internal/coverage/cfile -> hash/fnv
+internal/coverage/cfile -> internal/coverage
+internal/coverage/cfile -> internal/coverage/calloc
+internal/coverage/cfile -> internal/coverage/cformat
+internal/coverage/cfile -> internal/coverage/cmerge
+internal/coverage/cfile -> internal/coverage/decodecounter
+internal/coverage/cfile -> internal/coverage/decodemeta
+internal/coverage/cfile -> internal/coverage/encodecounter
+internal/coverage/cfile -> internal/coverage/encodemeta
+internal/coverage/cfile -> internal/coverage/pods
+internal/coverage/cfile -> internal/coverage/rtcov
+internal/coverage/cfile -> internal/runtime/atomic
+internal/coverage/cfile -> internal/runtime/exithook
+internal/coverage/cfile -> io
+internal/coverage/cfile -> os
+internal/coverage/cfile -> path/filepath
+internal/coverage/cfile -> runtime
+internal/coverage/cfile -> strconv
+internal/coverage/cfile -> strings
+internal/coverage/cfile -> sync/atomic
+internal/coverage/cfile -> syscall
+internal/coverage/cfile -> time
+internal/coverage/cfile -> unsafe
+internal/coverage/cformat
+internal/coverage/cformat -> cmp
+internal/coverage/cformat -> fmt
+internal/coverage/cformat -> internal/coverage
+internal/coverage/cformat -> internal/coverage/cmerge
+internal/coverage/cformat -> io
+internal/coverage/cformat -> maps
+internal/coverage/cformat -> slices
+internal/coverage/cformat -> sort
+internal/coverage/cformat -> strings
+internal/coverage/cformat -> text/tabwriter
+internal/coverage/cmerge
+internal/coverage/cmerge -> fmt
+internal/coverage/cmerge -> internal/coverage
+internal/coverage/cmerge -> math
+internal/coverage/decodecounter
+internal/coverage/decodecounter -> encoding/binary
+internal/coverage/decodecounter -> fmt
+internal/coverage/decodecounter -> internal/coverage
+internal/coverage/decodecounter -> internal/coverage/slicereader
+internal/coverage/decodecounter -> internal/coverage/stringtab
+internal/coverage/decodecounter -> io
+internal/coverage/decodecounter -> os
+internal/coverage/decodecounter -> strconv
+internal/coverage/decodecounter -> unsafe
+internal/coverage/decodemeta
+internal/coverage/decodemeta -> bufio
+internal/coverage/decodemeta -> encoding/binary
+internal/coverage/decodemeta -> fmt
+internal/coverage/decodemeta -> hash/fnv
+internal/coverage/decodemeta -> internal/coverage
+internal/coverage/decodemeta -> internal/coverage/slicereader
+internal/coverage/decodemeta -> internal/coverage/stringtab
+internal/coverage/decodemeta -> io
+internal/coverage/decodemeta -> os
+internal/coverage/encodecounter
+internal/coverage/encodecounter -> bufio
+internal/coverage/encodecounter -> encoding/binary
+internal/coverage/encodecounter -> fmt
+internal/coverage/encodecounter -> internal/coverage
+internal/coverage/encodecounter -> internal/coverage/slicewriter
+internal/coverage/encodecounter -> internal/coverage/stringtab
+internal/coverage/encodecounter -> internal/coverage/uleb128
+internal/coverage/encodecounter -> io
+internal/coverage/encodecounter -> maps
+internal/coverage/encodecounter -> os
+internal/coverage/encodecounter -> slices
+internal/coverage/encodemeta
+internal/coverage/encodemeta -> bufio
+internal/coverage/encodemeta -> bytes
+internal/coverage/encodemeta -> encoding/binary
+internal/coverage/encodemeta -> fmt
+internal/coverage/encodemeta -> hash
+internal/coverage/encodemeta -> hash/fnv
+internal/coverage/encodemeta -> internal/coverage
+internal/coverage/encodemeta -> internal/coverage/stringtab
+internal/coverage/encodemeta -> internal/coverage/uleb128
+internal/coverage/encodemeta -> io
+internal/coverage/encodemeta -> os
+internal/coverage/encodemeta -> unsafe
+internal/coverage/pods
+internal/coverage/pods -> cmp
+internal/coverage/pods -> fmt
+internal/coverage/pods -> internal/coverage
+internal/coverage/pods -> os
+internal/coverage/pods -> path/filepath
+internal/coverage/pods -> regexp
+internal/coverage/pods -> slices
+internal/coverage/pods -> strconv
+internal/coverage/pods -> strings
+internal/coverage/rtcov
+internal/coverage/rtcov -> unsafe
+internal/coverage/slicereader
+internal/coverage/slicereader -> encoding/binary
+internal/coverage/slicereader -> fmt
+internal/coverage/slicereader -> io
+internal/coverage/slicereader -> unsafe
+internal/coverage/slicewriter
+internal/coverage/slicewriter -> fmt
+internal/coverage/slicewriter -> io
+internal/coverage/stringtab
+internal/coverage/stringtab -> fmt
+internal/coverage/stringtab -> internal/coverage/slicereader
+internal/coverage/stringtab -> internal/coverage/uleb128
+internal/coverage/stringtab -> io
+internal/coverage/test
+internal/coverage/uleb128
+internal/cpu
+internal/cpu -> unsafe
+internal/dag
+internal/dag -> cmp
+internal/dag -> fmt
+internal/dag -> slices
+internal/dag -> strings
+internal/diff
+internal/diff -> bytes
+internal/diff -> fmt
+internal/diff -> sort
+internal/diff -> strings
+internal/exportdata
+internal/exportdata -> bufio
+internal/exportdata -> bytes
+internal/exportdata -> errors
+internal/exportdata -> fmt
+internal/exportdata -> go/build
+internal/exportdata -> internal/saferio
+internal/exportdata -> io
+internal/exportdata -> os
+internal/exportdata -> os/exec
+internal/exportdata -> path/filepath
+internal/exportdata -> strconv
+internal/exportdata -> strings
+internal/exportdata -> sync
+internal/filepathlite
+internal/filepathlite -> errors
+internal/filepathlite -> internal/bytealg
+internal/filepathlite -> internal/stringslite
+internal/filepathlite -> io/fs
+internal/filepathlite -> slices
+internal/fmtsort
+internal/fmtsort -> cmp
+internal/fmtsort -> reflect
+internal/fmtsort -> slices
+internal/fuzz
+internal/fuzz -> bytes
+internal/fuzz -> context
+internal/fuzz -> crypto/sha256
+internal/fuzz -> encoding/binary
+internal/fuzz -> encoding/json
+internal/fuzz -> errors
+internal/fuzz -> fmt
+internal/fuzz -> go/ast
+internal/fuzz -> go/parser
+internal/fuzz -> go/token
+internal/fuzz -> internal/godebug
+internal/fuzz -> io
+internal/fuzz -> math
+internal/fuzz -> math/bits
+internal/fuzz -> os
+internal/fuzz -> os/exec
+internal/fuzz -> path/filepath
+internal/fuzz -> reflect
+internal/fuzz -> runtime
+internal/fuzz -> strconv
+internal/fuzz -> strings
+internal/fuzz -> sync
+internal/fuzz -> sync/atomic
+internal/fuzz -> syscall
+internal/fuzz -> time
+internal/fuzz -> unicode/utf8
+internal/fuzz -> unsafe
+internal/gate
+internal/gate -> context
+internal/goarch
+internal/godebug
+internal/godebug -> internal/bisect
+internal/godebug -> internal/godebugs
+internal/godebug -> sync
+internal/godebug -> sync/atomic
+internal/godebug -> unsafe
+internal/godebugs
+internal/goexperiment
+internal/goos
+internal/goroot
+internal/goroot -> os
+internal/goroot -> os/exec
+internal/goroot -> path/filepath
+internal/goroot -> strings
+internal/goroot -> sync
+internal/gover
+internal/gover -> cmp
+internal/goversion
+internal/lazyregexp
+internal/lazyregexp -> os
+internal/lazyregexp -> regexp
+internal/lazyregexp -> strings
+internal/lazyregexp -> sync
+internal/lazytemplate
+internal/lazytemplate -> io
+internal/lazytemplate -> os
+internal/lazytemplate -> strings
+internal/lazytemplate -> sync
+internal/lazytemplate -> text/template
+internal/mediatype
+internal/mediatype -> errors
+internal/mediatype -> strings
+internal/mediatype -> unicode
+internal/msan
+internal/msan -> unsafe
+internal/nettest
+internal/nettest -> bytes
+internal/nettest -> context
+internal/nettest -> errors
+internal/nettest -> internal/gate
+internal/nettest -> io
+internal/nettest -> maps
+internal/nettest -> math
+internal/nettest -> net
+internal/nettest -> net/netip
+internal/nettest -> os
+internal/nettest -> slices
+internal/nettest -> sync
+internal/nettest -> time
+internal/nettrace
+internal/obscuretestdata
+internal/obscuretestdata -> encoding/base64
+internal/obscuretestdata -> io
+internal/obscuretestdata -> os
+internal/oserror
+internal/oserror -> errors
+internal/pkgbits
+internal/pkgbits -> bytes
+internal/pkgbits -> crypto/sha256
+internal/pkgbits -> encoding/binary
+internal/pkgbits -> errors
+internal/pkgbits -> fmt
+internal/pkgbits -> go/constant
+internal/pkgbits -> go/token
+internal/pkgbits -> io
+internal/pkgbits -> math/big
+internal/pkgbits -> os
+internal/pkgbits -> runtime
+internal/pkgbits -> strconv
+internal/pkgbits -> strings
+internal/platform
+internal/poll
+internal/poll -> errors
+internal/poll -> internal/strconv
+internal/poll -> internal/syscall/unix
+internal/poll -> io
+internal/poll -> runtime
+internal/poll -> sync
+internal/poll -> sync/atomic
+internal/poll -> syscall
+internal/poll -> time
+internal/poll -> unsafe
+internal/profile
+internal/profile -> bytes
+internal/profile -> compress/gzip
+internal/profile -> errors
+internal/profile -> fmt
+internal/profile -> io
+internal/profile -> regexp
+internal/profile -> slices
+internal/profile -> sort
+internal/profile -> strconv
+internal/profile -> strings
+internal/profile -> time
+internal/profilerecord
+internal/race
+internal/race -> internal/abi
+internal/race -> unsafe
+internal/reflectlite
+internal/reflectlite -> internal/abi
+internal/reflectlite -> internal/goarch
+internal/reflectlite -> internal/unsafeheader
+internal/reflectlite -> runtime
+internal/reflectlite -> unsafe
+internal/runtime/atomic
+internal/runtime/atomic -> internal/goarch
+internal/runtime/atomic -> unsafe
+internal/runtime/cgroup
+internal/runtime/cgroup -> internal/bytealg
+internal/runtime/cgroup -> internal/runtime/syscall/linux
+internal/runtime/cgroup -> internal/strconv
+internal/runtime/cgroup -> unsafe
+internal/runtime/exithook
+internal/runtime/exithook -> internal/runtime/atomic
+internal/runtime/exithook -> unsafe
+internal/runtime/gc
+internal/runtime/gc -> internal/goarch
+internal/runtime/gc/internal/gen
+internal/runtime/gc/internal/gen -> container/heap
+internal/runtime/gc/internal/gen -> encoding/binary
+internal/runtime/gc/internal/gen -> fmt
+internal/runtime/gc/internal/gen -> hash/maphash
+internal/runtime/gc/internal/gen -> io
+internal/runtime/gc/internal/gen -> log
+internal/runtime/gc/internal/gen -> math/bits
+internal/runtime/gc/internal/gen -> os
+internal/runtime/gc/internal/gen -> reflect
+internal/runtime/gc/internal/gen -> strings
+internal/runtime/gc/internal/gen -> sync
+internal/runtime/gc/scan
+internal/runtime/gc/scan -> internal/cpu
+internal/runtime/gc/scan -> internal/goarch
+internal/runtime/gc/scan -> internal/runtime/gc
+internal/runtime/gc/scan -> internal/runtime/sys
+internal/runtime/gc/scan -> unsafe
+internal/runtime/maps
+internal/runtime/maps -> internal/abi
+internal/runtime/maps -> internal/asan
+internal/runtime/maps -> internal/byteorder
+internal/runtime/maps -> internal/cpu
+internal/runtime/maps -> internal/goarch
+internal/runtime/maps -> internal/goexperiment
+internal/runtime/maps -> internal/msan
+internal/runtime/maps -> internal/race
+internal/runtime/maps -> internal/runtime/math
+internal/runtime/maps -> internal/runtime/sys
+internal/runtime/maps -> math/bits
+internal/runtime/maps -> unsafe
+internal/runtime/math
+internal/runtime/math -> internal/goarch
+internal/runtime/pprof/label
+internal/runtime/startlinetest
+internal/runtime/sys
+internal/runtime/sys -> internal/goarch
+internal/runtime/sys -> internal/goos
+internal/runtime/syscall/linux
+internal/runtime/syscall/linux -> internal/goarch
+internal/runtime/syscall/linux -> unsafe
+internal/runtime/wasitest
+internal/saferio
+internal/saferio -> io
+internal/saferio -> unsafe
+internal/singleflight
+internal/singleflight -> sync
+internal/strconv
+internal/strconv -> math/bits
+internal/strconv -> unsafe
+internal/stringslite
+internal/stringslite -> internal/bytealg
+internal/stringslite -> unsafe
+internal/sync
+internal/sync -> internal/abi
+internal/sync -> internal/goarch
+internal/sync -> internal/race
+internal/sync -> sync/atomic
+internal/sync -> unsafe
+internal/synctest
+internal/synctest -> internal/abi
+internal/synctest -> internal/runtime/atomic
+internal/synctest -> unsafe
+internal/syscall/execenv
+internal/syscall/execenv -> syscall
+internal/syscall/unix
+internal/syscall/unix -> internal/strconv
+internal/syscall/unix -> runtime
+internal/syscall/unix -> sync/atomic
+internal/syscall/unix -> syscall
+internal/syscall/unix -> unsafe
+internal/sysinfo
+internal/sysinfo -> bufio
+internal/sysinfo -> bytes
+internal/sysinfo -> internal/cpu
+internal/sysinfo -> io
+internal/sysinfo -> os
+internal/sysinfo -> strings
+internal/sysinfo -> sync
+internal/syslist
+internal/testenv
+internal/testenv -> bytes
+internal/testenv -> context
+internal/testenv -> errors
+internal/testenv -> flag
+internal/testenv -> fmt
+internal/testenv -> internal/cfg
+internal/testenv -> internal/goarch
+internal/testenv -> internal/platform
+internal/testenv -> io/fs
+internal/testenv -> os
+internal/testenv -> os/exec
+internal/testenv -> path/filepath
+internal/testenv -> runtime
+internal/testenv -> strconv
+internal/testenv -> strings
+internal/testenv -> sync
+internal/testenv -> syscall
+internal/testenv -> testing
+internal/testenv -> time
+internal/testhash
+internal/testhash -> bytes
+internal/testhash -> hash
+internal/testhash -> io
+internal/testhash -> math/rand
+internal/testhash -> testing
+internal/testhash -> time
+internal/testlog
+internal/testlog -> sync
+internal/testlog -> sync/atomic
+internal/testlog -> unsafe
+internal/testpty
+internal/testpty -> errors
+internal/testpty -> fmt
+internal/testpty -> os
+internal/trace
+internal/trace -> bufio
+internal/trace -> bytes
+internal/trace -> cmp
+internal/trace -> container/heap
+internal/trace -> encoding/binary
+internal/trace -> errors
+internal/trace -> fmt
+internal/trace -> internal/trace/internal/tracev1
+internal/trace -> internal/trace/tracev2
+internal/trace -> internal/trace/version
+internal/trace -> io
+internal/trace -> iter
+internal/trace -> math
+internal/trace -> regexp
+internal/trace -> slices
+internal/trace -> sort
+internal/trace -> strconv
+internal/trace -> strings
+internal/trace -> time
+internal/trace -> unsafe
+internal/trace/internal/testgen
+internal/trace/internal/testgen -> bytes
+internal/trace/internal/testgen -> encoding/binary
+internal/trace/internal/testgen -> fmt
+internal/trace/internal/testgen -> internal/trace
+internal/trace/internal/testgen -> internal/trace/raw
+internal/trace/internal/testgen -> internal/trace/tracev2
+internal/trace/internal/testgen -> internal/trace/version
+internal/trace/internal/testgen -> internal/txtar
+internal/trace/internal/testgen -> os
+internal/trace/internal/testgen -> regexp
+internal/trace/internal/testgen -> strings
+internal/trace/internal/testgen -> time
+internal/trace/internal/tracev1
+internal/trace/internal/tracev1 -> bytes
+internal/trace/internal/tracev1 -> cmp
+internal/trace/internal/tracev1 -> encoding/binary
+internal/trace/internal/tracev1 -> errors
+internal/trace/internal/tracev1 -> fmt
+internal/trace/internal/tracev1 -> internal/trace/version
+internal/trace/internal/tracev1 -> io
+internal/trace/internal/tracev1 -> math
+internal/trace/internal/tracev1 -> slices
+internal/trace/internal/tracev1 -> sort
+internal/trace/raw
+internal/trace/raw -> bufio
+internal/trace/raw -> encoding/binary
+internal/trace/raw -> fmt
+internal/trace/raw -> internal/trace/tracev2
+internal/trace/raw -> internal/trace/version
+internal/trace/raw -> io
+internal/trace/raw -> strconv
+internal/trace/raw -> strings
+internal/trace/raw -> unicode
+internal/trace/testtrace
+internal/trace/testtrace -> bufio
+internal/trace/testtrace -> bytes
+internal/trace/testtrace -> errors
+internal/trace/testtrace -> fmt
+internal/trace/testtrace -> internal/testenv
+internal/trace/testtrace -> internal/trace
+internal/trace/testtrace -> internal/trace/raw
+internal/trace/testtrace -> internal/trace/version
+internal/trace/testtrace -> internal/txtar
+internal/trace/testtrace -> io
+internal/trace/testtrace -> os
+internal/trace/testtrace -> regexp
+internal/trace/testtrace -> runtime
+internal/trace/testtrace -> slices
+internal/trace/testtrace -> strconv
+internal/trace/testtrace -> strings
+internal/trace/testtrace -> testing
+internal/trace/tracev2
+internal/trace/traceviewer
+internal/trace/traceviewer -> bufio
+internal/trace/traceviewer -> embed
+internal/trace/traceviewer -> encoding/json
+internal/trace/traceviewer -> fmt
+internal/trace/traceviewer -> html/template
+internal/trace/traceviewer -> internal/profile
+internal/trace/traceviewer -> internal/trace
+internal/trace/traceviewer -> internal/trace/traceviewer/format
+internal/trace/traceviewer -> io
+internal/trace/traceviewer -> log
+internal/trace/traceviewer -> math
+internal/trace/traceviewer -> net/http
+internal/trace/traceviewer -> os
+internal/trace/traceviewer -> os/exec
+internal/trace/traceviewer -> path/filepath
+internal/trace/traceviewer -> runtime
+internal/trace/traceviewer -> strconv
+internal/trace/traceviewer -> strings
+internal/trace/traceviewer -> sync
+internal/trace/traceviewer -> time
+internal/trace/traceviewer/format
+internal/trace/version
+internal/trace/version -> fmt
+internal/trace/version -> internal/trace/tracev2
+internal/trace/version -> io
+internal/txtar
+internal/txtar -> bytes
+internal/txtar -> fmt
+internal/txtar -> os
+internal/txtar -> strings
+internal/types/errors
+internal/types/errors -> strconv
+internal/unsafeheader
+internal/unsafeheader -> unsafe
+internal/xcoff
+internal/xcoff -> debug/dwarf
+internal/xcoff -> encoding/binary
+internal/xcoff -> errors
+internal/xcoff -> fmt
+internal/xcoff -> internal/saferio
+internal/xcoff -> io
+internal/xcoff -> os
+internal/xcoff -> strconv
+internal/xcoff -> strings
+internal/zstd
+internal/zstd -> encoding/binary
+internal/zstd -> errors
+internal/zstd -> fmt
+internal/zstd -> io
+internal/zstd -> math/bits
+io
+io -> errors
+io -> sync
+io/fs
+io/fs -> errors
+io/fs -> internal/bytealg
+io/fs -> internal/oserror
+io/fs -> io
+io/fs -> path
+io/fs -> slices
+io/fs -> time
+io/fs -> unicode/utf8
+io/ioutil
+io/ioutil -> io
+io/ioutil -> io/fs
+io/ioutil -> os
+io/ioutil -> slices
+io/ioutil -> strings
+iter
+iter -> internal/race
+iter -> runtime
+iter -> unsafe
+log
+log -> fmt
+log -> io
+log -> log/internal
+log -> os
+log -> runtime
+log -> sync
+log -> sync/atomic
+log -> time
+log/internal
+log/slog
+log/slog -> bytes
+log/slog -> context
+log/slog -> encoding
+log/slog -> encoding/json
+log/slog -> errors
+log/slog -> fmt
+log/slog -> internal/goexperiment
+log/slog -> io
+log/slog -> log
+log/slog -> log/internal
+log/slog -> log/slog/internal
+log/slog -> log/slog/internal/buffer
+log/slog -> math
+log/slog -> reflect
+log/slog -> runtime
+log/slog -> slices
+log/slog -> strconv
+log/slog -> strings
+log/slog -> sync
+log/slog -> sync/atomic
+log/slog -> time
+log/slog -> unicode
+log/slog -> unicode/utf8
+log/slog -> unsafe
+log/slog/internal
+log/slog/internal/benchmarks
+log/slog/internal/benchmarks -> context
+log/slog/internal/benchmarks -> errors
+log/slog/internal/benchmarks -> fmt
+log/slog/internal/benchmarks -> io
+log/slog/internal/benchmarks -> log/slog
+log/slog/internal/benchmarks -> log/slog/internal/buffer
+log/slog/internal/benchmarks -> strconv
+log/slog/internal/benchmarks -> time
+log/slog/internal/buffer
+log/slog/internal/buffer -> sync
+log/syslog
+log/syslog -> errors
+log/syslog -> fmt
+log/syslog -> log
+log/syslog -> net
+log/syslog -> os
+log/syslog -> strings
+log/syslog -> sync
+log/syslog -> time
+maps
+maps -> internal/abi
+maps -> iter
+maps -> unsafe
+math
+math -> internal/cpu
+math -> math/bits
+math -> unsafe
+math/big
+math/big -> bytes
+math/big -> errors
+math/big -> fmt
+math/big -> internal/byteorder
+math/big -> internal/cpu
+math/big -> io
+math/big -> math
+math/big -> math/bits
+math/big -> math/rand
+math/big -> slices
+math/big -> strconv
+math/big -> strings
+math/big -> sync
+math/big -> unsafe
+math/big/internal/asmgen
+math/big/internal/asmgen -> bytes
+math/big/internal/asmgen -> cmp
+math/big/internal/asmgen -> fmt
+math/big/internal/asmgen -> math/bits
+math/big/internal/asmgen -> slices
+math/big/internal/asmgen -> strings
+math/bits
+math/bits -> unsafe
+math/cmplx
+math/cmplx -> math
+math/cmplx -> math/bits
+math/rand
+math/rand -> internal/godebug
+math/rand -> math
+math/rand -> sync
+math/rand -> sync/atomic
+math/rand -> unsafe
+math/rand/v2
+math/rand/v2 -> errors
+math/rand/v2 -> internal/byteorder
+math/rand/v2 -> internal/chacha8rand
+math/rand/v2 -> math
+math/rand/v2 -> math/bits
+math/rand/v2 -> unsafe
+mime
+mime -> bufio
+mime -> bytes
+mime -> encoding/base64
+mime -> errors
+mime -> fmt
+mime -> internal/mediatype
+mime -> io
+mime -> maps
+mime -> os
+mime -> slices
+mime -> strings
+mime -> sync
+mime -> unicode
+mime -> unicode/utf8
+mime/multipart
+mime/multipart -> bufio
+mime/multipart -> bytes
+mime/multipart -> crypto/rand
+mime/multipart -> errors
+mime/multipart -> fmt
+mime/multipart -> internal/godebug
+mime/multipart -> internal/mediatype
+mime/multipart -> io
+mime/multipart -> maps
+mime/multipart -> math
+mime/multipart -> mime/quotedprintable
+mime/multipart -> net/textproto
+mime/multipart -> os
+mime/multipart -> path/filepath
+mime/multipart -> slices
+mime/multipart -> strconv
+mime/multipart -> strings
+mime/multipart -> unsafe
+mime/quotedprintable
+mime/quotedprintable -> bufio
+mime/quotedprintable -> bytes
+mime/quotedprintable -> fmt
+mime/quotedprintable -> io
+net
+net -> cmp
+net -> context
+net -> errors
+net -> internal/bytealg
+net -> internal/godebug
+net -> internal/goversion
+net -> internal/nettrace
+net -> internal/poll
+net -> internal/singleflight
+net -> internal/strconv
+net -> internal/stringslite
+net -> internal/syscall/unix
+net -> io
+net -> io/fs
+net -> net/netip
+net -> os
+net -> runtime
+net -> slices
+net -> sync
+net -> sync/atomic
+net -> syscall
+net -> time
+net -> unsafe
+net -> vendor/golang.org/x/net/dns/dnsmessage
+net/http
+net/http -> bufio
+net/http -> bytes
+net/http -> cmp
+net/http -> context
+net/http -> crypto/tls
+net/http -> encoding/base64
+net/http -> errors
+net/http -> fmt
+net/http -> internal/godebug
+net/http -> internal/mediatype
+net/http -> io
+net/http -> io/fs
+net/http -> iter
+net/http -> log
+net/http -> maps
+net/http -> math
+net/http -> math/rand/v2
+net/http -> mime
+net/http -> mime/multipart
+net/http -> net
+net/http -> net/http/httptrace
+net/http -> net/http/internal
+net/http -> net/http/internal/ascii
+net/http -> net/http/internal/http2
+net/http -> net/http/internal/httpcommon
+net/http -> net/textproto
+net/http -> net/url
+net/http -> os
+net/http -> path
+net/http -> path/filepath
+net/http -> reflect
+net/http -> runtime
+net/http -> slices
+net/http -> sort
+net/http -> strconv
+net/http -> strings
+net/http -> sync
+net/http -> sync/atomic
+net/http -> time
+net/http -> unicode
+net/http -> unicode/utf8
+net/http -> unsafe
+net/http -> vendor/golang.org/x/net/http/httpguts
+net/http -> vendor/golang.org/x/net/http/httpproxy
+net/http -> vendor/golang.org/x/net/idna
+net/http/cgi
+net/http/cgi -> bufio
+net/http/cgi -> crypto/tls
+net/http/cgi -> errors
+net/http/cgi -> fmt
+net/http/cgi -> io
+net/http/cgi -> log
+net/http/cgi -> maps
+net/http/cgi -> net
+net/http/cgi -> net/http
+net/http/cgi -> net/textproto
+net/http/cgi -> net/url
+net/http/cgi -> os
+net/http/cgi -> os/exec
+net/http/cgi -> path
+net/http/cgi -> path/filepath
+net/http/cgi -> regexp
+net/http/cgi -> runtime
+net/http/cgi -> slices
+net/http/cgi -> strconv
+net/http/cgi -> strings
+net/http/cgi -> time
+net/http/cgi -> vendor/golang.org/x/net/http/httpguts
+net/http/cookiejar
+net/http/cookiejar -> cmp
+net/http/cookiejar -> errors
+net/http/cookiejar -> fmt
+net/http/cookiejar -> net
+net/http/cookiejar -> net/http
+net/http/cookiejar -> net/http/internal/ascii
+net/http/cookiejar -> net/netip
+net/http/cookiejar -> net/url
+net/http/cookiejar -> slices
+net/http/cookiejar -> strings
+net/http/cookiejar -> sync
+net/http/cookiejar -> time
+net/http/cookiejar -> unicode/utf8
+net/http/fcgi
+net/http/fcgi -> bufio
+net/http/fcgi -> bytes
+net/http/fcgi -> context
+net/http/fcgi -> encoding/binary
+net/http/fcgi -> errors
+net/http/fcgi -> fmt
+net/http/fcgi -> io
+net/http/fcgi -> net
+net/http/fcgi -> net/http
+net/http/fcgi -> net/http/cgi
+net/http/fcgi -> os
+net/http/fcgi -> strings
+net/http/fcgi -> sync
+net/http/fcgi -> time
+net/http/httptest
+net/http/httptest -> bufio
+net/http/httptest -> bytes
+net/http/httptest -> context
+net/http/httptest -> crypto/tls
+net/http/httptest -> crypto/x509
+net/http/httptest -> flag
+net/http/httptest -> fmt
+net/http/httptest -> internal/nettest
+net/http/httptest -> io
+net/http/httptest -> log
+net/http/httptest -> net
+net/http/httptest -> net/http
+net/http/httptest -> net/http/internal/testcert
+net/http/httptest -> net/textproto
+net/http/httptest -> os
+net/http/httptest -> runtime
+net/http/httptest -> strconv
+net/http/httptest -> strings
+net/http/httptest -> sync
+net/http/httptest -> testing
+net/http/httptest -> time
+net/http/httptest -> unsafe
+net/http/httptest -> vendor/golang.org/x/net/http/httpguts
+net/http/httptrace
+net/http/httptrace -> context
+net/http/httptrace -> crypto/tls
+net/http/httptrace -> internal/nettrace
+net/http/httptrace -> net
+net/http/httptrace -> net/textproto
+net/http/httptrace -> time
+net/http/httputil
+net/http/httputil -> bufio
+net/http/httputil -> bytes
+net/http/httputil -> context
+net/http/httputil -> errors
+net/http/httputil -> fmt
+net/http/httputil -> internal/godebug
+net/http/httputil -> internal/mediatype
+net/http/httputil -> io
+net/http/httputil -> log
+net/http/httputil -> maps
+net/http/httputil -> net
+net/http/httputil -> net/http
+net/http/httputil -> net/http/httptrace
+net/http/httputil -> net/http/internal
+net/http/httputil -> net/http/internal/ascii
+net/http/httputil -> net/textproto
+net/http/httputil -> net/url
+net/http/httputil -> strings
+net/http/httputil -> sync
+net/http/httputil -> time
+net/http/httputil -> unsafe
+net/http/httputil -> vendor/golang.org/x/net/http/httpguts
+net/http/internal
+net/http/internal -> bufio
+net/http/internal -> bytes
+net/http/internal -> encoding/binary
+net/http/internal -> errors
+net/http/internal -> fmt
+net/http/internal -> io
+net/http/internal/ascii
+net/http/internal/ascii -> strings
+net/http/internal/ascii -> unicode
+net/http/internal/http2
+net/http/internal/http2 -> bufio
+net/http/internal/http2 -> bytes
+net/http/internal/http2 -> context
+net/http/internal/http2 -> crypto/rand
+net/http/internal/http2 -> crypto/tls
+net/http/internal/http2 -> encoding/binary
+net/http/internal/http2 -> errors
+net/http/internal/http2 -> fmt
+net/http/internal/http2 -> internal/godebug
+net/http/internal/http2 -> internal/synctest
+net/http/internal/http2 -> io
+net/http/internal/http2 -> log
+net/http/internal/http2 -> math
+net/http/internal/http2 -> math/bits
+net/http/internal/http2 -> net
+net/http/internal/http2 -> net/http/httptrace
+net/http/internal/http2 -> net/http/internal
+net/http/internal/http2 -> net/http/internal/ascii
+net/http/internal/http2 -> net/http/internal/httpcommon
+net/http/internal/http2 -> net/http/internal/httpsfv
+net/http/internal/http2 -> net/textproto
+net/http/internal/http2 -> net/url
+net/http/internal/http2 -> os
+net/http/internal/http2 -> reflect
+net/http/internal/http2 -> runtime
+net/http/internal/http2 -> slices
+net/http/internal/http2 -> strconv
+net/http/internal/http2 -> strings
+net/http/internal/http2 -> sync
+net/http/internal/http2 -> sync/atomic
+net/http/internal/http2 -> time
+net/http/internal/http2 -> vendor/golang.org/x/net/http/httpguts
+net/http/internal/http2 -> vendor/golang.org/x/net/http2/hpack
+net/http/internal/http3
+net/http/internal/http3 -> context
+net/http/internal/http3 -> crypto/tls
+net/http/internal/http3 -> encoding/binary
+net/http/internal/http3 -> errors
+net/http/internal/http3 -> fmt
+net/http/internal/http3 -> io
+net/http/internal/http3 -> maps
+net/http/internal/http3 -> math
+net/http/internal/http3 -> math/bits
+net/http/internal/http3 -> net
+net/http/internal/http3 -> net/http
+net/http/internal/http3 -> net/http/httptrace
+net/http/internal/http3 -> net/http/internal
+net/http/internal/http3 -> net/http/internal/ascii
+net/http/internal/http3 -> net/http/internal/httpcommon
+net/http/internal/http3 -> net/textproto
+net/http/internal/http3 -> net/url
+net/http/internal/http3 -> os
+net/http/internal/http3 -> slices
+net/http/internal/http3 -> strconv
+net/http/internal/http3 -> strings
+net/http/internal/http3 -> sync
+net/http/internal/http3 -> sync/atomic
+net/http/internal/http3 -> time
+net/http/internal/http3 -> vendor/golang.org/x/net/http/httpguts
+net/http/internal/http3 -> vendor/golang.org/x/net/http2/hpack
+net/http/internal/http3 -> vendor/golang.org/x/net/quic
+net/http/internal/httpcommon
+net/http/internal/httpcommon -> compress/flate
+net/http/internal/httpcommon -> compress/gzip
+net/http/internal/httpcommon -> context
+net/http/internal/httpcommon -> errors
+net/http/internal/httpcommon -> fmt
+net/http/internal/httpcommon -> io
+net/http/internal/httpcommon -> io/fs
+net/http/internal/httpcommon -> net/http/httptrace
+net/http/internal/httpcommon -> net/textproto
+net/http/internal/httpcommon -> net/url
+net/http/internal/httpcommon -> sort
+net/http/internal/httpcommon -> strconv
+net/http/internal/httpcommon -> strings
+net/http/internal/httpcommon -> sync
+net/http/internal/httpcommon -> vendor/golang.org/x/net/http/httpguts
+net/http/internal/httpcommon -> vendor/golang.org/x/net/http2/hpack
+net/http/internal/httpsfv
+net/http/internal/httpsfv -> slices
+net/http/internal/httpsfv -> strconv
+net/http/internal/httpsfv -> strings
+net/http/internal/httpsfv -> time
+net/http/internal/httpsfv -> unicode/utf8
+net/http/internal/testcert
+net/http/internal/testcert -> strings
+net/http/pprof
+net/http/pprof -> bufio
+net/http/pprof -> bytes
+net/http/pprof -> context
+net/http/pprof -> fmt
+net/http/pprof -> html
+net/http/pprof -> internal/godebug
+net/http/pprof -> internal/profile
+net/http/pprof -> io
+net/http/pprof -> log
+net/http/pprof -> net/http
+net/http/pprof -> net/url
+net/http/pprof -> os
+net/http/pprof -> runtime
+net/http/pprof -> runtime/pprof
+net/http/pprof -> runtime/trace
+net/http/pprof -> slices
+net/http/pprof -> strconv
+net/http/pprof -> strings
+net/http/pprof -> time
+net/internal/cgotest
+net/internal/socktest
+net/internal/socktest -> fmt
+net/internal/socktest -> sync
+net/internal/socktest -> syscall
+net/mail
+net/mail -> bufio
+net/mail -> errors
+net/mail -> fmt
+net/mail -> io
+net/mail -> log
+net/mail -> mime
+net/mail -> net
+net/mail -> net/textproto
+net/mail -> strings
+net/mail -> sync
+net/mail -> time
+net/mail -> unicode/utf8
+net/netip
+net/netip -> cmp
+net/netip -> errors
+net/netip -> internal/bytealg
+net/netip -> internal/byteorder
+net/netip -> math
+net/netip -> math/bits
+net/netip -> strconv
+net/netip -> unique
+net/rpc
+net/rpc -> bufio
+net/rpc -> encoding/gob
+net/rpc -> errors
+net/rpc -> fmt
+net/rpc -> go/token
+net/rpc -> html/template
+net/rpc -> io
+net/rpc -> log
+net/rpc -> net
+net/rpc -> net/http
+net/rpc -> reflect
+net/rpc -> slices
+net/rpc -> strings
+net/rpc -> sync
+net/rpc/jsonrpc
+net/rpc/jsonrpc -> encoding/json
+net/rpc/jsonrpc -> errors
+net/rpc/jsonrpc -> fmt
+net/rpc/jsonrpc -> io
+net/rpc/jsonrpc -> net
+net/rpc/jsonrpc -> net/rpc
+net/rpc/jsonrpc -> sync
+net/smtp
+net/smtp -> crypto/hmac
+net/smtp -> crypto/md5
+net/smtp -> crypto/tls
+net/smtp -> encoding/base64
+net/smtp -> errors
+net/smtp -> fmt
+net/smtp -> io
+net/smtp -> net
+net/smtp -> net/textproto
+net/smtp -> strings
+net/textproto
+net/textproto -> bufio
+net/textproto -> bytes
+net/textproto -> errors
+net/textproto -> fmt
+net/textproto -> io
+net/textproto -> math
+net/textproto -> net
+net/textproto -> strconv
+net/textproto -> strings
+net/textproto -> sync
+net/textproto -> unsafe
+net/url
+net/url -> bytes
+net/url -> errors
+net/url -> fmt
+net/url -> internal/godebug
+net/url -> net/netip
+net/url -> path
+net/url -> slices
+net/url -> strconv
+net/url -> strings
+net/url -> unsafe
+os
+os -> errors
+os -> internal/bytealg
+os -> internal/byteorder
+os -> internal/filepathlite
+os -> internal/goarch
+os -> internal/poll
+os -> internal/strconv
+os -> internal/stringslite
+os -> internal/syscall/execenv
+os -> internal/syscall/unix
+os -> internal/testlog
+os -> io
+os -> io/fs
+os -> runtime
+os -> slices
+os -> sync
+os -> sync/atomic
+os -> syscall
+os -> time
+os -> unsafe
+os/exec
+os/exec -> bytes
+os/exec -> context
+os/exec -> errors
+os/exec -> internal/godebug
+os/exec -> internal/syscall/execenv
+os/exec -> internal/syscall/unix
+os/exec -> io
+os/exec -> io/fs
+os/exec -> os
+os/exec -> path/filepath
+os/exec -> runtime
+os/exec -> strconv
+os/exec -> strings
+os/exec -> sync/atomic
+os/exec -> syscall
+os/exec -> time
+os/exec/internal/fdtest
+os/exec/internal/fdtest -> syscall
+os/signal
+os/signal -> context
+os/signal -> os
+os/signal -> slices
+os/signal -> sync
+os/signal -> syscall
+os/user
+os/user -> bufio
+os/user -> bytes
+os/user -> errors
+os/user -> fmt
+os/user -> io
+os/user -> os
+os/user -> runtime
+os/user -> strconv
+os/user -> strings
+os/user -> sync
+path
+path -> errors
+path -> internal/bytealg
+path -> unicode/utf8
+path/filepath
+path/filepath -> errors
+path/filepath -> internal/bytealg
+path/filepath -> internal/filepathlite
+path/filepath -> io/fs
+path/filepath -> os
+path/filepath -> runtime
+path/filepath -> slices
+path/filepath -> strings
+path/filepath -> syscall
+path/filepath -> unicode/utf8
+plugin
+plugin -> errors
+reflect
+reflect -> errors
+reflect -> internal/abi
+reflect -> internal/bytealg
+reflect -> internal/goarch
+reflect -> internal/goexperiment
+reflect -> internal/race
+reflect -> internal/runtime/maps
+reflect -> internal/runtime/sys
+reflect -> internal/strconv
+reflect -> internal/unsafeheader
+reflect -> iter
+reflect -> math
+reflect -> runtime
+reflect -> strconv
+reflect -> sync
+reflect -> unicode
+reflect -> unicode/utf8
+reflect -> unsafe
+reflect/internal/example1
+reflect/internal/example2
+regexp
+regexp -> bytes
+regexp -> io
+regexp -> iter
+regexp -> regexp/syntax
+regexp -> slices
+regexp -> strconv
+regexp -> strings
+regexp -> sync
+regexp -> unicode
+regexp -> unicode/utf8
+regexp/syntax
+regexp/syntax -> slices
+regexp/syntax -> sort
+regexp/syntax -> strconv
+regexp/syntax -> strings
+regexp/syntax -> sync
+regexp/syntax -> unicode
+regexp/syntax -> unicode/utf8
+runtime
+runtime -> internal/abi
+runtime -> internal/bytealg
+runtime -> internal/byteorder
+runtime -> internal/chacha8rand
+runtime -> internal/coverage/rtcov
+runtime -> internal/cpu
+runtime -> internal/goarch
+runtime -> internal/godebugs
+runtime -> internal/goexperiment
+runtime -> internal/goos
+runtime -> internal/profilerecord
+runtime -> internal/runtime/atomic
+runtime -> internal/runtime/cgroup
+runtime -> internal/runtime/exithook
+runtime -> internal/runtime/gc
+runtime -> internal/runtime/gc/scan
+runtime -> internal/runtime/maps
+runtime -> internal/runtime/math
+runtime -> internal/runtime/pprof/label
+runtime -> internal/runtime/sys
+runtime -> internal/runtime/syscall/linux
+runtime -> internal/strconv
+runtime -> internal/stringslite
+runtime -> internal/trace/tracev2
+runtime -> math/bits
+runtime -> unsafe
+runtime/coverage
+runtime/coverage -> internal/coverage/cfile
+runtime/coverage -> io
+runtime/debug
+runtime/debug -> fmt
+runtime/debug -> internal/poll
+runtime/debug -> os
+runtime/debug -> runtime
+runtime/debug -> slices
+runtime/debug -> strconv
+runtime/debug -> strings
+runtime/debug -> time
+runtime/debug -> unsafe
+runtime/metrics
+runtime/metrics -> internal/godebugs
+runtime/metrics -> math
+runtime/metrics -> runtime
+runtime/metrics -> unsafe
+runtime/pprof
+runtime/pprof -> bufio
+runtime/pprof -> bytes
+runtime/pprof -> cmp
+runtime/pprof -> compress/gzip
+runtime/pprof -> context
+runtime/pprof -> encoding/binary
+runtime/pprof -> errors
+runtime/pprof -> fmt
+runtime/pprof -> internal/abi
+runtime/pprof -> internal/profilerecord
+runtime/pprof -> internal/runtime/pprof/label
+runtime/pprof -> io
+runtime/pprof -> math
+runtime/pprof -> math/bits
+runtime/pprof -> os
+runtime/pprof -> runtime
+runtime/pprof -> slices
+runtime/pprof -> sort
+runtime/pprof -> strconv
+runtime/pprof -> strings
+runtime/pprof -> sync
+runtime/pprof -> syscall
+runtime/pprof -> text/tabwriter
+runtime/pprof -> time
+runtime/pprof -> unsafe
+runtime/race
+runtime/race -> runtime/race/internal/amd64v1
+runtime/race/internal/amd64v1
+runtime/trace
+runtime/trace -> context
+runtime/trace -> errors
+runtime/trace -> fmt
+runtime/trace -> internal/trace/tracev2
+runtime/trace -> io
+runtime/trace -> runtime
+runtime/trace -> slices
+runtime/trace -> sync
+runtime/trace -> sync/atomic
+runtime/trace -> time
+runtime/trace -> unsafe
+simd
+simd -> internal/cpu
+simd -> internal/godebug
+simd -> simd/archsimd
+simd -> simd/internal/bridge
+simd -> strconv
+simd/archsimd
+simd/archsimd -> internal/cpu
+simd/archsimd -> math/bits
+simd/archsimd -> simd/internal/simdfmt
+simd/archsimd -> unsafe
+simd/archsimd/internal/simd_test
+simd/internal/bridge
+simd/internal/bridge -> math
+simd/internal/bridge -> math/bits
+simd/internal/bridge -> simd/archsimd
+simd/internal/bridge -> simd/internal/simdfmt
+simd/internal/simdfmt
+simd/internal/simdfmt -> internal/strconv
+simd/internal/spec
+simd/internal/spec -> fmt
+simd/internal/spec -> math
+simd/internal/spec -> math/bits
+simd/internal/spec -> strings
+simd/internal/spec -> sync/atomic
+simd/internal/spec -> unsafe
+simd/internal/test_helpers
+simd/internal/test_helpers -> fmt
+simd/internal/test_helpers -> math
+simd/internal/test_helpers -> math/bits
+simd/internal/test_helpers -> math/rand/v2
+simd/internal/test_helpers -> reflect
+simd/internal/test_helpers -> slices
+simd/internal/test_helpers -> strings
+simd/internal/test_helpers -> testing
+simd/internal/test_helpers -> unsafe
+slices
+slices -> cmp
+slices -> iter
+slices -> math/bits
+slices -> unsafe
+sort
+sort -> internal/reflectlite
+sort -> math/bits
+sort -> slices
+strconv
+strconv -> errors
+strconv -> internal/bytealg
+strconv -> internal/strconv
+strconv -> internal/stringslite
+strconv -> unicode/utf8
+strings
+strings -> errors
+strings -> internal/abi
+strings -> internal/bytealg
+strings -> internal/stringslite
+strings -> io
+strings -> iter
+strings -> math/bits
+strings -> sync
+strings -> unicode
+strings -> unicode/utf8
+strings -> unsafe
+structs
+sync
+sync -> internal/cpu
+sync -> internal/race
+sync -> internal/runtime/atomic
+sync -> internal/sync
+sync -> internal/synctest
+sync -> runtime
+sync -> sync/atomic
+sync -> unsafe
+sync/atomic
+sync/atomic -> unsafe
+syscall
+syscall -> errors
+syscall -> internal/asan
+syscall -> internal/bytealg
+syscall -> internal/byteorder
+syscall -> internal/goarch
+syscall -> internal/msan
+syscall -> internal/oserror
+syscall -> internal/race
+syscall -> internal/runtime/syscall/linux
+syscall -> internal/strconv
+syscall -> runtime
+syscall -> slices
+syscall -> sync
+syscall -> sync/atomic
+syscall -> unsafe
+testing
+testing -> bytes
+testing -> context
+testing -> errors
+testing -> flag
+testing -> fmt
+testing -> internal/race
+testing -> internal/sysinfo
+testing -> io
+testing -> math
+testing -> math/rand
+testing -> os
+testing -> path/filepath
+testing -> reflect
+testing -> runtime
+testing -> runtime/debug
+testing -> runtime/trace
+testing -> slices
+testing -> strconv
+testing -> strings
+testing -> sync
+testing -> sync/atomic
+testing -> time
+testing -> unicode
+testing -> unsafe
+testing/cryptotest
+testing/cryptotest -> crypto/rand
+testing/cryptotest -> internal/byteorder
+testing/cryptotest -> io
+testing/cryptotest -> math/rand/v2
+testing/cryptotest -> sync
+testing/cryptotest -> testing
+testing/cryptotest -> unsafe
+testing/fstest
+testing/fstest -> errors
+testing/fstest -> fmt
+testing/fstest -> io
+testing/fstest -> io/fs
+testing/fstest -> maps
+testing/fstest -> path
+testing/fstest -> slices
+testing/fstest -> strings
+testing/fstest -> testing/iotest
+testing/fstest -> time
+testing/internal/testdeps
+testing/internal/testdeps -> bufio
+testing/internal/testdeps -> context
+testing/internal/testdeps -> internal/fuzz
+testing/internal/testdeps -> internal/testlog
+testing/internal/testdeps -> io
+testing/internal/testdeps -> os
+testing/internal/testdeps -> os/signal
+testing/internal/testdeps -> reflect
+testing/internal/testdeps -> regexp
+testing/internal/testdeps -> runtime/pprof
+testing/internal/testdeps -> strings
+testing/internal/testdeps -> sync
+testing/internal/testdeps -> time
+testing/iotest
+testing/iotest -> bytes
+testing/iotest -> errors
+testing/iotest -> fmt
+testing/iotest -> io
+testing/iotest -> log
+testing/quick
+testing/quick -> flag
+testing/quick -> fmt
+testing/quick -> math
+testing/quick -> math/rand
+testing/quick -> reflect
+testing/quick -> strings
+testing/quick -> time
+testing/slogtest
+testing/slogtest -> context
+testing/slogtest -> errors
+testing/slogtest -> fmt
+testing/slogtest -> log/slog
+testing/slogtest -> reflect
+testing/slogtest -> runtime
+testing/slogtest -> testing
+testing/slogtest -> time
+testing/synctest
+testing/synctest -> internal/synctest
+testing/synctest -> testing
+testing/synctest -> time
+testing/synctest -> unsafe
+text/scanner
+text/scanner -> bytes
+text/scanner -> fmt
+text/scanner -> io
+text/scanner -> os
+text/scanner -> unicode
+text/scanner -> unicode/utf8
+text/tabwriter
+text/tabwriter -> fmt
+text/tabwriter -> io
+text/tabwriter -> unicode/utf8
+text/template
+text/template -> errors
+text/template -> fmt
+text/template -> internal/fmtsort
+text/template -> io
+text/template -> io/fs
+text/template -> maps
+text/template -> net/url
+text/template -> os
+text/template -> path
+text/template -> path/filepath
+text/template -> reflect
+text/template -> runtime
+text/template -> strings
+text/template -> sync
+text/template -> text/template/parse
+text/template -> unicode
+text/template -> unicode/utf8
+text/template/parse
+text/template/parse -> bytes
+text/template/parse -> fmt
+text/template/parse -> runtime
+text/template/parse -> strconv
+text/template/parse -> strings
+text/template/parse -> unicode
+text/template/parse -> unicode/utf8
+time
+time -> errors
+time -> internal/bytealg
+time -> internal/stringslite
+time -> math/bits
+time -> runtime
+time -> sync
+time -> syscall
+time -> unsafe
+time/tzdata
+time/tzdata -> errors
+time/tzdata -> syscall
+time/tzdata -> unsafe
+unicode
+unicode/utf16
+unicode/utf8
+unique
+unique -> internal/abi
+unique -> internal/goarch
+unique -> internal/stringslite
+unique -> internal/sync
+unique -> runtime
+unique -> sync
+unique -> sync/atomic
+unique -> unsafe
+unique -> weak
+unsafe
+uuid
+uuid -> bytes
+uuid -> crypto/rand
+uuid -> encoding/binary
+uuid -> encoding/hex
+uuid -> errors
+uuid -> sync
+uuid -> time
+vendor/golang.org/x/crypto/chacha20
+vendor/golang.org/x/crypto/chacha20 -> crypto/cipher
+vendor/golang.org/x/crypto/chacha20 -> encoding/binary
+vendor/golang.org/x/crypto/chacha20 -> errors
+vendor/golang.org/x/crypto/chacha20 -> math/bits
+vendor/golang.org/x/crypto/chacha20 -> runtime
+vendor/golang.org/x/crypto/chacha20 -> vendor/golang.org/x/crypto/internal/alias
+vendor/golang.org/x/crypto/chacha20poly1305
+vendor/golang.org/x/crypto/chacha20poly1305 -> crypto/cipher
+vendor/golang.org/x/crypto/chacha20poly1305 -> crypto/fips140
+vendor/golang.org/x/crypto/chacha20poly1305 -> encoding/binary
+vendor/golang.org/x/crypto/chacha20poly1305 -> errors
+vendor/golang.org/x/crypto/chacha20poly1305 -> vendor/golang.org/x/crypto/chacha20
+vendor/golang.org/x/crypto/chacha20poly1305 -> vendor/golang.org/x/crypto/internal/alias
+vendor/golang.org/x/crypto/chacha20poly1305 -> vendor/golang.org/x/crypto/internal/poly1305
+vendor/golang.org/x/crypto/chacha20poly1305 -> vendor/golang.org/x/sys/cpu
+vendor/golang.org/x/crypto/cryptobyte
+vendor/golang.org/x/crypto/cryptobyte -> encoding/asn1
+vendor/golang.org/x/crypto/cryptobyte -> errors
+vendor/golang.org/x/crypto/cryptobyte -> fmt
+vendor/golang.org/x/crypto/cryptobyte -> math/big
+vendor/golang.org/x/crypto/cryptobyte -> reflect
+vendor/golang.org/x/crypto/cryptobyte -> time
+vendor/golang.org/x/crypto/cryptobyte -> vendor/golang.org/x/crypto/cryptobyte/asn1
+vendor/golang.org/x/crypto/cryptobyte/asn1
+vendor/golang.org/x/crypto/hkdf
+vendor/golang.org/x/crypto/hkdf -> crypto/hkdf
+vendor/golang.org/x/crypto/hkdf -> crypto/hmac
+vendor/golang.org/x/crypto/hkdf -> errors
+vendor/golang.org/x/crypto/hkdf -> hash
+vendor/golang.org/x/crypto/hkdf -> io
+vendor/golang.org/x/crypto/internal/alias
+vendor/golang.org/x/crypto/internal/alias -> unsafe
+vendor/golang.org/x/crypto/internal/poly1305
+vendor/golang.org/x/crypto/internal/poly1305 -> crypto/subtle
+vendor/golang.org/x/crypto/internal/poly1305 -> encoding/binary
+vendor/golang.org/x/crypto/internal/poly1305 -> math/bits
+vendor/golang.org/x/net/dns/dnsmessage
+vendor/golang.org/x/net/dns/dnsmessage -> errors
+vendor/golang.org/x/net/dns/dnsmessage -> slices
+vendor/golang.org/x/net/http/httpguts
+vendor/golang.org/x/net/http/httpguts -> net
+vendor/golang.org/x/net/http/httpguts -> net/textproto
+vendor/golang.org/x/net/http/httpguts -> strings
+vendor/golang.org/x/net/http/httpguts -> unicode/utf8
+vendor/golang.org/x/net/http/httpguts -> vendor/golang.org/x/net/idna
+vendor/golang.org/x/net/http/httpproxy
+vendor/golang.org/x/net/http/httpproxy -> errors
+vendor/golang.org/x/net/http/httpproxy -> fmt
+vendor/golang.org/x/net/http/httpproxy -> net
+vendor/golang.org/x/net/http/httpproxy -> net/netip
+vendor/golang.org/x/net/http/httpproxy -> net/url
+vendor/golang.org/x/net/http/httpproxy -> os
+vendor/golang.org/x/net/http/httpproxy -> strings
+vendor/golang.org/x/net/http/httpproxy -> unicode/utf8
+vendor/golang.org/x/net/http/httpproxy -> vendor/golang.org/x/net/idna
+vendor/golang.org/x/net/http2/hpack
+vendor/golang.org/x/net/http2/hpack -> bytes
+vendor/golang.org/x/net/http2/hpack -> errors
+vendor/golang.org/x/net/http2/hpack -> fmt
+vendor/golang.org/x/net/http2/hpack -> io
+vendor/golang.org/x/net/http2/hpack -> sync
+vendor/golang.org/x/net/idna
+vendor/golang.org/x/net/idna -> fmt
+vendor/golang.org/x/net/idna -> math
+vendor/golang.org/x/net/idna -> strings
+vendor/golang.org/x/net/idna -> unicode
+vendor/golang.org/x/net/idna -> unicode/utf8
+vendor/golang.org/x/net/idna -> vendor/golang.org/x/text/secure/bidirule
+vendor/golang.org/x/net/idna -> vendor/golang.org/x/text/unicode/bidi
+vendor/golang.org/x/net/idna -> vendor/golang.org/x/text/unicode/norm
+vendor/golang.org/x/net/internal/quic/quicwire
+vendor/golang.org/x/net/internal/quic/quicwire -> encoding/binary
+vendor/golang.org/x/net/nettest
+vendor/golang.org/x/net/nettest -> bytes
+vendor/golang.org/x/net/nettest -> encoding/binary
+vendor/golang.org/x/net/nettest -> errors
+vendor/golang.org/x/net/nettest -> fmt
+vendor/golang.org/x/net/nettest -> io
+vendor/golang.org/x/net/nettest -> math/rand
+vendor/golang.org/x/net/nettest -> net
+vendor/golang.org/x/net/nettest -> os
+vendor/golang.org/x/net/nettest -> os/exec
+vendor/golang.org/x/net/nettest -> runtime
+vendor/golang.org/x/net/nettest -> strconv
+vendor/golang.org/x/net/nettest -> strings
+vendor/golang.org/x/net/nettest -> sync
+vendor/golang.org/x/net/nettest -> syscall
+vendor/golang.org/x/net/nettest -> testing
+vendor/golang.org/x/net/nettest -> time
+vendor/golang.org/x/net/quic
+vendor/golang.org/x/net/quic -> bytes
+vendor/golang.org/x/net/quic -> context
+vendor/golang.org/x/net/quic -> crypto
+vendor/golang.org/x/net/quic -> crypto/aes
+vendor/golang.org/x/net/quic -> crypto/cipher
+vendor/golang.org/x/net/quic -> crypto/hmac
+vendor/golang.org/x/net/quic -> crypto/rand
+vendor/golang.org/x/net/quic -> crypto/sha256
+vendor/golang.org/x/net/quic -> crypto/tls
+vendor/golang.org/x/net/quic -> encoding/binary
+vendor/golang.org/x/net/quic -> encoding/hex
+vendor/golang.org/x/net/quic -> errors
+vendor/golang.org/x/net/quic -> fmt
+vendor/golang.org/x/net/quic -> hash
+vendor/golang.org/x/net/quic -> io
+vendor/golang.org/x/net/quic -> iter
+vendor/golang.org/x/net/quic -> log/slog
+vendor/golang.org/x/net/quic -> math
+vendor/golang.org/x/net/quic -> math/rand/v2
+vendor/golang.org/x/net/quic -> net
+vendor/golang.org/x/net/quic -> net/netip
+vendor/golang.org/x/net/quic -> os
+vendor/golang.org/x/net/quic -> slices
+vendor/golang.org/x/net/quic -> strconv
+vendor/golang.org/x/net/quic -> strings
+vendor/golang.org/x/net/quic -> sync
+vendor/golang.org/x/net/quic -> sync/atomic
+vendor/golang.org/x/net/quic -> syscall
+vendor/golang.org/x/net/quic -> time
+vendor/golang.org/x/net/quic -> unsafe
+vendor/golang.org/x/net/quic -> vendor/golang.org/x/crypto/chacha20
+vendor/golang.org/x/net/quic -> vendor/golang.org/x/crypto/chacha20poly1305
+vendor/golang.org/x/net/quic -> vendor/golang.org/x/crypto/cryptobyte
+vendor/golang.org/x/net/quic -> vendor/golang.org/x/crypto/hkdf
+vendor/golang.org/x/net/quic -> vendor/golang.org/x/net/internal/quic/quicwire
+vendor/golang.org/x/sys/cpu
+vendor/golang.org/x/sys/cpu -> os
+vendor/golang.org/x/sys/cpu -> runtime
+vendor/golang.org/x/sys/cpu -> strconv
+vendor/golang.org/x/sys/cpu -> strings
+vendor/golang.org/x/sys/cpu -> unsafe
+vendor/golang.org/x/text/secure/bidirule
+vendor/golang.org/x/text/secure/bidirule -> errors
+vendor/golang.org/x/text/secure/bidirule -> sync
+vendor/golang.org/x/text/secure/bidirule -> unicode/utf8
+vendor/golang.org/x/text/secure/bidirule -> vendor/golang.org/x/text/transform
+vendor/golang.org/x/text/secure/bidirule -> vendor/golang.org/x/text/unicode/bidi
+vendor/golang.org/x/text/transform
+vendor/golang.org/x/text/transform -> bytes
+vendor/golang.org/x/text/transform -> errors
+vendor/golang.org/x/text/transform -> io
+vendor/golang.org/x/text/transform -> unicode/utf8
+vendor/golang.org/x/text/unicode/bidi
+vendor/golang.org/x/text/unicode/bidi -> bytes
+vendor/golang.org/x/text/unicode/bidi -> container/list
+vendor/golang.org/x/text/unicode/bidi -> fmt
+vendor/golang.org/x/text/unicode/bidi -> sort
+vendor/golang.org/x/text/unicode/bidi -> unicode/utf8
+vendor/golang.org/x/text/unicode/norm
+vendor/golang.org/x/text/unicode/norm -> encoding/binary
+vendor/golang.org/x/text/unicode/norm -> fmt
+vendor/golang.org/x/text/unicode/norm -> io
+vendor/golang.org/x/text/unicode/norm -> sync
+vendor/golang.org/x/text/unicode/norm -> unicode/utf8
+vendor/golang.org/x/text/unicode/norm -> vendor/golang.org/x/text/transform
+vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis -> fmt
+vendor/golang.org/x/tools/go/analysis -> go/analysis
+vendor/golang.org/x/tools/go/analysis -> reflect
+vendor/golang.org/x/tools/go/analysis -> strings
+vendor/golang.org/x/tools/go/analysis -> unicode
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> crypto/sha256
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> encoding/gob
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> encoding/json
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> flag
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> fmt
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> io
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> log
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> os
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> sort
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> strconv
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> strings
+vendor/golang.org/x/tools/go/analysis/internal/analysisflags -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/appends
+vendor/golang.org/x/tools/go/analysis/passes/appends -> embed
+vendor/golang.org/x/tools/go/analysis/passes/appends -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/appends -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/appends -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/appends -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/appends -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/appends -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/appends -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> bytes
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> go/build
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> log
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> regexp
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> strconv
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> strings
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/asmdecl -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/assign
+vendor/golang.org/x/tools/go/analysis/passes/assign -> embed
+vendor/golang.org/x/tools/go/analysis/passes/assign -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/assign -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/assign -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/assign -> reflect
+vendor/golang.org/x/tools/go/analysis/passes/assign -> strings
+vendor/golang.org/x/tools/go/analysis/passes/assign -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/assign -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/assign -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/assign -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/assign -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/assign -> vendor/golang.org/x/tools/internal/refactor
+vendor/golang.org/x/tools/go/analysis/passes/assign -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/atomic
+vendor/golang.org/x/tools/go/analysis/passes/atomic -> embed
+vendor/golang.org/x/tools/go/analysis/passes/atomic -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/atomic -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/atomic -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/atomic -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/atomic -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/atomic -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/atomic -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/atomic -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/atomic -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/bools
+vendor/golang.org/x/tools/go/analysis/passes/bools -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/bools -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/bools -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/bools -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/bools -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/bools -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/bools -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/bools -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/buildtag
+vendor/golang.org/x/tools/go/analysis/passes/buildtag -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/buildtag -> go/build/constraint
+vendor/golang.org/x/tools/go/analysis/passes/buildtag -> go/parser
+vendor/golang.org/x/tools/go/analysis/passes/buildtag -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/buildtag -> strings
+vendor/golang.org/x/tools/go/analysis/passes/buildtag -> unicode
+vendor/golang.org/x/tools/go/analysis/passes/buildtag -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/buildtag -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/cgocall
+vendor/golang.org/x/tools/go/analysis/passes/cgocall -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/cgocall -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/cgocall -> go/format
+vendor/golang.org/x/tools/go/analysis/passes/cgocall -> go/parser
+vendor/golang.org/x/tools/go/analysis/passes/cgocall -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/cgocall -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/cgocall -> log
+vendor/golang.org/x/tools/go/analysis/passes/cgocall -> os
+vendor/golang.org/x/tools/go/analysis/passes/cgocall -> strconv
+vendor/golang.org/x/tools/go/analysis/passes/cgocall -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/cgocall -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/composite
+vendor/golang.org/x/tools/go/analysis/passes/composite -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/composite -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/composite -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/composite -> slices
+vendor/golang.org/x/tools/go/analysis/passes/composite -> strings
+vendor/golang.org/x/tools/go/analysis/passes/composite -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/composite -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/composite -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/composite -> vendor/golang.org/x/tools/internal/typeparams
+vendor/golang.org/x/tools/go/analysis/passes/copylock
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> bytes
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> vendor/golang.org/x/tools/internal/typeparams
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/copylock -> vendor/golang.org/x/tools/internal/versions
+vendor/golang.org/x/tools/go/analysis/passes/ctrlflow
+vendor/golang.org/x/tools/go/analysis/passes/ctrlflow -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/ctrlflow -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/ctrlflow -> log
+vendor/golang.org/x/tools/go/analysis/passes/ctrlflow -> reflect
+vendor/golang.org/x/tools/go/analysis/passes/ctrlflow -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/ctrlflow -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/ctrlflow -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/ctrlflow -> vendor/golang.org/x/tools/go/cfg
+vendor/golang.org/x/tools/go/analysis/passes/ctrlflow -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/ctrlflow -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/defers
+vendor/golang.org/x/tools/go/analysis/passes/defers -> embed
+vendor/golang.org/x/tools/go/analysis/passes/defers -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/defers -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/defers -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/defers -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/defers -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/defers -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/defers -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/directive
+vendor/golang.org/x/tools/go/analysis/passes/directive -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/directive -> go/parser
+vendor/golang.org/x/tools/go/analysis/passes/directive -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/directive -> strings
+vendor/golang.org/x/tools/go/analysis/passes/directive -> unicode
+vendor/golang.org/x/tools/go/analysis/passes/directive -> unicode/utf8
+vendor/golang.org/x/tools/go/analysis/passes/directive -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/directive -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/errorsas
+vendor/golang.org/x/tools/go/analysis/passes/errorsas -> errors
+vendor/golang.org/x/tools/go/analysis/passes/errorsas -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/errorsas -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/errorsas -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/errorsas -> vendor/golang.org/x/tools/internal/analysis/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/errorsas -> vendor/golang.org/x/tools/internal/typesinternal/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/framepointer
+vendor/golang.org/x/tools/go/analysis/passes/framepointer -> go/build
+vendor/golang.org/x/tools/go/analysis/passes/framepointer -> regexp
+vendor/golang.org/x/tools/go/analysis/passes/framepointer -> strings
+vendor/golang.org/x/tools/go/analysis/passes/framepointer -> unicode
+vendor/golang.org/x/tools/go/analysis/passes/framepointer -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/framepointer -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/hostport
+vendor/golang.org/x/tools/go/analysis/passes/hostport -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/hostport -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/hostport -> go/constant
+vendor/golang.org/x/tools/go/analysis/passes/hostport -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/hostport -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/hostport -> strconv
+vendor/golang.org/x/tools/go/analysis/passes/hostport -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/hostport -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/hostport -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/hostport -> vendor/golang.org/x/tools/internal/analysis/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/hostport -> vendor/golang.org/x/tools/internal/typesinternal/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/httpresponse
+vendor/golang.org/x/tools/go/analysis/passes/httpresponse -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/httpresponse -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/httpresponse -> slices
+vendor/golang.org/x/tools/go/analysis/passes/httpresponse -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/httpresponse -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/httpresponse -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/httpresponse -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/ifaceassert
+vendor/golang.org/x/tools/go/analysis/passes/ifaceassert -> embed
+vendor/golang.org/x/tools/go/analysis/passes/ifaceassert -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/ifaceassert -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/ifaceassert -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/ifaceassert -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/ifaceassert -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/ifaceassert -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/ifaceassert -> vendor/golang.org/x/tools/internal/typeparams
+vendor/golang.org/x/tools/go/analysis/passes/inline
+vendor/golang.org/x/tools/go/analysis/passes/inline -> embed
+vendor/golang.org/x/tools/go/analysis/passes/inline -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/inline -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/inline -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/inline -> slices
+vendor/golang.org/x/tools/go/analysis/passes/inline -> strings
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/go/analysis/passes/internal/gofixdirective
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/go/ast/edge
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/internal/analysis/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/internal/moreiters
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/internal/packagepath
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/internal/refactor
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/internal/refactor/inline
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/inline -> vendor/golang.org/x/tools/internal/typesinternal/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/inspect -> reflect
+vendor/golang.org/x/tools/go/analysis/passes/inspect -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/inspect -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/internal/gofixdirective
+vendor/golang.org/x/tools/go/analysis/passes/internal/gofixdirective -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/internal/gofixdirective -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/internal/gofixdirective -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/internal/gofixdirective -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/internal/gofixdirective -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/internal/gofixdirective -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/loopclosure
+vendor/golang.org/x/tools/go/analysis/passes/loopclosure -> embed
+vendor/golang.org/x/tools/go/analysis/passes/loopclosure -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/loopclosure -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/loopclosure -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/loopclosure -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/loopclosure -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/loopclosure -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/loopclosure -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/loopclosure -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/loopclosure -> vendor/golang.org/x/tools/internal/versions
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel -> embed
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel -> vendor/golang.org/x/tools/go/analysis/passes/ctrlflow
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel -> vendor/golang.org/x/tools/go/cfg
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/lostcancel -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/modernize
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> bytes
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> cmp
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> embed
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> go/constant
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> go/format
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> go/parser
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> go/printer
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> iter
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> maps
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> math
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> reflect
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> regexp
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> slices
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> strconv
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> strings
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> sync
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> unicode
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> unicode/utf8
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/go/ast/edge
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/analysis/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/fmtstr
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/moreiters
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/packagepath
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/refactor
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/stdlib
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/typeparams
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/typesinternal/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/modernize -> vendor/golang.org/x/tools/internal/versions
+vendor/golang.org/x/tools/go/analysis/passes/nilfunc
+vendor/golang.org/x/tools/go/analysis/passes/nilfunc -> embed
+vendor/golang.org/x/tools/go/analysis/passes/nilfunc -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/nilfunc -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/nilfunc -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/nilfunc -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/nilfunc -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/nilfunc -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/nilfunc -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/nilfunc -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/printf
+vendor/golang.org/x/tools/go/analysis/passes/printf -> embed
+vendor/golang.org/x/tools/go/analysis/passes/printf -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/printf -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/printf -> go/constant
+vendor/golang.org/x/tools/go/analysis/passes/printf -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/printf -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/printf -> reflect
+vendor/golang.org/x/tools/go/analysis/passes/printf -> regexp
+vendor/golang.org/x/tools/go/analysis/passes/printf -> sort
+vendor/golang.org/x/tools/go/analysis/passes/printf -> strings
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/go/ast/edge
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/internal/fmtstr
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/internal/typeparams
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/internal/versions
+vendor/golang.org/x/tools/go/analysis/passes/printf -> vendor/golang.org/x/tools/refactor/satisfy
+vendor/golang.org/x/tools/go/analysis/passes/scannererr
+vendor/golang.org/x/tools/go/analysis/passes/scannererr -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/scannererr -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/scannererr -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/scannererr -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/scannererr -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/scannererr -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/scannererr -> vendor/golang.org/x/tools/go/ast/edge
+vendor/golang.org/x/tools/go/analysis/passes/scannererr -> vendor/golang.org/x/tools/internal/analysis/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/scannererr -> vendor/golang.org/x/tools/internal/moreiters
+vendor/golang.org/x/tools/go/analysis/passes/scannererr -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/scannererr -> vendor/golang.org/x/tools/internal/typesinternal/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/shift
+vendor/golang.org/x/tools/go/analysis/passes/shift -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/shift -> go/constant
+vendor/golang.org/x/tools/go/analysis/passes/shift -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/shift -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/shift -> math
+vendor/golang.org/x/tools/go/analysis/passes/shift -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/shift -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/shift -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/shift -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/shift -> vendor/golang.org/x/tools/internal/typeparams
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> bytes
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> embed
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> go/format
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> slices
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/slog
+vendor/golang.org/x/tools/go/analysis/passes/slog -> embed
+vendor/golang.org/x/tools/go/analysis/passes/slog -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/slog -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/slog -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/slog -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/slog -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/slog -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/slog -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/slog -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/slog -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/slog -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/slog -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr -> vendor/golang.org/x/tools/go/ast/edge
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr -> vendor/golang.org/x/tools/internal/analysis/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr -> vendor/golang.org/x/tools/internal/moreiters
+vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr -> vendor/golang.org/x/tools/internal/typesinternal/typeindex
+vendor/golang.org/x/tools/go/analysis/passes/stdmethods
+vendor/golang.org/x/tools/go/analysis/passes/stdmethods -> embed
+vendor/golang.org/x/tools/go/analysis/passes/stdmethods -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/stdmethods -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/stdmethods -> strings
+vendor/golang.org/x/tools/go/analysis/passes/stdmethods -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/stdmethods -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/stdmethods -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/stdmethods -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/stdversion
+vendor/golang.org/x/tools/go/analysis/passes/stdversion -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/stdversion -> go/build
+vendor/golang.org/x/tools/go/analysis/passes/stdversion -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/stdversion -> slices
+vendor/golang.org/x/tools/go/analysis/passes/stdversion -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/stdversion -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/stdversion -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/stdversion -> vendor/golang.org/x/tools/internal/stdlib
+vendor/golang.org/x/tools/go/analysis/passes/stdversion -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/stdversion -> vendor/golang.org/x/tools/internal/versions
+vendor/golang.org/x/tools/go/analysis/passes/stringintconv
+vendor/golang.org/x/tools/go/analysis/passes/stringintconv -> embed
+vendor/golang.org/x/tools/go/analysis/passes/stringintconv -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/stringintconv -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/stringintconv -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/stringintconv -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/stringintconv -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/stringintconv -> vendor/golang.org/x/tools/internal/analysis/intconv
+vendor/golang.org/x/tools/go/analysis/passes/structtag
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> errors
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> path/filepath
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> reflect
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> slices
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> strconv
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> strings
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/structtag -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> embed
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> fmt
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> slices
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/tests
+vendor/golang.org/x/tools/go/analysis/passes/tests -> embed
+vendor/golang.org/x/tools/go/analysis/passes/tests -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/tests -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/tests -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/tests -> regexp
+vendor/golang.org/x/tools/go/analysis/passes/tests -> strings
+vendor/golang.org/x/tools/go/analysis/passes/tests -> unicode
+vendor/golang.org/x/tools/go/analysis/passes/tests -> unicode/utf8
+vendor/golang.org/x/tools/go/analysis/passes/tests -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/tests -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/tests -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/tests -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/timeformat
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> embed
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> go/constant
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> strings
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/timeformat -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/unmarshal
+vendor/golang.org/x/tools/go/analysis/passes/unmarshal -> embed
+vendor/golang.org/x/tools/go/analysis/passes/unmarshal -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/unmarshal -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/unmarshal -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/unmarshal -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/unmarshal -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/unmarshal -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/unmarshal -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/unmarshal -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/unreachable
+vendor/golang.org/x/tools/go/analysis/passes/unreachable -> embed
+vendor/golang.org/x/tools/go/analysis/passes/unreachable -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/unreachable -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/unreachable -> log
+vendor/golang.org/x/tools/go/analysis/passes/unreachable -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/unreachable -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/unreachable -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/unreachable -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/unreachable -> vendor/golang.org/x/tools/internal/refactor
+vendor/golang.org/x/tools/go/analysis/passes/unsafeptr
+vendor/golang.org/x/tools/go/analysis/passes/unsafeptr -> embed
+vendor/golang.org/x/tools/go/analysis/passes/unsafeptr -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/unsafeptr -> go/token
+vendor/golang.org/x/tools/go/analysis/passes/unsafeptr -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/unsafeptr -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/unsafeptr -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/unsafeptr -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/unsafeptr -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/unsafeptr -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> embed
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> go/types
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> sort
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> strings
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/go/analysis/passes/unusedresult -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/passes/waitgroup
+vendor/golang.org/x/tools/go/analysis/passes/waitgroup -> embed
+vendor/golang.org/x/tools/go/analysis/passes/waitgroup -> go/ast
+vendor/golang.org/x/tools/go/analysis/passes/waitgroup -> reflect
+vendor/golang.org/x/tools/go/analysis/passes/waitgroup -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/passes/waitgroup -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/go/analysis/passes/waitgroup -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/analysis/passes/waitgroup -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/analysis/passes/waitgroup -> vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/go/analysis/passes/waitgroup -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/go/analysis/suite/fix
+vendor/golang.org/x/tools/go/analysis/suite/fix -> slices
+vendor/golang.org/x/tools/go/analysis/suite/fix -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/suite/fix -> vendor/golang.org/x/tools/go/analysis/passes/buildtag
+vendor/golang.org/x/tools/go/analysis/suite/fix -> vendor/golang.org/x/tools/go/analysis/passes/hostport
+vendor/golang.org/x/tools/go/analysis/suite/fix -> vendor/golang.org/x/tools/go/analysis/passes/inline
+vendor/golang.org/x/tools/go/analysis/suite/fix -> vendor/golang.org/x/tools/go/analysis/passes/modernize
+vendor/golang.org/x/tools/go/analysis/suite/fix -> vendor/golang.org/x/tools/go/analysis/passes/stringintconv
+vendor/golang.org/x/tools/go/analysis/suite/vet
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/appends
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/asmdecl
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/assign
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/atomic
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/bools
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/buildtag
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/cgocall
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/composite
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/copylock
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/defers
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/directive
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/errorsas
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/framepointer
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/hostport
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/httpresponse
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/ifaceassert
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/loopclosure
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/lostcancel
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/nilfunc
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/printf
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/scannererr
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/shift
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/sigchanyzer
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/slog
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/sqlrowserr
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/stdmethods
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/stdversion
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/stringintconv
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/structtag
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/testinggoroutine
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/tests
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/timeformat
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/unmarshal
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/unreachable
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/unsafeptr
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/unusedresult
+vendor/golang.org/x/tools/go/analysis/suite/vet -> vendor/golang.org/x/tools/go/analysis/passes/waitgroup
+vendor/golang.org/x/tools/go/analysis/unitchecker
+vendor/golang.org/x/tools/go/analysis/unitchecker -> archive/zip
+vendor/golang.org/x/tools/go/analysis/unitchecker -> encoding/binary
+vendor/golang.org/x/tools/go/analysis/unitchecker -> encoding/gob
+vendor/golang.org/x/tools/go/analysis/unitchecker -> encoding/json
+vendor/golang.org/x/tools/go/analysis/unitchecker -> flag
+vendor/golang.org/x/tools/go/analysis/unitchecker -> fmt
+vendor/golang.org/x/tools/go/analysis/unitchecker -> go/ast
+vendor/golang.org/x/tools/go/analysis/unitchecker -> go/build
+vendor/golang.org/x/tools/go/analysis/unitchecker -> go/parser
+vendor/golang.org/x/tools/go/analysis/unitchecker -> go/scanner
+vendor/golang.org/x/tools/go/analysis/unitchecker -> go/token
+vendor/golang.org/x/tools/go/analysis/unitchecker -> go/types
+vendor/golang.org/x/tools/go/analysis/unitchecker -> log
+vendor/golang.org/x/tools/go/analysis/unitchecker -> os
+vendor/golang.org/x/tools/go/analysis/unitchecker -> path/filepath
+vendor/golang.org/x/tools/go/analysis/unitchecker -> reflect
+vendor/golang.org/x/tools/go/analysis/unitchecker -> sort
+vendor/golang.org/x/tools/go/analysis/unitchecker -> strings
+vendor/golang.org/x/tools/go/analysis/unitchecker -> sync
+vendor/golang.org/x/tools/go/analysis/unitchecker -> time
+vendor/golang.org/x/tools/go/analysis/unitchecker -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/go/analysis/unitchecker -> vendor/golang.org/x/tools/go/analysis/internal/analysisflags
+vendor/golang.org/x/tools/go/analysis/unitchecker -> vendor/golang.org/x/tools/internal/analysis/driverutil
+vendor/golang.org/x/tools/go/analysis/unitchecker -> vendor/golang.org/x/tools/internal/exportdata
+vendor/golang.org/x/tools/go/analysis/unitchecker -> vendor/golang.org/x/tools/internal/facts
+vendor/golang.org/x/tools/go/ast/astutil
+vendor/golang.org/x/tools/go/ast/astutil -> fmt
+vendor/golang.org/x/tools/go/ast/astutil -> go/ast
+vendor/golang.org/x/tools/go/ast/astutil -> go/token
+vendor/golang.org/x/tools/go/ast/astutil -> reflect
+vendor/golang.org/x/tools/go/ast/astutil -> slices
+vendor/golang.org/x/tools/go/ast/astutil -> sort
+vendor/golang.org/x/tools/go/ast/astutil -> strconv
+vendor/golang.org/x/tools/go/ast/astutil -> strings
+vendor/golang.org/x/tools/go/ast/edge
+vendor/golang.org/x/tools/go/ast/edge -> fmt
+vendor/golang.org/x/tools/go/ast/edge -> go/ast
+vendor/golang.org/x/tools/go/ast/edge -> reflect
+vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/go/ast/inspector -> fmt
+vendor/golang.org/x/tools/go/ast/inspector -> go/ast
+vendor/golang.org/x/tools/go/ast/inspector -> go/token
+vendor/golang.org/x/tools/go/ast/inspector -> iter
+vendor/golang.org/x/tools/go/ast/inspector -> math
+vendor/golang.org/x/tools/go/ast/inspector -> reflect
+vendor/golang.org/x/tools/go/ast/inspector -> strings
+vendor/golang.org/x/tools/go/ast/inspector -> vendor/golang.org/x/tools/go/ast/edge
+vendor/golang.org/x/tools/go/cfg
+vendor/golang.org/x/tools/go/cfg -> bytes
+vendor/golang.org/x/tools/go/cfg -> fmt
+vendor/golang.org/x/tools/go/cfg -> go/ast
+vendor/golang.org/x/tools/go/cfg -> go/format
+vendor/golang.org/x/tools/go/cfg -> go/token
+vendor/golang.org/x/tools/go/types/objectpath
+vendor/golang.org/x/tools/go/types/objectpath -> encoding/binary
+vendor/golang.org/x/tools/go/types/objectpath -> fmt
+vendor/golang.org/x/tools/go/types/objectpath -> go/types
+vendor/golang.org/x/tools/go/types/objectpath -> slices
+vendor/golang.org/x/tools/go/types/objectpath -> strconv
+vendor/golang.org/x/tools/go/types/objectpath -> strings
+vendor/golang.org/x/tools/go/types/objectpath -> sync
+vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/go/types/typeutil -> bytes
+vendor/golang.org/x/tools/go/types/typeutil -> fmt
+vendor/golang.org/x/tools/go/types/typeutil -> go/ast
+vendor/golang.org/x/tools/go/types/typeutil -> go/types
+vendor/golang.org/x/tools/go/types/typeutil -> hash/maphash
+vendor/golang.org/x/tools/go/types/typeutil -> sync
+vendor/golang.org/x/tools/go/types/typeutil -> vendor/golang.org/x/tools/internal/typeparams
+vendor/golang.org/x/tools/go/types/typeutil -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/internal/analysis/analyzerutil
+vendor/golang.org/x/tools/internal/analysis/analyzerutil -> fmt
+vendor/golang.org/x/tools/internal/analysis/analyzerutil -> go/ast
+vendor/golang.org/x/tools/internal/analysis/analyzerutil -> go/parser
+vendor/golang.org/x/tools/internal/analysis/analyzerutil -> go/token
+vendor/golang.org/x/tools/internal/analysis/analyzerutil -> os
+vendor/golang.org/x/tools/internal/analysis/analyzerutil -> strings
+vendor/golang.org/x/tools/internal/analysis/analyzerutil -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/internal/analysis/analyzerutil -> vendor/golang.org/x/tools/internal/packagepath
+vendor/golang.org/x/tools/internal/analysis/analyzerutil -> vendor/golang.org/x/tools/internal/stdlib
+vendor/golang.org/x/tools/internal/analysis/analyzerutil -> vendor/golang.org/x/tools/internal/versions
+vendor/golang.org/x/tools/internal/analysis/driverutil
+vendor/golang.org/x/tools/internal/analysis/driverutil -> bytes
+vendor/golang.org/x/tools/internal/analysis/driverutil -> cmp
+vendor/golang.org/x/tools/internal/analysis/driverutil -> encoding/json
+vendor/golang.org/x/tools/internal/analysis/driverutil -> fmt
+vendor/golang.org/x/tools/internal/analysis/driverutil -> go/ast
+vendor/golang.org/x/tools/internal/analysis/driverutil -> go/parser
+vendor/golang.org/x/tools/internal/analysis/driverutil -> go/printer
+vendor/golang.org/x/tools/internal/analysis/driverutil -> go/token
+vendor/golang.org/x/tools/internal/analysis/driverutil -> go/types
+vendor/golang.org/x/tools/internal/analysis/driverutil -> io
+vendor/golang.org/x/tools/internal/analysis/driverutil -> log
+vendor/golang.org/x/tools/internal/analysis/driverutil -> maps
+vendor/golang.org/x/tools/internal/analysis/driverutil -> net/url
+vendor/golang.org/x/tools/internal/analysis/driverutil -> os
+vendor/golang.org/x/tools/internal/analysis/driverutil -> slices
+vendor/golang.org/x/tools/internal/analysis/driverutil -> sort
+vendor/golang.org/x/tools/internal/analysis/driverutil -> strconv
+vendor/golang.org/x/tools/internal/analysis/driverutil -> strings
+vendor/golang.org/x/tools/internal/analysis/driverutil -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/internal/analysis/driverutil -> vendor/golang.org/x/tools/go/ast/astutil
+vendor/golang.org/x/tools/internal/analysis/driverutil -> vendor/golang.org/x/tools/internal/astutil/free
+vendor/golang.org/x/tools/internal/analysis/driverutil -> vendor/golang.org/x/tools/internal/diff
+vendor/golang.org/x/tools/internal/analysis/intconv
+vendor/golang.org/x/tools/internal/analysis/intconv -> fmt
+vendor/golang.org/x/tools/internal/analysis/intconv -> go/ast
+vendor/golang.org/x/tools/internal/analysis/intconv -> go/constant
+vendor/golang.org/x/tools/internal/analysis/intconv -> go/token
+vendor/golang.org/x/tools/internal/analysis/intconv -> go/types
+vendor/golang.org/x/tools/internal/analysis/intconv -> math
+vendor/golang.org/x/tools/internal/analysis/intconv -> strings
+vendor/golang.org/x/tools/internal/analysis/intconv -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/internal/analysis/intconv -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/internal/analysis/intconv -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/internal/analysis/intconv -> vendor/golang.org/x/tools/internal/refactor
+vendor/golang.org/x/tools/internal/analysis/intconv -> vendor/golang.org/x/tools/internal/typeparams
+vendor/golang.org/x/tools/internal/analysis/intconv -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/internal/analysis/typeindex
+vendor/golang.org/x/tools/internal/analysis/typeindex -> reflect
+vendor/golang.org/x/tools/internal/analysis/typeindex -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/internal/analysis/typeindex -> vendor/golang.org/x/tools/go/analysis/passes/inspect
+vendor/golang.org/x/tools/internal/analysis/typeindex -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/internal/analysis/typeindex -> vendor/golang.org/x/tools/internal/typesinternal/typeindex
+vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/internal/astutil -> bytes
+vendor/golang.org/x/tools/internal/astutil -> fmt
+vendor/golang.org/x/tools/internal/astutil -> go/ast
+vendor/golang.org/x/tools/internal/astutil -> go/printer
+vendor/golang.org/x/tools/internal/astutil -> go/scanner
+vendor/golang.org/x/tools/internal/astutil -> go/token
+vendor/golang.org/x/tools/internal/astutil -> iter
+vendor/golang.org/x/tools/internal/astutil -> reflect
+vendor/golang.org/x/tools/internal/astutil -> sort
+vendor/golang.org/x/tools/internal/astutil -> strconv
+vendor/golang.org/x/tools/internal/astutil -> strings
+vendor/golang.org/x/tools/internal/astutil -> unicode/utf8
+vendor/golang.org/x/tools/internal/astutil -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/internal/astutil -> vendor/golang.org/x/tools/internal/cursorutil
+vendor/golang.org/x/tools/internal/astutil/free
+vendor/golang.org/x/tools/internal/astutil/free -> go/ast
+vendor/golang.org/x/tools/internal/astutil/free -> go/token
+vendor/golang.org/x/tools/internal/cursorutil
+vendor/golang.org/x/tools/internal/cursorutil -> go/ast
+vendor/golang.org/x/tools/internal/cursorutil -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/internal/diff
+vendor/golang.org/x/tools/internal/diff -> bytes
+vendor/golang.org/x/tools/internal/diff -> fmt
+vendor/golang.org/x/tools/internal/diff -> log
+vendor/golang.org/x/tools/internal/diff -> regexp
+vendor/golang.org/x/tools/internal/diff -> slices
+vendor/golang.org/x/tools/internal/diff -> sort
+vendor/golang.org/x/tools/internal/diff -> strconv
+vendor/golang.org/x/tools/internal/diff -> strings
+vendor/golang.org/x/tools/internal/diff -> unicode/utf8
+vendor/golang.org/x/tools/internal/diff -> vendor/golang.org/x/tools/internal/diff/lcs
+vendor/golang.org/x/tools/internal/diff/lcs
+vendor/golang.org/x/tools/internal/diff/lcs -> fmt
+vendor/golang.org/x/tools/internal/diff/lcs -> log
+vendor/golang.org/x/tools/internal/diff/lcs -> sort
+vendor/golang.org/x/tools/internal/exportdata
+vendor/golang.org/x/tools/internal/exportdata -> bytes
+vendor/golang.org/x/tools/internal/exportdata -> encoding/binary
+vendor/golang.org/x/tools/internal/exportdata -> fmt
+vendor/golang.org/x/tools/internal/exportdata -> go/constant
+vendor/golang.org/x/tools/internal/exportdata -> go/token
+vendor/golang.org/x/tools/internal/exportdata -> go/types
+vendor/golang.org/x/tools/internal/exportdata -> io
+vendor/golang.org/x/tools/internal/exportdata -> iter
+vendor/golang.org/x/tools/internal/exportdata -> math
+vendor/golang.org/x/tools/internal/exportdata -> math/big
+vendor/golang.org/x/tools/internal/exportdata -> reflect
+vendor/golang.org/x/tools/internal/exportdata -> slices
+vendor/golang.org/x/tools/internal/exportdata -> sort
+vendor/golang.org/x/tools/internal/exportdata -> strconv
+vendor/golang.org/x/tools/internal/exportdata -> strings
+vendor/golang.org/x/tools/internal/exportdata -> sync
+vendor/golang.org/x/tools/internal/facts
+vendor/golang.org/x/tools/internal/facts -> bytes
+vendor/golang.org/x/tools/internal/facts -> encoding/gob
+vendor/golang.org/x/tools/internal/facts -> fmt
+vendor/golang.org/x/tools/internal/facts -> go/types
+vendor/golang.org/x/tools/internal/facts -> io
+vendor/golang.org/x/tools/internal/facts -> log
+vendor/golang.org/x/tools/internal/facts -> reflect
+vendor/golang.org/x/tools/internal/facts -> sort
+vendor/golang.org/x/tools/internal/facts -> sync
+vendor/golang.org/x/tools/internal/facts -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/internal/facts -> vendor/golang.org/x/tools/go/types/objectpath
+vendor/golang.org/x/tools/internal/fmtstr
+vendor/golang.org/x/tools/internal/fmtstr -> fmt
+vendor/golang.org/x/tools/internal/fmtstr -> strconv
+vendor/golang.org/x/tools/internal/fmtstr -> strings
+vendor/golang.org/x/tools/internal/fmtstr -> unicode/utf8
+vendor/golang.org/x/tools/internal/moreiters
+vendor/golang.org/x/tools/internal/moreiters -> iter
+vendor/golang.org/x/tools/internal/moremaps
+vendor/golang.org/x/tools/internal/moremaps -> cmp
+vendor/golang.org/x/tools/internal/moremaps -> iter
+vendor/golang.org/x/tools/internal/moremaps -> maps
+vendor/golang.org/x/tools/internal/moremaps -> slices
+vendor/golang.org/x/tools/internal/packagepath
+vendor/golang.org/x/tools/internal/packagepath -> path
+vendor/golang.org/x/tools/internal/packagepath -> strings
+vendor/golang.org/x/tools/internal/refactor
+vendor/golang.org/x/tools/internal/refactor -> fmt
+vendor/golang.org/x/tools/internal/refactor -> go/ast
+vendor/golang.org/x/tools/internal/refactor -> go/token
+vendor/golang.org/x/tools/internal/refactor -> go/types
+vendor/golang.org/x/tools/internal/refactor -> path
+vendor/golang.org/x/tools/internal/refactor -> slices
+vendor/golang.org/x/tools/internal/refactor -> strconv
+vendor/golang.org/x/tools/internal/refactor -> vendor/golang.org/x/tools/go/analysis
+vendor/golang.org/x/tools/internal/refactor -> vendor/golang.org/x/tools/go/ast/edge
+vendor/golang.org/x/tools/internal/refactor -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/internal/refactor -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/internal/refactor -> vendor/golang.org/x/tools/internal/packagepath
+vendor/golang.org/x/tools/internal/refactor -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/internal/refactor -> vendor/golang.org/x/tools/internal/typesinternal/typeindex
+vendor/golang.org/x/tools/internal/refactor/inline
+vendor/golang.org/x/tools/internal/refactor/inline -> bytes
+vendor/golang.org/x/tools/internal/refactor/inline -> cmp
+vendor/golang.org/x/tools/internal/refactor/inline -> encoding/gob
+vendor/golang.org/x/tools/internal/refactor/inline -> fmt
+vendor/golang.org/x/tools/internal/refactor/inline -> go/ast
+vendor/golang.org/x/tools/internal/refactor/inline -> go/constant
+vendor/golang.org/x/tools/internal/refactor/inline -> go/format
+vendor/golang.org/x/tools/internal/refactor/inline -> go/parser
+vendor/golang.org/x/tools/internal/refactor/inline -> go/token
+vendor/golang.org/x/tools/internal/refactor/inline -> go/types
+vendor/golang.org/x/tools/internal/refactor/inline -> maps
+vendor/golang.org/x/tools/internal/refactor/inline -> path
+vendor/golang.org/x/tools/internal/refactor/inline -> reflect
+vendor/golang.org/x/tools/internal/refactor/inline -> slices
+vendor/golang.org/x/tools/internal/refactor/inline -> strconv
+vendor/golang.org/x/tools/internal/refactor/inline -> strings
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/go/ast/edge
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/internal/astutil
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/internal/astutil/free
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/internal/cursorutil
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/internal/moremaps
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/internal/packagepath
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/internal/refactor
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/internal/typeparams
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/internal/refactor/inline -> vendor/golang.org/x/tools/internal/versions
+vendor/golang.org/x/tools/internal/stdlib
+vendor/golang.org/x/tools/internal/stdlib -> encoding/binary
+vendor/golang.org/x/tools/internal/stdlib -> fmt
+vendor/golang.org/x/tools/internal/stdlib -> iter
+vendor/golang.org/x/tools/internal/stdlib -> slices
+vendor/golang.org/x/tools/internal/stdlib -> strings
+vendor/golang.org/x/tools/internal/typeparams
+vendor/golang.org/x/tools/internal/typeparams -> fmt
+vendor/golang.org/x/tools/internal/typeparams -> go/types
+vendor/golang.org/x/tools/internal/typeparams -> iter
+vendor/golang.org/x/tools/internal/typeparams -> os
+vendor/golang.org/x/tools/internal/typeparams -> strings
+vendor/golang.org/x/tools/internal/typeparams -> unsafe
+vendor/golang.org/x/tools/internal/typeparams -> vendor/golang.org/x/tools/internal/moreiters
+vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/internal/typesinternal -> fmt
+vendor/golang.org/x/tools/internal/typesinternal -> go/ast
+vendor/golang.org/x/tools/internal/typesinternal -> go/token
+vendor/golang.org/x/tools/internal/typesinternal -> go/types
+vendor/golang.org/x/tools/internal/typesinternal -> iter
+vendor/golang.org/x/tools/internal/typesinternal -> reflect
+vendor/golang.org/x/tools/internal/typesinternal -> slices
+vendor/golang.org/x/tools/internal/typesinternal -> strconv
+vendor/golang.org/x/tools/internal/typesinternal -> strings
+vendor/golang.org/x/tools/internal/typesinternal -> vendor/golang.org/x/tools/go/ast/edge
+vendor/golang.org/x/tools/internal/typesinternal -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/internal/typesinternal -> vendor/golang.org/x/tools/internal/stdlib
+vendor/golang.org/x/tools/internal/typesinternal -> vendor/golang.org/x/tools/internal/typeparams
+vendor/golang.org/x/tools/internal/typesinternal -> vendor/golang.org/x/tools/internal/versions
+vendor/golang.org/x/tools/internal/typesinternal/typeindex
+vendor/golang.org/x/tools/internal/typesinternal/typeindex -> encoding/binary
+vendor/golang.org/x/tools/internal/typesinternal/typeindex -> go/ast
+vendor/golang.org/x/tools/internal/typesinternal/typeindex -> go/types
+vendor/golang.org/x/tools/internal/typesinternal/typeindex -> iter
+vendor/golang.org/x/tools/internal/typesinternal/typeindex -> vendor/golang.org/x/tools/go/ast/edge
+vendor/golang.org/x/tools/internal/typesinternal/typeindex -> vendor/golang.org/x/tools/go/ast/inspector
+vendor/golang.org/x/tools/internal/typesinternal/typeindex -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/internal/typesinternal/typeindex -> vendor/golang.org/x/tools/internal/typesinternal
+vendor/golang.org/x/tools/internal/versions
+vendor/golang.org/x/tools/internal/versions -> go/ast
+vendor/golang.org/x/tools/internal/versions -> go/types
+vendor/golang.org/x/tools/internal/versions -> strings
+vendor/golang.org/x/tools/refactor/satisfy
+vendor/golang.org/x/tools/refactor/satisfy -> fmt
+vendor/golang.org/x/tools/refactor/satisfy -> go/ast
+vendor/golang.org/x/tools/refactor/satisfy -> go/token
+vendor/golang.org/x/tools/refactor/satisfy -> go/types
+vendor/golang.org/x/tools/refactor/satisfy -> vendor/golang.org/x/tools/go/types/typeutil
+vendor/golang.org/x/tools/refactor/satisfy -> vendor/golang.org/x/tools/internal/typeparams
+weak
+weak -> internal/abi
+weak -> runtime
+weak -> unsafe
