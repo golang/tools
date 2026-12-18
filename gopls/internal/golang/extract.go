@@ -1593,6 +1593,11 @@ func varOverridden(info *types.Info, firstUse *ast.Ident, obj types.Object, isFr
 		if !isFree && assignment.Tok == token.ASSIGN {
 			return false
 		}
+		// A compound assignment such as x += y reads the variable before
+		// writing it, so it does not override the value from the selection.
+		if assignment.Tok != token.ASSIGN && assignment.Tok != token.DEFINE {
+			return false
+		}
 		for _, assigned := range assignment.Lhs {
 			ident, ok := assigned.(*ast.Ident)
 			// Check if we found the first use of the identifier.

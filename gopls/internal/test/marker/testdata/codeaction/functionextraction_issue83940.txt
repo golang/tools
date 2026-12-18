@@ -1,0 +1,53 @@
+This test verifies the fix for golang/go#83940: function extraction treated
+a compound assignment (such as +=) after the selection as overwriting a
+variable, so the variable was not returned from the extracted function.
+
+-- flags --
+-ignore_extra_diags
+
+-- go.mod --
+module mod.test/extract
+
+go 1.18
+
+-- a.go --
+package a
+
+func counter(start int) func(int) int {
+	total := start //@codeaction("total", "refactor.extract.function", end=aend, edit=a), loc(aend, "start")
+	return func(delta int) int {
+		total += delta
+		return total
+	}
+}
+
+-- b.go --
+package a
+
+func double(start int) int {
+	total := start
+	total = total * 2 //@codeaction("total", "refactor.extract.function", end=bend, edit=b), loc(bend, "2")
+	total -= 1
+	return total
+}
+
+-- @a/a.go --
+@@ -4 +4 @@
+-	total := start //@codeaction("total", "refactor.extract.function", end=aend, edit=a), loc(aend, "start")
++	total := newFunction(start) //@codeaction("total", "refactor.extract.function", end=aend, edit=a), loc(aend, "start")
+@@ -11 +11,5 @@
++func newFunction(start int) int {
++	total := start
++	return total
++}
++
+-- @b/b.go --
+@@ -5 +5 @@
+-	total = total * 2 //@codeaction("total", "refactor.extract.function", end=bend, edit=b), loc(bend, "2")
++	total = newFunction(total) //@codeaction("total", "refactor.extract.function", end=bend, edit=b), loc(bend, "2")
+@@ -10 +10,5 @@
++func newFunction(total int) int {
++	total = total * 2
++	return total
++}
++
