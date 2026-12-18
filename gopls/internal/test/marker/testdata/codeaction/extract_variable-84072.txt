@@ -1,0 +1,27 @@
+A generic function can be extracted only with its type arguments (golang/go#84072).
+
+-- flags --
+-ignore_extra_diags
+
+-- a.go --
+package p
+
+import "slices"
+
+func identity[T any](x T) T { return x }
+func pair[A, B any](a A, b B) {}
+
+func _() {
+	_ = identity[int](1) //@codeaction("identity", "refactor.extract.variable", err=re"found 0 CodeActions")
+	pair[int, string](1, "") //@codeaction("pair", "refactor.extract.variable", err=re"found 0 CodeActions")
+	pair[int](1, "") //@codeaction("pair[int]", "refactor.extract.variable", err=re"found 0 CodeActions")
+	_ = slices.Clone([]int{1}) //@codeaction("slices.Clone", "refactor.extract.variable", err=re"found 0 CodeActions")
+	_ = identity(1) //@codeaction("identity", "refactor.extract.variable", err=re"found 0 CodeActions")
+	_ = identity[int](2) //@codeaction("identity[int]", "refactor.extract.variable", edit=full)
+}
+
+-- @full/a.go --
+@@ -14 +14,2 @@
+-	_ = identity[int](2) //@codeaction("identity[int]", "refactor.extract.variable", edit=full)
++	newVar := identity[int]
++	_ = newVar(2) //@codeaction("identity[int]", "refactor.extract.variable", edit=full)
