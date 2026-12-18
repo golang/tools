@@ -619,7 +619,9 @@ func (tv *tokenVisitor) appendObjectModifiers(mods []semtok.Modifier, obj types.
 		switch obj.Kind() {
 		case types.PackageVar:
 			mods = append(mods, semtok.ModStatic)
-		case types.RecvVar, types.ParamVar:
+		case types.RecvVar:
+			return semtok.TokParameter, append(mods, semtok.ModReceiver)
+		case types.ParamVar:
 			return semtok.TokParameter, mods
 		case types.FieldVar:
 			return semtok.TokProperty, mods
