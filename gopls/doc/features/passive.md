@@ -249,6 +249,7 @@ Gopls also reports the following standard modifiers:
 - `"defaultLibrary"`: predeclared symbols
 - `"definition"`: the declaring identifier of a symbol
 - `"readonly"`: for constants
+- `"static"`: for package-level variables and constants
 
 plus these non-standard modifiers each representing the top-level
 constructor of each symbols's type:

@@ -252,7 +252,7 @@ const bad = `
 		{Token: "empty line", TokenType: "comment"},
 		{Token: "*/", TokenType: "comment"},
 		{Token: "const", TokenType: "keyword"},
-		{Token: "bad", TokenType: "variable", Mod: "definition readonly"},
+		{Token: "bad", TokenType: "variable", Mod: "definition readonly static"},
 		{Token: "`foo", TokenType: "string"},
 		// --- Note the zero length line does not show up
 		{Token: "\tbar`", TokenType: "string"},
