@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -22,6 +23,8 @@ var (
 	sdecls = make(sortedMap[string])
 	scases = make(sortedMap[string])
 	sfuncs = make(sortedMap[string])
+	// tsmethods.go has 1 section
+	smethods = make(sortedMap[string])
 	// tsprotocol.go has 2 sections
 	types  = make(sortedMap[string])
 	consts = make(sortedMap[string])
@@ -34,6 +37,7 @@ func generateOutput(model *Model) {
 		genDecl(model, r.Method, r.Params, r.Result, r.Direction, r.Line == 0)
 		genCase(model, r.Method, r.Params, r.Result, r.Direction)
 		genFunc(model, r.Method, r.Params, r.Result, r.Direction, false)
+		genMethod(model, r.Method, r.Params, r.Direction, false, r.Documentation, r.Line == 0)
 	}
 	for _, n := range model.Notifications {
 		if n.Method == "$/cancelRequest" {
@@ -42,6 +46,7 @@ func generateOutput(model *Model) {
 		genDecl(model, n.Method, n.Params, nil, n.Direction, n.Line == 0)
 		genCase(model, n.Method, n.Params, nil, n.Direction)
 		genFunc(model, n.Method, n.Params, nil, n.Direction, true)
+		genMethod(model, n.Method, n.Params, n.Direction, true, n.Documentation, n.Line == 0)
 	}
 	genStructs(model)
 	genAliases(model)
@@ -85,8 +90,7 @@ func genDecl(model *Model, method string, param, result *Type, dir string, exper
 		if experiment {
 			sb.WriteString("\t// Note: This is a non-standard protocol extension.\n")
 		} else {
-			fragment := strings.ReplaceAll(strings.TrimPrefix(method, "$/"), "/", "_")
-			fmt.Fprintf(&sb, "\t%s", lspLink(model, fragment))
+			fmt.Fprintf(&sb, "\t%s", lspLink(model, methodFragment(method)))
 		}
 
 		fmt.Fprintf(&sb, "\t%s(context.Context%s) %s\n", fname, p, ret)
@@ -258,6 +262,128 @@ func genFunc(_ *Model, method string, param, result *Type, dir string, isnotify 
 	}
 }
 
+func genMethod(model *Model, method string, param *Type, dir string, isnotify bool, doc string, experiment bool) {
+	switch dir {
+	case "clientToServer", "both":
+	case "serverToClient":
+		return
+	default:
+		log.Fatalf("impossible direction %q", dir)
+	}
+
+	fname := methodName(method)
+	paramsExpr := "nil"
+	if notNil(param) {
+		nm := goplsName(param)
+		paramsExpr = fmt.Sprintf("reflect.TypeFor[%s]()", nm)
+	}
+
+	var short string
+	if override, ok := methodShortDocs[method]; ok {
+		usedMethodShortDocs.Insert(method)
+		short = override
+	} else {
+		short = shortDoc(doc)
+		if short == "" {
+			if comment, ok := prependMethodDocComments[fname]; ok {
+				short = shortDoc(commentToDoc(comment))
+			}
+		}
+	}
+	if short == "" {
+		log.Fatalf("no short doc for method %q; add an entry to methodShortDocs in tables.go", method)
+	}
+
+	specDoc := ""
+	if !experiment {
+		specDoc = lspURL(model, methodFragment(method))
+	}
+
+	smethods[method] = fmt.Sprintf(
+		"\t{\n\t\tMethod: %q,\n\t\tName: %q,\n\t\tParams: %s,\n\t\tNotification: %t,\n\t\tShort: %q,\n\t\tDoc: %q,\n\t},\n",
+		method, fname, paramsExpr, isnotify, short, specDoc,
+	)
+}
+
+func methodFragment(method string) string {
+	return strings.ReplaceAll(strings.TrimPrefix(method, "$/"), "/", "_")
+}
+
+// commentToDoc strips Go "//" comment prefixes from a doc comment block.
+func commentToDoc(comment string) string {
+	var lines []string
+	for line := range strings.Lines(comment) {
+		line = strings.TrimSpace(line)
+		line = strings.TrimPrefix(line, "//")
+		lines = append(lines, strings.TrimSpace(line))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// shortDoc extracts the first sentence from an LSP/JSDoc documentation string.
+func shortDoc(doc string) string {
+	if doc == "" {
+		return ""
+	}
+	doc = unwrapJSDocLinks(doc)
+
+	var para []string
+	for line := range strings.Lines(doc) {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "@") {
+			if len(para) > 0 {
+				break
+			}
+			continue
+		}
+		para = append(para, trimmed)
+	}
+	if len(para) == 0 {
+		return ""
+	}
+
+	text := strings.Join(strings.Fields(strings.Join(para, " ")), " ")
+	text = strings.ReplaceAll(text, "`", "")
+	for i := 0; i < len(text); i++ {
+		if (text[i] == '.' || text[i] == '!' || text[i] == '?') && (i+1 == len(text) || text[i+1] == ' ') {
+			if text[i] == '.' && (strings.HasSuffix(text[:i+1], "e.g.") || strings.HasSuffix(text[:i+1], "i.e.")) {
+				continue
+			}
+			return text[:i+1]
+		}
+	}
+	if !strings.HasSuffix(text, ".") && !strings.HasSuffix(text, "!") && !strings.HasSuffix(text, "?") {
+		text += "."
+	}
+	return text
+}
+
+// unwrapJSDocLinks replaces {@link target}, {@link target label}, and
+// {@linkcode target} with the label (or target if no label is present).
+func unwrapJSDocLinks(s string) string {
+	for {
+		start := strings.Index(s, "{@link")
+		if start < 0 {
+			return s
+		}
+		endRel := strings.IndexByte(s[start:], '}')
+		if endRel < 0 {
+			return s
+		}
+		inner := s[start+len("{@link") : start+endRel]
+		// Advance past tag suffix ("", "code", "plain") to first whitespace.
+		if sp := strings.IndexFunc(inner, unicode.IsSpace); sp >= 0 {
+			inner = strings.TrimSpace(inner[sp:])
+			if labelSp := strings.IndexFunc(inner, unicode.IsSpace); labelSp >= 0 {
+				inner = strings.TrimSpace(inner[labelSp:])
+			}
+		} else {
+			inner = ""
+		}
+		s = s[:start] + inner + s[start+endRel+1:]
+	}
+}
+
 func genStructs(model *Model) {
 	structures := make(map[string]*Structure) // for expanding Extends
 	for _, s := range model.Structures {
@@ -317,12 +443,16 @@ func camelCase(TitleCased string) string {
 	return strings.ToLower(TitleCased[:1]) + TitleCased[1:]
 }
 
-func lspLink(model *Model, fragment string) string {
+func lspURL(model *Model, fragment string) string {
 	// Derive URL version from metaData.version in JSON file.
 	parts := strings.Split(model.Version.Version, ".") // e.g. "3.17.0"
-	return fmt.Sprintf("// See https://microsoft.github.io/language-server-protocol/specifications/lsp/%s.%s/specification#%s\n",
+	return fmt.Sprintf("https://microsoft.github.io/language-server-protocol/specifications/lsp/%s.%s/specification#%s",
 		parts[0], parts[1], // major.minor
 		fragment)
+}
+
+func lspLink(model *Model, fragment string) string {
+	return "// See " + lspURL(model, fragment) + "\n"
 }
 
 func genProps(out *bytes.Buffer, props []NameType, name string) {

@@ -65,8 +65,9 @@ type T struct {
 	field int //@ token("field", "property", "definition number")
 }
 
-func (recv *T) method(param int) (result int) { //@ token("recv", "parameter", "definition pointer"), token("param", "parameter", "definition number"), token("result", "variable", "definition number")
+func (recv *T) method(param int) (result int) { //@ token("recv", "parameter", "definition pointer receiver"), token("param", "parameter", "definition number"), token("result", "variable", "definition number")
      var local int //@ token("local", "variable", "definition number")
+	_ = recv //@ token("recv", "parameter", "pointer receiver")
 }
 
 var global int //@ token("global", "variable", "definition static number")

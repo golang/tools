@@ -15,6 +15,9 @@ type (
 	ReferenceJSON      = referenceJSON
 	TransformationJSON = transformationJSON
 	TextEditJSON       = textEditJSON
+	CallsJSON          = callsJSON
+	CallJSON           = callJSON
+	CallSiteJSON       = callSiteJSON
 )
 
 // CommandNames returns the names of all commands, including the root command.

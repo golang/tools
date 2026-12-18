@@ -40,8 +40,6 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testenv.ExitIfSmallMachine()
-
 	// This executable also behaves as various flavors of
 	// GOPACKAGESDRIVER command for some tests, based on ENTRYPOINT.
 	entrypoint := os.Getenv("ENTRYPOINT")
@@ -2054,6 +2052,13 @@ func testAdHocContainsNonGoFile(t *testing.T, exporter packagestest.Exporter) {
 				t.Fatalf("non-Go overlay file %s unexpectedly included in GoFiles of package %s", filename, pkg.ID)
 			}
 		}
+	}
+
+	// A query that fails in the adhocPackage fallback (a NUL byte causes
+	// os/exec to fail with EINVAL on all platforms and Go versions) should
+	// return queryErr even when the directory query succeeds with err == nil.
+	if _, err := packages.Load(exported.Config, "file=a\x00b"); err == nil {
+		t.Fatal(`Load("file=a\x00b") succeeded, want error`)
 	}
 }
 

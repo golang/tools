@@ -19,6 +19,7 @@ import (
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/refactor"
+	"golang.org/x/tools/internal/typesinternal"
 	"golang.org/x/tools/internal/typesinternal/typeindex"
 	"golang.org/x/tools/internal/versions"
 )
@@ -128,6 +129,11 @@ func waitgroup(pass *analysis.Pass) (any, error) {
 			}
 		}
 		if doneStmt == nil {
+			continue
+		}
+		if !typesinternal.NoEffects(info, addCallRecv) {
+			// The fix may reduce the number of times the receiver is evaluated,
+			// so it is unsafe.
 			continue
 		}
 		curDoneStmt, ok := curNext.FindNode(doneStmt)

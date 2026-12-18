@@ -323,6 +323,26 @@ var prependMethodDocComments = map[string]string{
 	// of matching entries.`,
 }
 
+// methodShortDocs supplies or overrides one-line descriptions for LSP methods
+// whose documentation in metaModel.json is empty, contains only JSDoc tags, or
+// has upstream typos/swapped descriptions.
+var methodShortDocs = map[string]string{
+	"$/progress":                             "A notification to report progress for a long-running operation.",
+	"$/setTrace":                             "A notification to modify the trace setting of the server.",
+	"codeAction/resolve":                     "Request to resolve additional information for a given code action.",
+	"completionItem/resolve":                 "Request to resolve additional information for a given completion item.",
+	"notebookDocument/didChange":             "A notification sent from the client to the server when a notebook document changes.",
+	"textDocument/declaration":               "A request to resolve the declaration location of a symbol at a given text document position.",
+	"textDocument/semanticTokens/full":       "A request to provide semantic tokens for a whole document.",
+	"textDocument/semanticTokens/full/delta": "A request to provide semantic tokens delta for a document.",
+	"textDocument/semanticTokens/range":      "A request to provide semantic tokens for a range in a document.",
+	"textDocument/signatureHelp":             "A request to provide signature help at a given text document position.",
+	"workspace/didDeleteFiles":               "The did delete files notification is sent from the client to the server when files were deleted from within the client.",
+	"workspace/willDeleteFiles":              "The will delete files request is sent from the client to the server before files are actually deleted as long as the deletion is performed from within the client.",
+}
+
+var usedMethodShortDocs = make(set.Set[string])
+
 // prependMethodDocComments specifies doc comments that will be prepend to
 // an LSP type's properties existing doc comments.
 var appendTypePropDocComments = map[string]map[string]string{

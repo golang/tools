@@ -1842,6 +1842,161 @@ func (T) N() int { return 2 }
 	}
 }
 
+// TestCalls tests the 'incoming-calls' and 'outgoing-calls' subcommands (calls.go).
+func TestCalls(t *testing.T) {
+	t.Parallel()
+
+	tree := writeTree(t, `
+-- go.mod --
+module example.com
+go 1.18
+
+-- a/a.go --
+package a
+
+type MyType int
+
+func HelperA() {}
+
+func HelperB() {}
+
+func Target() {
+	HelperA()
+	HelperB()
+}
+
+func Caller1() {
+	Target()
+	Target()
+}
+
+-- b/b.go --
+package b
+
+import "example.com/a"
+
+func Caller2() {
+	a.Target()
+}
+`)
+
+	// Argument and flag validation errors.
+	{
+		res := gopls(t, tree, "incoming-calls")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(`incoming-calls expects 1 argument (target)`))
+	}
+	{
+		res := gopls(t, tree, "outgoing-calls", "-context=-1", "example.com/a.Target")
+		res.checkExit(false)
+		res.checkStderr(`-context must not be negative`)
+	}
+	{
+		res := gopls(t, tree, "incoming-calls", "-limit=-1", "example.com/a.Target")
+		res.checkExit(false)
+		res.checkStderr(`-limit must not be negative`)
+	}
+	{
+		res := gopls(t, tree, "incoming-calls", "example.com/a.MyType")
+		res.checkExit(false)
+		res.checkStderr(`not a function`)
+	}
+
+	// incoming-calls plain text with -pkg and multiple call sites.
+	{
+		res := gopls(t, tree, "incoming-calls", "-pkg=example.com/a", "Target")
+		res.checkExit(true)
+		res.checkStdout(
+			`a\.go:14:6-13 Caller1`,
+			`\t.*a\.go:15:2-8`,
+			`\t.*a\.go:16:2-8`,
+			`b\.go:5:6-13 Caller2`,
+			`\t.*b\.go:6:4-10`,
+		)
+	}
+
+	// incoming-calls with -context=2 and -limit=1.
+	{
+		res := gopls(t, tree, "incoming-calls", "-context=2", "-limit=1", "-pos=a/a.go", "Target")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain(
+			`a\.go:14:6-13 Caller1`,
+			`\t.*a\.go:15:2-8`,
+			regexp.QuoteMeta("\t\t14: func Caller1() {"),
+			regexp.QuoteMeta("\t\t15: \tTarget()"),
+			regexp.QuoteMeta("\t\t16: \tTarget()"),
+			"",
+			`\t.*a\.go:16:2-8`,
+			regexp.QuoteMeta("\t\t15: \tTarget()"),
+			regexp.QuoteMeta("\t\t16: \tTarget()"),
+			regexp.QuoteMeta("\t\t17: }"),
+			"",
+		)
+		res.checkStdoutOmits("Caller2")
+	}
+
+	// incoming-calls -json without -context omits context field.
+	{
+		res := gopls(t, tree, "incoming-calls", "-json", "example.com/a.Target")
+		res.checkExit(true)
+		if strings.Contains(res.stdout, `"context"`) {
+			t.Errorf("unexpected context field in JSON output: %s", res.stdout)
+		}
+		var got cmd.CallsJSON
+		if res.toJSON(&got) {
+			if len(got.Calls) != 2 {
+				t.Fatalf("got %d incoming calls, want 2", len(got.Calls))
+			}
+			if got.Calls[0].Name != "Caller1" || len(got.Calls[0].Sites) != 2 {
+				t.Errorf("Calls[0] = %+v, want Caller1 with 2 sites", got.Calls[0])
+			}
+			if got.Calls[1].Name != "Caller2" || len(got.Calls[1].Sites) != 1 {
+				t.Errorf("Calls[1] = %+v, want Caller2 with 1 site", got.Calls[1])
+			}
+		}
+	}
+
+	// outgoing-calls plain text and -json with -context=1 and -limit=1.
+	{
+		res := gopls(t, tree, "outgoing-calls", "example.com/a.Target")
+		res.checkExit(true)
+		res.checkStdout(
+			`a\.go:5:6-13 HelperA`,
+			`\t.*a\.go:10:2-9`,
+			`a\.go:7:6-13 HelperB`,
+			`\t.*a\.go:11:2-9`,
+		)
+	}
+	{
+		res := gopls(t, tree, "outgoing-calls", "-json", "-context=1", "-limit=1", "example.com/a.Target")
+		res.checkExit(true)
+		var got cmd.CallsJSON
+		if res.toJSON(&got) {
+			if len(got.Calls) != 1 {
+				t.Fatalf("got %d outgoing calls with -limit=1, want 1", len(got.Calls))
+			}
+			if got.Calls[0].Name != "HelperA" || len(got.Calls[0].Sites) != 1 {
+				t.Fatalf("Calls[0] = %+v, want HelperA with 1 site", got.Calls[0])
+			}
+			if got.Calls[0].Sites[0].Context != "\tHelperA()" {
+				t.Errorf("Sites[0].Context = %q, want %q", got.Calls[0].Sites[0].Context, "\tHelperA()")
+			}
+		}
+	}
+
+	// Leaf function has no outgoing calls and emits empty JSON array (not null).
+	{
+		res := gopls(t, tree, "outgoing-calls", "-json", "example.com/a.HelperA")
+		res.checkExit(true)
+		var got cmd.CallsJSON
+		if res.toJSON(&got) {
+			if got.Calls == nil || len(got.Calls) != 0 {
+				t.Fatalf("got Calls=%v, want empty non-nil slice", got.Calls)
+			}
+		}
+	}
+}
+
 // TestWorkspaceSymbol tests the 'workspace_symbol' subcommand (workspace_symbol.go).
 func TestWorkspaceSymbol(t *testing.T) {
 	t.Parallel()

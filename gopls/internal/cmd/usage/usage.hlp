@@ -36,10 +36,12 @@ Features
   highlight             display selected identifier's highlights
   implementation        display selected identifier's implementation
   imports               updates import statements
+  incoming-calls        display direct callers of a function
   inspect               display the target's definition location, hover docs, and signature
   remote                interact with the gopls daemon
   links                 list links in a file
   move_decl             move the targets' declarations to another file
+  outgoing-calls        display direct callees of a function
   prepare_rename        test validity of a rename operation at location
   references            display selected identifier's references
   rename                rename selected identifier

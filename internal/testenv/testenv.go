@@ -292,43 +292,6 @@ func NeedsDefaultImporter(t testing.TB) {
 	NeedsTool(t, "go")
 }
 
-// ExitIfSmallMachine emits a helpful diagnostic and calls os.Exit(0) if the
-// current machine is a builder known to have scarce resources.
-//
-// It should be called from within a TestMain function.
-func ExitIfSmallMachine() {
-	switch b := os.Getenv("GO_BUILDER_NAME"); b {
-	case "linux-arm-scaleway":
-		// "linux-arm" was renamed to "linux-arm-scaleway" in CL 303230.
-		fmt.Fprintln(os.Stderr, "skipping test: linux-arm-scaleway builder lacks sufficient memory (https://golang.org/issue/32834)")
-	case "plan9-arm":
-		fmt.Fprintln(os.Stderr, "skipping test: plan9-arm builder lacks sufficient memory (https://golang.org/issue/38772)")
-	case "netbsd-arm-bsiegert", "netbsd-arm64-bsiegert":
-		// As of 2021-06-02, these builders are running with GO_TEST_TIMEOUT_SCALE=10,
-		// and there is only one of each. We shouldn't waste those scarce resources
-		// running very slow tests.
-		fmt.Fprintf(os.Stderr, "skipping test: %s builder is very slow\n", b)
-	case "dragonfly-amd64":
-		// As of 2021-11-02, this builder is running with GO_TEST_TIMEOUT_SCALE=2,
-		// and seems to have unusually slow disk performance.
-		fmt.Fprintln(os.Stderr, "skipping test: dragonfly-amd64 has slow disk (https://golang.org/issue/45216)")
-	case "linux-riscv64-unmatched":
-		// As of 2021-11-03, this builder is empirically not fast enough to run
-		// gopls tests. Ideally we should make the tests faster in short mode
-		// and/or fix them to not assume arbitrary deadlines.
-		// For now, we'll skip them instead.
-		fmt.Fprintf(os.Stderr, "skipping test: %s builder is too slow (https://golang.org/issue/49321)\n", b)
-	default:
-		switch runtime.GOOS {
-		case "android", "ios":
-			fmt.Fprintf(os.Stderr, "skipping test: assuming that %s is resource-constrained\n", runtime.GOOS)
-		default:
-			return
-		}
-	}
-	os.Exit(0)
-}
-
 // Go1Point returns the x in Go 1.x.
 func Go1Point() int {
 	for _, tag := range slices.Backward(build.Default.ReleaseTags) {

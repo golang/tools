@@ -1,0 +1,25 @@
+display direct callers of a function
+
+Usage:
+  gopls [flags] incoming-calls [incoming-calls-flags] <target>
+
+Traces direct callers of the target function (1 level), sorted by caller
+declaration location. Each caller is printed as its declaration location
+and name, followed by indented call-site locations inside that caller
+(and optional context lines).
+
+Examples:
+	$ gopls incoming-calls example.com/a.Foo
+	$ gopls incoming-calls -pkg example.com/a -context=1 Foo
+
+incoming-calls-flags:
+  -context=int
+    	number of lines of surrounding code context to print around each call site (inclusive of call line, so 1 prints just the call line)
+  -json
+    	emit output in JSON format
+  -limit=int
+    	maximum number of callers or callees to return (0 means no limit) (default 100)
+  -pkg=string
+    	scopes the query to a specific package, resolving ambiguities in versioned package paths (for example, gopkg.in/yaml.v3) or vanity domains.
+  -pos=location
+    	targets a file span. Run 'gopls help location' for accepted location syntax.
