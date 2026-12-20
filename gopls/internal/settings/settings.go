@@ -1515,7 +1515,7 @@ func (o *Options) setOne(name string, value any) (applied []CounterPath, _ error
 	case "memoryMode":
 		return nil, deprecatedError("")
 
-	case "tempModFile":
+	case "tempModfile":
 		return nil, deprecatedError("")
 
 	case "experimentalWorkspaceModule":

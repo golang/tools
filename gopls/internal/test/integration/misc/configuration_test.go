@@ -209,12 +209,12 @@ func TestDeprecatedSettings(t *testing.T) {
 	).Run(t, "", func(t *testing.T, env *Env) {
 		env.OnceMet(
 			InitialWorkspaceLoad,
-			ShownMessage("experimentalWorkspaceModule"),
-			ShownMessage("experimentalUseInvalidMetadata"),
-			ShownMessage("experimentalWatchedFileDelay"),
-			ShownMessage("tempModfile"),
-			ShownMessage("allowModfileModifications"),
-			ShownMessage("allowImplicitNetworkAccess"),
+			ShownMessageOfType(protocol.Warning, "experimentalWorkspaceModule"),
+			ShownMessageOfType(protocol.Warning, "experimentalUseInvalidMetadata"),
+			ShownMessageOfType(protocol.Warning, "experimentalWatchedFileDelay"),
+			ShownMessageOfType(protocol.Warning, "tempModfile"),
+			ShownMessageOfType(protocol.Warning, "allowModfileModifications"),
+			ShownMessageOfType(protocol.Warning, "allowImplicitNetworkAccess"),
 		)
 	})
 }

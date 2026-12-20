@@ -282,6 +282,23 @@ func ShownMessage(containing string) Expectation {
 	}
 }
 
+// ShownMessageOfType asserts that the editor has received a ShowMessage
+// of the given type containing the given substring.
+func ShownMessageOfType(typ protocol.MessageType, containing string) Expectation {
+	check := func(s State) (Verdict, string) {
+		for _, m := range s.showMessage {
+			if m.Type == typ && strings.Contains(m.Message, containing) {
+				return Met, ""
+			}
+		}
+		return Unmet, fmt.Sprintf("no ShowMessage of type %v containing %q", typ, containing)
+	}
+	return Expectation{
+		Check:       check,
+		Description: fmt.Sprintf("received window/showMessage of type %v containing %q", typ, containing),
+	}
+}
+
 // ShownMessageRequest asserts that the editor has received a
 // ShowMessageRequest with message matching the given regular expression.
 func ShownMessageRequest(matchingRegexp string) Expectation {

@@ -742,7 +742,7 @@ func (s *server) handleOptionResult(ctx context.Context, applied []telemetry.Cou
 		if err == nil {
 			panic("nil error passed to handleOptionErrors")
 		}
-		if errors.Is(err, new(settings.SoftError)) {
+		if _, ok := errors.AsType[*settings.SoftError](err); ok {
 			warnings = append(warnings, err.Error())
 		} else {
 			errs = append(errs, err.Error())
