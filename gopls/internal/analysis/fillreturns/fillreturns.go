@@ -102,20 +102,19 @@ outer:
 		remaining := make([]ast.Expr, len(ret.Results))
 		copy(remaining, ret.Results)
 
-		fixed := make([]ast.Expr, len(funcType.Results.List))
-
 		// For each value in the return function declaration, find the leftmost element
 		// in the return statement that has the desired type. If no such element exists,
 		// fill in the missing value with the appropriate "zero" value.
 		// Beware that type information may be incomplete.
 		var retTyps []types.Type
-		for _, ret := range funcType.Results.List {
+		for _, ret := range astutil.Fields(funcType.Results) {
 			retTyp := info.TypeOf(ret.Type)
 			if retTyp == nil {
 				return nil, nil
 			}
 			retTyps = append(retTyps, retTyp)
 		}
+		fixed := make([]ast.Expr, len(retTyps))
 
 		file := astutil.EnclosingFile(curRet)
 		matches := MatchingIdents(retTyps, file, ret.Pos(), info, pass.Pkg)
