@@ -495,6 +495,13 @@ type Package struct {
 	// Note: it may be missing for std and cmd; see Go issue #65816.
 	Module *Module
 
+	// TestOnly indicates that the build system has marked the
+	// package as usable only by tests, as with the testonly
+	// attribute of Bazel. The go command has no such concept, so
+	// only drivers for other build systems (see [DriverResponse])
+	// set this field.
+	TestOnly bool
+
 	// -- The following fields are not part of the driver JSON schema. --
 
 	// Types provides type information for the package.
@@ -621,6 +628,7 @@ type flatPackage struct {
 	IgnoredFiles    []string          `json:",omitempty"`
 	ExportFile      string            `json:",omitempty"`
 	Imports         map[string]string `json:",omitempty"`
+	TestOnly        bool              `json:",omitempty"`
 }
 
 // MarshalJSON returns the Package in its JSON form.
@@ -645,6 +653,7 @@ func (p *Package) MarshalJSON() ([]byte, error) {
 		EmbedPatterns:   p.EmbedPatterns,
 		IgnoredFiles:    p.IgnoredFiles,
 		ExportFile:      p.ExportFile,
+		TestOnly:        p.TestOnly,
 	}
 	if len(p.Imports) > 0 {
 		flat.Imports = make(map[string]string, len(p.Imports))
@@ -674,6 +683,7 @@ func (p *Package) UnmarshalJSON(b []byte) error {
 		EmbedPatterns:   flat.EmbedPatterns,
 		IgnoredFiles:    flat.IgnoredFiles,
 		ExportFile:      flat.ExportFile,
+		TestOnly:        flat.TestOnly,
 	}
 	if len(flat.Imports) > 0 {
 		p.Imports = make(map[string]*Package, len(flat.Imports))
