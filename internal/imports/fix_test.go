@@ -3387,3 +3387,17 @@ func f() {
 		})
 	}
 }
+
+// Tests that removing a duplicate import on the line of the rparen, at the
+// end of the file, does not panic (golang/go#69183).
+func TestDedupImportOnRparenLine(t *testing.T) {
+	src := "package p\n\nimport (\n\t\"fmt\" // a\n\t\"fmt\")"
+	want := "package p\n\nimport (\n\t\"fmt\" // a\n)\n"
+	got, err := Process("p.go", []byte(src), &Options{Comments: true, TabIndent: true, TabWidth: 8, FormatOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

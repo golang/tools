@@ -45,11 +45,11 @@ func sortImports(localPrefix string, tokFile *token.File, f *ast.File) {
 		for j, s := range d.Specs {
 			if j > i && tokFile.Line(s.Pos()) > 1+tokFile.Line(d.Specs[j-1].End()) {
 				// j begins a new run.  End this one.
-				specs = append(specs, sortSpecs(localPrefix, tokFile, f, d.Specs[i:j])...)
+				specs = append(specs, sortSpecs(localPrefix, tokFile, f, d.Rparen, d.Specs[i:j])...)
 				i = j
 			}
 		}
-		specs = append(specs, sortSpecs(localPrefix, tokFile, f, d.Specs[i:])...)
+		specs = append(specs, sortSpecs(localPrefix, tokFile, f, d.Rparen, d.Specs[i:])...)
 		d.Specs = specs
 
 		// Deduping can leave a blank line before the rparen; clean that up.
@@ -151,7 +151,7 @@ type posSpan struct {
 
 // sortSpecs sorts the import specs within each import decl.
 // It may mutate the token.File.
-func sortSpecs(localPrefix string, tokFile *token.File, f *ast.File, specs []ast.Spec) []ast.Spec {
+func sortSpecs(localPrefix string, tokFile *token.File, f *ast.File, rparen token.Pos, specs []ast.Spec) []ast.Spec {
 	// Can't short-circuit here even if specs are already sorted,
 	// since they might yet need deduplication.
 	// A lone import, however, may be safely ignored.
@@ -209,8 +209,11 @@ func sortSpecs(localPrefix string, tokFile *token.File, f *ast.File, specs []ast
 		if i == len(specs)-1 || !collapse(s, specs[i+1]) {
 			deduped = append(deduped, s)
 		} else {
-			p := s.Pos()
-			tokFile.MergeLine(tokFile.Line(p)) // has side effects!
+			// Don't merge the line of the rparen: on the last line of the
+			// file, MergeLine panics (golang/go#69183).
+			if l := tokFile.Line(s.Pos()); l != tokFile.Line(rparen) {
+				tokFile.MergeLine(l) // has side effects!
+			}
 		}
 	}
 	specs = deduped
