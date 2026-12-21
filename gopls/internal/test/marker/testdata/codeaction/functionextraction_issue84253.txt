@@ -1,0 +1,88 @@
+This test verifies the fix for golang/go#84253: Extract Function must return
+a free variable that it assigns when the variable may be read through a
+pointer or a closure created before the selection, even if the variable is
+not used by name after the selection.
+
+-- flags --
+-ignore_extra_diags
+
+-- go.mod --
+module mod.test/extract
+
+go 1.18
+
+-- a.go --
+package a
+
+func pointer() {
+	a := 0
+	p := &a
+	a = 42 //@codeaction("a", "refactor.extract.function", end="42", edit=pointer)
+	println(*p)
+}
+
+func closure() {
+	a := 0
+	get := func() int { return a }
+	a = 42 //@codeaction("a", "refactor.extract.function", end="42", edit=closure)
+	println(get())
+}
+
+type counter int
+
+func (c *counter) inc() { *c++ }
+
+func methodValue() {
+	var c counter
+	inc := c.inc
+	c = 41 //@codeaction("c", "refactor.extract.function", end="41", edit=method)
+	inc()
+	println(inc)
+}
+
+func inClosure() {
+	a := 0
+	f := func() {
+		a = 42 //@codeaction("a", "refactor.extract.function", end="42", edit=inclosure)
+	}
+	f()
+}
+-- @closure/a.go --
+@@ -13 +13 @@
+-	a = 42 //@codeaction("a", "refactor.extract.function", end="42", edit=closure)
++	a = newFunction(a) //@codeaction("a", "refactor.extract.function", end="42", edit=closure)
+@@ -15 +15,5 @@
++}
++
++func newFunction(a int) int {
++	a = 42
++	return a
+-- @inclosure/a.go --
+@@ -32 +32 @@
+-		a = 42 //@codeaction("a", "refactor.extract.function", end="42", edit=inclosure)
++		newFunction(a) //@codeaction("a", "refactor.extract.function", end="42", edit=inclosure)
+@@ -36 +36,4 @@
++
++func newFunction(a int) {
++	a = 42
++}
+-- @method/a.go --
+@@ -24 +24 @@
+-	c = 41 //@codeaction("c", "refactor.extract.function", end="41", edit=method)
++	c = newFunction(c) //@codeaction("c", "refactor.extract.function", end="41", edit=method)
+@@ -27 +27,5 @@
++}
++
++func newFunction(c counter) counter {
++	c = 41
++	return c
+-- @pointer/a.go --
+@@ -6 +6 @@
+-	a = 42 //@codeaction("a", "refactor.extract.function", end="42", edit=pointer)
++	a = newFunction(a) //@codeaction("a", "refactor.extract.function", end="42", edit=pointer)
+@@ -8 +8,5 @@
++}
++
++func newFunction(a int) int {
++	a = 42
++	return a
