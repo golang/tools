@@ -62,15 +62,13 @@ func run(pass *analysis.Pass) (any, error) {
 	}
 
 	// Collect all of the go callee() and t.Run(name, callee) extents.
-	inspect.Nodes([]ast.Node{
+	nodeFilter := []ast.Node{
 		(*ast.FuncDecl)(nil),
 		(*ast.GoStmt)(nil),
 		(*ast.CallExpr)(nil),
-	}, func(node ast.Node, push bool) bool {
-		if !push {
-			return false
-		}
-		switch node := node.(type) {
+	}
+	inspect.Root().Inspect(nodeFilter, func(cur inspector.Cursor) bool {
+		switch node := cur.Node().(type) {
 		case *ast.FuncDecl:
 			return hasBenchmarkOrTestParams(node)
 

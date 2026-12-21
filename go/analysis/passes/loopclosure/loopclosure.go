@@ -37,11 +37,7 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.RangeStmt)(nil),
 		(*ast.ForStmt)(nil),
 	}
-	inspect.Nodes(nodeFilter, func(n ast.Node, push bool) bool {
-		if !push {
-			// inspect.Nodes is slightly suboptimal as we only use push=true.
-			return true
-		}
+	inspect.Root().Inspect(nodeFilter, func(cur inspector.Cursor) bool {
 		// Find the variables updated by the loop statement.
 		var vars []types.Object
 		addVar := func(expr ast.Expr) {
@@ -52,7 +48,7 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		}
 		var body *ast.BlockStmt
-		switch n := n.(type) {
+		switch n := cur.Node().(type) {
 		case *ast.File:
 			// Only traverse the file if its goversion is
 			// known to be strictly before go1.22.
