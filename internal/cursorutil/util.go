@@ -30,6 +30,7 @@ func EnclosingFile(cur inspector.Cursor) inspector.Cursor {
 
 // FirstEnclosing returns the first value from [cursor.Enclosing] as
 // both a designated type and a [inspector.Cursor] pointing to it.
+// N must be a pointer-to-struct type that implements [ast.Node].
 //
 // It returns the zero value if it is not found.
 //
@@ -39,7 +40,10 @@ func EnclosingFile(cur inspector.Cursor) inspector.Cursor {
 //	if call == nil {
 //		// Not Found
 //	}
-func FirstEnclosing[N ast.Node](cur inspector.Cursor) (N, inspector.Cursor) {
+func FirstEnclosing[N interface {
+	*S
+	ast.Node
+}, S any](cur inspector.Cursor) (N, inspector.Cursor) {
 	var typ N
 	for cur := range cur.Enclosing(typ) {
 		return cur.Node().(N), cur
