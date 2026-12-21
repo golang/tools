@@ -49,11 +49,8 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.RangeStmt)(nil),
 		(*ast.ReturnStmt)(nil),
 	}
-	inspect.WithStack(nodeFilter, func(node ast.Node, push bool, stack []ast.Node) bool {
-		if !push {
-			return false
-		}
-		switch node := node.(type) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		switch node := cur.Node().(type) {
 		case *ast.File:
 			goversion = versions.FileVersion(pass.TypesInfo, node)
 		case *ast.RangeStmt:
@@ -65,7 +62,7 @@ func run(pass *analysis.Pass) (any, error) {
 		case *ast.CallExpr:
 			checkCopyLocksCallExpr(pass, node)
 		case *ast.AssignStmt:
-			checkCopyLocksAssign(pass, node, goversion, parent(stack))
+			checkCopyLocksAssign(pass, node, goversion, cur.Parent().Node())
 		case *ast.GenDecl:
 			checkCopyLocksGenDecl(pass, node)
 		case *ast.CompositeLit:
@@ -73,8 +70,7 @@ func run(pass *analysis.Pass) (any, error) {
 		case *ast.ReturnStmt:
 			checkCopyLocksReturnStmt(pass, node)
 		}
-		return true
-	})
+	}
 	return nil, nil
 }
 
@@ -360,14 +356,6 @@ func lockPath(tpkg *types.Package, typ types.Type, seen map[types.Type]bool) typ
 		}
 	}
 
-	return nil
-}
-
-// parent returns the second from the last node on stack if it exists.
-func parent(stack []ast.Node) ast.Node {
-	if len(stack) >= 2 {
-		return stack[len(stack)-2]
-	}
 	return nil
 }
 

@@ -8,10 +8,10 @@ import (
 	_ "embed"
 	"go/ast"
 	"go/types"
-	"slices"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
+	"golang.org/x/tools/go/ast/edge"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/typesinternal"
@@ -37,56 +37,49 @@ func run(pass *analysis.Pass) (any, error) {
 		return nil, nil
 	}
 
-	nodeFilter := []ast.Node{
-		(*ast.CallExpr)(nil),
-	}
-	inspect.WithStack(nodeFilter, func(n ast.Node, push bool, stack []ast.Node) bool {
-		if !push {
-			return true
-		}
-		call := n.(*ast.CallExpr)
+	for curCall := range inspect.Root().Preorder((*ast.CallExpr)(nil)) {
+		call := curCall.Node().(*ast.CallExpr)
 		if !isHTTPFuncOrMethodOnClient(pass.TypesInfo, call) {
-			return true // the function call is not related to this check.
+			continue // the function call is not related to this check.
 		}
 
 		// Find the innermost containing block, and get the list
 		// of statements starting with the one containing call.
-		stmts, ncalls := restOfBlock(stack)
+		stmts, ncalls := restOfBlock(curCall)
 		if len(stmts) < 2 {
 			// The call to the http function is the last statement of the block.
-			return true
+			continue
 		}
 
 		// Skip cases in which the call is wrapped by another (#52661).
 		// Example:  resp, err := checkError(http.Get(url))
 		if ncalls > 1 {
-			return true
+			continue
 		}
 
 		asg, ok := stmts[0].(*ast.AssignStmt)
 		if !ok {
-			return true // the first statement is not assignment.
+			continue // the first statement is not assignment.
 		}
 
 		resp := rootIdent(asg.Lhs[0])
 		if resp == nil {
-			return true // could not find the http.Response in the assignment.
+			continue // could not find the http.Response in the assignment.
 		}
 
 		def, ok := stmts[1].(*ast.DeferStmt)
 		if !ok {
-			return true // the following statement is not a defer.
+			continue // the following statement is not a defer.
 		}
 		root := rootIdent(def.Call.Fun)
 		if root == nil {
-			return true // could not find the receiver of the defer call.
+			continue // could not find the receiver of the defer call.
 		}
 
 		if resp.Obj == root.Obj {
 			pass.ReportRangef(root, "using %s before checking for errors", resp.Name)
 		}
-		return true
-	})
+	}
 	return nil, nil
 }
 
@@ -126,23 +119,19 @@ func isHTTPFuncOrMethodOnClient(info *types.Info, expr *ast.CallExpr) bool {
 	return ok && typesinternal.IsTypeNamed(ptr.Elem(), "net/http", "Client") // method on *http.Client.
 }
 
-// restOfBlock, given a traversal stack, finds the innermost containing
-// block and returns the suffix of its statements starting with the current
-// node, along with the number of call expressions encountered.
-func restOfBlock(stack []ast.Node) ([]ast.Stmt, int) {
+// restOfBlock, given a cursor, finds the innermost containing
+// block and returns the suffix of its statements starting with the
+// one containing the current node, along with the number of call
+// expressions encountered.
+func restOfBlock(cur inspector.Cursor) ([]ast.Stmt, int) {
 	var ncalls int
-	for i, n := range slices.Backward(stack) {
-		if b, ok := n.(*ast.BlockStmt); ok {
-			for j, v := range b.List {
-				if v == stack[i+1] {
-					return b.List[j:], ncalls
-				}
-			}
-			break
-		}
-
-		if _, ok := n.(*ast.CallExpr); ok {
+	for cur := range cur.Enclosing() {
+		if _, ok := cur.Node().(*ast.CallExpr); ok {
 			ncalls++
+		}
+		if kind, index := cur.ParentEdge(); kind == edge.BlockStmt_List {
+			block := cur.Parent().Node().(*ast.BlockStmt)
+			return block.List[index:], ncalls
 		}
 	}
 	return nil, 0

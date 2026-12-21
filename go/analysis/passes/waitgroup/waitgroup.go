@@ -9,10 +9,10 @@ package waitgroup
 import (
 	_ "embed"
 	"go/ast"
-	"reflect"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
+	"golang.org/x/tools/go/ast/edge"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
@@ -36,56 +36,48 @@ func run(pass *analysis.Pass) (any, error) {
 	}
 
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
-	nodeFilter := []ast.Node{
-		(*ast.CallExpr)(nil),
-	}
-
-	inspect.WithStack(nodeFilter, func(n ast.Node, push bool, stack []ast.Node) (proceed bool) {
-		if push {
-			call := n.(*ast.CallExpr)
-			obj := typeutil.Callee(pass.TypesInfo, call)
-			if typesinternal.IsMethodNamed(obj, "sync", "WaitGroup", "Add") &&
-				hasSuffix(stack, wantSuffix) &&
-				backindex(stack, 1) == backindex(stack, 2).(*ast.BlockStmt).List[0] { // ExprStmt must be Block's first stmt
-
-				pass.Reportf(call.Lparen, "WaitGroup.Add called from inside new goroutine")
-			}
+	for curCall := range inspect.Root().Preorder((*ast.CallExpr)(nil)) {
+		call := curCall.Node().(*ast.CallExpr)
+		obj := typeutil.Callee(pass.TypesInfo, call)
+		if typesinternal.IsMethodNamed(obj, "sync", "WaitGroup", "Add") &&
+			hasParentEdges(curCall, wantEdges) {
+			pass.Reportf(call.Lparen, "WaitGroup.Add called from inside new goroutine")
 		}
-		return true
-	})
+	}
 
 	return nil, nil
 }
 
+// wantEdges is the sequence of parent edges, innermost first,
+// from the call to Add up to the go statement in this pattern:
+//
 //	go func() {
 //	   wg.Add(1)
 //	   ...
 //	}()
-var wantSuffix = []ast.Node{
-	(*ast.GoStmt)(nil),
-	(*ast.CallExpr)(nil),
-	(*ast.FuncLit)(nil),
-	(*ast.BlockStmt)(nil),
-	(*ast.ExprStmt)(nil),
-	(*ast.CallExpr)(nil),
+var wantEdges = []parentEdge{
+	{edge.ExprStmt_X, -1},
+	{edge.BlockStmt_List, 0}, // ExprStmt must be Block's first stmt
+	{edge.FuncLit_Body, -1},
+	{edge.CallExpr_Fun, -1},
+	{edge.GoStmt_Call, -1},
 }
 
-// hasSuffix reports whether stack has the matching suffix,
-// considering only node types.
-func hasSuffix(stack, suffix []ast.Node) bool {
+// A parentEdge is a result of [inspector.Cursor.ParentEdge].
+type parentEdge struct {
+	kind  edge.Kind
+	index int // -1 if the field is not a slice
+}
+
+// hasParentEdges reports whether the parent edges of cur,
+// innermost first, are edges.
+func hasParentEdges(cur inspector.Cursor, edges []parentEdge) bool {
 	// TODO(adonovan): the inspector could implement this for us.
-	if len(stack) < len(suffix) {
-		return false
-	}
-	for i := range len(suffix) {
-		if reflect.TypeOf(backindex(stack, i)) != reflect.TypeOf(backindex(suffix, i)) {
+	for _, want := range edges {
+		if kind, index := cur.ParentEdge(); kind != want.kind || index != want.index {
 			return false
 		}
+		cur = cur.Parent()
 	}
 	return true
-}
-
-// backindex is like [slices.Index] but from the back of the slice.
-func backindex[T any](slice []T, i int) T {
-	return slice[len(slice)-1-i]
 }

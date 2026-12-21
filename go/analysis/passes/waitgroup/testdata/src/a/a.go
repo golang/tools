@@ -12,3 +12,12 @@ func f() {
 	}()
 	wg.Add(1) // ok
 }
+
+func g() {
+	var wg sync.WaitGroup
+	go run(func() {
+		wg.Add(1) // ok: the literal is an argument of the call, not its callee
+	})
+}
+
+func run(f func()) { f() }
