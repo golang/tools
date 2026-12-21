@@ -566,27 +566,161 @@ func TestImplementations(t *testing.T) {
 	t.Parallel()
 
 	tree := writeTree(t, `
--- a.go --
+-- go.mod --
+module example.com
+go 1.18
+
+-- a/a.go --
 package a
-import "fmt"
+
+type I interface {
+	M()
+}
+
 type T int
+
+func (T) M() {}
+
 func (T) String() string { return "" }
+
+-- a/stringer.go --
+package a
+
+import "fmt"
+
+var _ fmt.Stringer = T(0)
+
+type N struct{}
+
+-- b/b.go --
+package b
+
+type U struct{}
+
+func (*U) M() {}
 `)
 
 	// no arguments
 	{
 		res := gopls(t, tree, "implementation")
 		res.checkExit(false)
-		res.checkStderr("expects 1 argument")
+		res.checkStderr(regexp.QuoteMeta("implementation expects 1 argument (target), or 0 arguments with -pos"))
 	}
-	// T.String
+	// resolve target error
 	{
-		res := gopls(t, tree, "implementation", "a.go:4:10")
+		res := gopls(t, tree, "implementation", "example.com/c.I")
+		res.checkExit(false)
+		res.checkStderr("package not found: example.com/c")
+	}
+	// interface type: concrete implementations, ordered by location
+	{
+		res := gopls(t, tree, "implementation", "example.com/a.I")
 		res.checkExit(true)
-		// TODO(adonovan): extract and check the content of the reported ranges?
+		res.checkStdoutExactLinesContain(`a.go:7:6-7`, `b.go:3:6-7`)
+	}
+	// interface method
+	{
+		res := gopls(t, tree, "implementation", "example.com/a.I.M")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain(`a.go:9:10-11`, `b.go:5:11-12`)
+	}
+	// relative target query and -pkg flag
+	{
+		res := gopls(t, tree, "implementation", "-pkg=example.com/a", "I")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain("a.go:7:6-7", "b.go:3:6-7")
+	}
+	// -pos without a target
+	{
+		res := gopls(t, tree, "implementation", "-pos=a/a.go:3:6")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain("a.go:7:6-7", "b.go:3:6-7")
+	}
+	// concrete method: abstract methods it implements (including std lib)
+	{
+		res := gopls(t, tree, "implementation", "example.com/a.T.String")
+		res.checkExit(true)
 		// We use regexp '.' as an OS-agnostic path separator.
 		res.checkStdout("fmt.print.go:")     // fmt.Stringer.String
 		res.checkStdout("runtime.error.go:") // runtime.stringer.String
+	}
+	// no results: type with no methods
+	{
+		res := gopls(t, tree, "implementation", "example.com/a.N")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain("no implementations found")
+	}
+	// no results with -json: empty list
+	{
+		res := gopls(t, tree, "implementation", "-json", "example.com/a.N")
+		res.checkExit(true)
+		res.checkStdoutOmits("no implementations")
+		var got cmd.ImplementationsJSON
+		if res.toJSON(&got) && got.Implementations == nil {
+			t.Errorf("got nil implementations, want empty list: %s", res.stdout)
+		}
+		res.checkStdout(`"implementations": \[\]`)
+	}
+	// -limit caps results ordered by location
+	{
+		res := gopls(t, tree, "implementation", "-limit=1", "example.com/a.I")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain(`a.go:7:6-7`,
+			regexp.QuoteMeta("(showing 1 of 2 implementations)"))
+	}
+	// -limit that doesn't truncate prints no summary
+	{
+		res := gopls(t, tree, "implementation", "-limit=2", "example.com/a.I")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain(`a.go:7:6-7`, `b.go:3:6-7`)
+	}
+	// -limit with -json reports total
+	{
+		res := gopls(t, tree, "implementation", "-json", "-limit=1", "example.com/a.I")
+		res.checkExit(true)
+		var got cmd.ImplementationsJSON
+		if res.toJSON(&got) {
+			if len(got.Implementations) != 1 || got.Total != 2 {
+				t.Errorf("got %d implementations, total %d; want 1, 2: %s",
+					len(got.Implementations), got.Total, res.stdout)
+			}
+		}
+	}
+	// -context prints the declaration line of each result
+	{
+		res := gopls(t, tree, "implementation", "-context=1", "example.com/a.I.M")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain(
+			`a.go:9:10-11`, regexp.QuoteMeta("\t9: func (T) M() {}"), ``,
+			`b.go:5:11-12`, regexp.QuoteMeta("\t5: func (*U) M() {}"), ``)
+	}
+	// -context with -json
+	{
+		res := gopls(t, tree, "implementation", "-json", "-context=1", "-limit=1", "example.com/a.I")
+		res.checkExit(true)
+		var got cmd.ImplementationsJSON
+		if res.toJSON(&got) {
+			if len(got.Implementations) != 1 || got.Implementations[0].Context != "type T int" {
+				t.Errorf("unexpected implementations: %+v", got.Implementations)
+			}
+		}
+	}
+	// -json
+	{
+		res := gopls(t, tree, "implementation", "-json", "example.com/a.I")
+		res.checkExit(true)
+		var got cmd.ImplementationsJSON
+		if res.toJSON(&got) {
+			if len(got.Implementations) != 2 || got.Total != 2 {
+				t.Fatalf("got %d implementations, total %d; want 2, 2: %+v",
+					len(got.Implementations), got.Total, got)
+			}
+			for i, want := range []string{"a.go:7:6-7", "b.go:3:6-7"} {
+				if s := fmt.Sprint(got.Implementations[i].Location); !strings.HasSuffix(filepath.ToSlash(s), want) {
+					t.Errorf("implementation %d: got location %s, want suffix %s", i, s, want)
+				}
+			}
+		}
 	}
 }
 

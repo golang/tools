@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 
 	"golang.org/x/tools/gopls/internal/protocol"
 )
@@ -211,13 +210,7 @@ func (c *CallFlags) runCalls(ctx context.Context, name string, dir callDirection
 		fmt.Printf("%s %s\n", call.Location, call.Name)
 		for _, site := range call.Sites {
 			fmt.Printf("\t%s\n", site.Location)
-			if c.Context > 0 && site.Context != "" {
-				startLine := max(1, site.Location.Start().Line()-(c.Context-1))
-				for i, line := range strings.Split(site.Context, "\n") {
-					fmt.Printf("\t\t%d: %s\n", startLine+i, line)
-				}
-				fmt.Print("\n")
-			}
+			printContext(site.Location, site.Context, c.Context, "\t\t")
 		}
 	}
 	return nil

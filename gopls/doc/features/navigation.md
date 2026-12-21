@@ -171,7 +171,7 @@ Client support:
 - **VS Code**: Use [Go to Implementations](https://code.visualstudio.com/docs/editor/editingevolved#_go-to-implementation) (`⌘F12`).
 - **Emacs + eglot**: Use `M-x eglot-find-implementation`.
 - **Vim + coc.nvim**: ??
-- **CLI**: `gopls implementation file.go:#offset`
+- **CLI**: `gopls implementation [target-query-flags] [<target>]`
 
 
 ## Type Definition

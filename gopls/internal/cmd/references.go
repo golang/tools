@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 
 	"golang.org/x/tools/gopls/internal/protocol"
 )
@@ -139,30 +138,7 @@ func (r *references) Run(ctx context.Context, args ...string) error {
 	}
 	for _, ref := range result.References {
 		fmt.Println(ref.Location)
-		if r.Context > 0 && ref.Context != "" {
-			startLine := max(1, ref.Location.Start().Line()-(r.Context-1))
-			for i, line := range strings.Split(ref.Context, "\n") {
-				fmt.Printf("\t%d: %s\n", startLine+i, line)
-			}
-			fmt.Print("\n")
-		}
+		printContext(ref.Location, ref.Context, r.Context, "\t")
 	}
 	return nil
-}
-
-// extractContext returns the lines of content surrounding the span s,
-// including contextLines-1 lines before the start line and after the end line
-// (so contextLines == 1 returns only the lines covered by s).
-func extractContext(content []byte, s span, contextLines int) string {
-	lines := strings.Split(strings.TrimSuffix(string(content), "\n"), "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSuffix(lines[i], "\r")
-	}
-	padding := contextLines - 1
-	startLine := max(1, s.Start().Line()-padding)
-	endLine := min(len(lines), s.End().Line()+padding)
-	if startLine > endLine || startLine > len(lines) {
-		return ""
-	}
-	return strings.Join(lines[startLine-1:endLine], "\n")
 }
