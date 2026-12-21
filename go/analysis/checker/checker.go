@@ -328,7 +328,6 @@ func (act *Action) execOnce() {
 		TypesSizes:   act.Package.TypesSizes,
 		TypeErrors:   act.Package.TypeErrors,
 		Module:       module,
-		TestOnly:     act.Package.TestOnly,
 
 		ResultOf: inputs,
 		Report: func(d analysis.Diagnostic) {

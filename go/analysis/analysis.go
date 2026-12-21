@@ -105,8 +105,6 @@ type Pass struct {
 
 	Module *Module // the package's enclosing module (possibly nil in some drivers)
 
-	TestOnly bool // package is marked as "test-only" in the build system (not possible using go command)
-
 	// Report reports a Diagnostic, a finding about a specific location
 	// in the analyzed source code such as a potential mistake.
 	// It may be called by the Run function.
