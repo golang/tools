@@ -20,6 +20,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	internalastutil "golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
 //go:embed doc.go
@@ -58,26 +59,20 @@ func checkDeprecated(pass *analysis.Pass) (any, error) {
 		pass.ReportRangef(node, "%s is deprecated: %s", buf, depr.Msg)
 	}
 
-	nodeFilter := []ast.Node{(*ast.SelectorExpr)(nil)}
-	inspector.Preorder(nodeFilter, func(node ast.Node) {
+	for sel := range cursorutil.PreorderFor[*ast.SelectorExpr](inspector.Root()) {
 		// Caveat: this misses dot-imported objects
-		sel, ok := node.(*ast.SelectorExpr)
-		if !ok {
-			return
-		}
-
 		obj := pass.TypesInfo.ObjectOf(sel.Sel)
 		if fn, ok := obj.(*types.Func); ok {
 			obj = fn.Origin()
 		}
 		if obj == nil || obj.Pkg() == nil {
 			// skip invalid sel.Sel.
-			return
+			continue
 		}
 
 		if obj.Pkg() == pass.Pkg {
 			// A package is allowed to use its own deprecated objects
-			return
+			continue
 		}
 
 		// A package "foo" has two related packages "foo_test" and "foo.test", for external tests and the package main
@@ -86,21 +81,21 @@ func checkDeprecated(pass *analysis.Pass) (any, error) {
 
 		if strings.TrimSuffix(pass.Pkg.Path(), "_test") == obj.Pkg().Path() {
 			// foo_test (the external tests of foo) can use objects from foo.
-			return
+			continue
 		}
 		if strings.TrimSuffix(pass.Pkg.Path(), ".test") == obj.Pkg().Path() {
 			// foo.test (the main package of foo's tests) can use objects from foo.
-			return
+			continue
 		}
 		if strings.TrimSuffix(pass.Pkg.Path(), ".test") == strings.TrimSuffix(obj.Pkg().Path(), "_test") {
 			// foo.test (the main package of foo's tests) can use objects from foo's external tests.
-			return
+			continue
 		}
 
 		if depr, ok := deprs.objects[obj]; ok {
 			reportDeprecation(depr, sel)
 		}
-	})
+	}
 
 	for _, f := range pass.Files {
 		for _, spec := range f.Imports {
@@ -196,7 +191,8 @@ func collectDeprecatedNames(pass *analysis.Pass, ins *inspector.Inspector) (depr
 		(*ast.StructType)(nil),
 		(*ast.InterfaceType)(nil),
 	}
-	ins.Preorder(nodeFilter, func(node ast.Node) {
+	for cur := range ins.Root().Preorder(nodeFilter...) {
+		node := cur.Node()
 		var names []*ast.Ident
 		var docs *ast.CommentGroup
 		switch node := node.(type) {
@@ -213,7 +209,7 @@ func collectDeprecatedNames(pass *analysis.Pass, ins *inspector.Inspector) (depr
 					}
 				}
 			default:
-				return
+				continue
 			}
 		case *ast.FuncDecl:
 			docs = node.Doc
@@ -238,7 +234,7 @@ func collectDeprecatedNames(pass *analysis.Pass, ins *inspector.Inspector) (depr
 			// methods.
 			doDocs(names, docs)
 		}
-	})
+	}
 
 	// Every identifier is potentially deprecated, so we will need
 	// to look up facts a lot. Construct maps of all facts propagated

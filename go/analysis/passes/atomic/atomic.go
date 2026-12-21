@@ -15,6 +15,7 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -37,16 +38,12 @@ func run(pass *analysis.Pass) (any, error) {
 
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.AssignStmt)(nil),
-	}
-	inspect.Preorder(nodeFilter, func(node ast.Node) {
-		n := node.(*ast.AssignStmt)
+	for n := range cursorutil.PreorderFor[*ast.AssignStmt](inspect.Root()) {
 		if len(n.Lhs) != len(n.Rhs) {
-			return
+			continue
 		}
 		if len(n.Lhs) == 1 && n.Tok == token.DEFINE {
-			return
+			continue
 		}
 
 		for i, right := range n.Rhs {
@@ -59,7 +56,7 @@ func run(pass *analysis.Pass) (any, error) {
 				checkAtomicAddAssignment(pass, n.Lhs[i], call)
 			}
 		}
-	})
+	}
 	return nil, nil
 }
 

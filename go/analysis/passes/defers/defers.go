@@ -13,6 +13,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -47,14 +48,9 @@ func run(pass *analysis.Pass) (any, error) {
 
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.DeferStmt)(nil),
-	}
-
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		d := n.(*ast.DeferStmt)
+	for d := range cursorutil.PreorderFor[*ast.DeferStmt](inspect.Root()) {
 		ast.Inspect(d.Call, checkDeferCall)
-	})
+	}
 
 	return nil, nil
 }

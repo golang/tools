@@ -17,6 +17,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -38,15 +39,10 @@ func run(pass *analysis.Pass) (any, error) {
 
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.CallExpr)(nil),
-	}
-
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		call := n.(*ast.CallExpr)
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		obj := typeutil.Callee(pass.TypesInfo, call)
 		if !typesinternal.IsFunctionNamed(obj, "sort", "Slice", "SliceStable", "SliceIsSorted") {
-			return
+			continue
 		}
 		callee := obj.(*types.Func)
 
@@ -59,7 +55,7 @@ func run(pass *analysis.Pass) (any, error) {
 
 		switch typ.Underlying().(type) {
 		case *types.Slice, *types.Interface:
-			return
+			continue
 		}
 
 		// Restore typ to the original type, we may unwrap the tuple above,
@@ -128,6 +124,6 @@ func run(pass *analysis.Pass) (any, error) {
 			Message:        fmt.Sprintf("%s's argument must be a slice; is called with %s", callee.FullName(), typ.String()),
 			SuggestedFixes: fixes,
 		})
-	})
+	}
 	return nil, nil
 }

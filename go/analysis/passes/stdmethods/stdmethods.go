@@ -73,7 +73,8 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.FuncDecl)(nil),
 		(*ast.InterfaceType)(nil),
 	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		n := cur.Node()
 		switch n := n.(type) {
 		case *ast.FuncDecl:
 			if n.Recv != nil {
@@ -86,7 +87,7 @@ func run(pass *analysis.Pass) (any, error) {
 				}
 			}
 		}
-	})
+	}
 	return nil, nil
 }
 

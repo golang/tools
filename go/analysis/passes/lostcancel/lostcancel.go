@@ -59,9 +59,10 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.FuncLit)(nil),
 		(*ast.FuncDecl)(nil),
 	}
-	inspect.Preorder(nodeTypes, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeTypes...) {
+		n := cur.Node()
 		runFunc(pass, n)
-	})
+	}
 	return nil, nil
 }
 

@@ -14,6 +14,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
 const Doc = `check for unnecessary type arguments in call expressions
@@ -52,23 +53,21 @@ func run(pass *analysis.Pass) (any, error) {
 func diagnose(fset *token.FileSet, inspect *inspector.Inspector, start, end token.Pos, pkg *types.Package, info *types.Info) []analysis.Diagnostic {
 	var diags []analysis.Diagnostic
 
-	nodeFilter := []ast.Node{(*ast.CallExpr)(nil)}
-	inspect.Preorder(nodeFilter, func(node ast.Node) {
-		call := node.(*ast.CallExpr)
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		x, lbrack, indices, rbrack := astutil.UnpackIndexExpr(call.Fun)
 		ident := calledIdent(x)
 		if ident == nil || len(indices) == 0 {
-			return // no explicit args, nothing to do
+			continue // no explicit args, nothing to do
 		}
 
 		if (start.IsValid() && call.End() < start) || (end.IsValid() && call.Pos() > end) {
-			return // non-overlapping
+			continue // non-overlapping
 		}
 
 		// Confirm that instantiation actually occurred at this ident.
 		idata, ok := info.Instances[ident]
 		if !ok {
-			return // something went wrong, but fail open
+			continue // something went wrong, but fail open
 		}
 		instance := idata.Type
 
@@ -121,7 +120,7 @@ func diagnose(fset *token.FileSet, inspect *inspector.Inspector, start, end toke
 			}
 			// Recheck that our (narrower) fixes overlap with the requested range.
 			if (start.IsValid() && e < start) || (end.IsValid() && s > end) {
-				return // non-overlapping
+				continue // non-overlapping
 			}
 			diags = append(diags, analysis.Diagnostic{
 				Pos:     s,
@@ -133,7 +132,7 @@ func diagnose(fset *token.FileSet, inspect *inspector.Inspector, start, end toke
 				}},
 			})
 		}
-	})
+	}
 
 	return diags
 }

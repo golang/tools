@@ -22,6 +22,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
 //go:embed doc.go
@@ -39,14 +40,11 @@ var Analyzer = &analysis.Analyzer{
 func run(pass *analysis.Pass) (any, error) {
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.StructType)(nil),
-	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		styp, ok := pass.TypesInfo.Types[n.(*ast.StructType)].Type.(*types.Struct)
+	for n := range cursorutil.PreorderFor[*ast.StructType](inspect.Root()) {
+		styp, ok := pass.TypesInfo.Types[n].Type.(*types.Struct)
 		// Type information may be incomplete.
 		if !ok {
-			return
+			continue
 		}
 		var seen namesSeen
 		for i := 0; i < styp.NumFields(); i++ {
@@ -54,7 +52,7 @@ func run(pass *analysis.Pass) (any, error) {
 			tag := styp.Tag(i)
 			checkCanonicalFieldTag(pass, field, tag, &seen)
 		}
-	})
+	}
 	return nil, nil
 }
 

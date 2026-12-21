@@ -69,7 +69,8 @@ func commentRun(pass *analysis.Pass) (any, error) {
 		to   = "// Package comment"
 	)
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
-	inspect.Preorder(nil, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder() {
+		n := cur.Node()
 		if n, ok := n.(*ast.Comment); ok && n.Text == from {
 			pass.Report(analysis.Diagnostic{
 				Pos: n.Pos(),
@@ -83,7 +84,7 @@ func commentRun(pass *analysis.Pass) (any, error) {
 				}},
 			})
 		}
-	})
+	}
 
 	return nil, nil
 }

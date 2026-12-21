@@ -26,6 +26,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/packages"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/diff"
 	"golang.org/x/tools/internal/expect"
 	"golang.org/x/tools/internal/testenv"
@@ -542,9 +543,7 @@ var renameAnalyzer = &analysis.Analyzer{
 			to   = "baz"
 		)
 		inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
-		nodeFilter := []ast.Node{(*ast.Ident)(nil)}
-		inspect.Preorder(nodeFilter, func(n ast.Node) {
-			ident := n.(*ast.Ident)
+		for ident := range cursorutil.PreorderFor[*ast.Ident](inspect.Root()) {
 			if ident.Name == from {
 				msg := fmt.Sprintf("renaming %q to %q", from, to)
 				pass.Report(analysis.Diagnostic{
@@ -561,7 +560,7 @@ var renameAnalyzer = &analysis.Analyzer{
 					}},
 				})
 			}
-		})
+		}
 		return nil, nil
 	},
 }

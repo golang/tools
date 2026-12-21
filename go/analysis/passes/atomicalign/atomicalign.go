@@ -15,6 +15,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -38,9 +39,6 @@ func run(pass *analysis.Pass) (any, error) {
 	}
 
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
-	nodeFilter := []ast.Node{
-		(*ast.CallExpr)(nil),
-	}
 	funcNames := []string{
 		"AddInt64", "AddUint64",
 		"LoadInt64", "LoadUint64",
@@ -49,14 +47,13 @@ func run(pass *analysis.Pass) (any, error) {
 		"CompareAndSwapInt64", "CompareAndSwapUint64",
 	}
 
-	inspect.Preorder(nodeFilter, func(node ast.Node) {
-		call := node.(*ast.CallExpr)
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		obj := typeutil.Callee(pass.TypesInfo, call)
 		if typesinternal.IsFunctionNamed(obj, "sync/atomic", funcNames...) {
 			// For all the listed functions, the expression to check is always the first function argument.
 			check64BitAlignment(pass, obj.Name(), call.Args[0])
 		}
-	})
+	}
 
 	return nil, nil
 }

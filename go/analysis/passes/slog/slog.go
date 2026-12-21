@@ -21,6 +21,7 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -52,22 +53,19 @@ const (
 func run(pass *analysis.Pass) (any, error) {
 	var attrType types.Type // The type of slog.Attr
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
-	nodeFilter := []ast.Node{
-		(*ast.CallExpr)(nil),
-	}
-	inspect.Preorder(nodeFilter, func(node ast.Node) {
-		call := node.(*ast.CallExpr)
+nextCall:
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		fn := typeutil.StaticCallee(pass.TypesInfo, call)
 		if fn == nil {
-			return // not a static call
+			continue // not a static call
 		}
 		if call.Ellipsis != token.NoPos {
-			return // skip calls with "..." args
+			continue // skip calls with "..." args
 		}
 		skipArgs, ok := kvFuncSkipArgs(fn)
 		if !ok {
 			// Not a slog function that takes key-value pairs.
-			return
+			continue
 		}
 		// Here we know that fn.Pkg() is "log/slog".
 		if attrType == nil {
@@ -80,7 +78,7 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 		if len(call.Args) <= skipArgs {
 			// Too few args; perhaps there are no k-v pairs.
-			return
+			continue
 		}
 
 		// Check this call.
@@ -121,7 +119,7 @@ func run(pass *analysis.Pass) (any, error) {
 							shortName(fn), astutil.Format(pass.Fset, arg), astutil.Format(pass.Fset, unknownArg))
 					}
 					// Stop here so we report at most one missing key per call.
-					return
+					continue nextCall
 				}
 
 			case value:
@@ -153,7 +151,7 @@ func run(pass *analysis.Pass) (any, error) {
 				pass.ReportRangef(call, "call to %s has a missing or misplaced value", shortName(fn))
 			}
 		}
-	})
+	}
 	return nil, nil
 }
 

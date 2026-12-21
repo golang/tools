@@ -73,7 +73,8 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.Ident)(nil),
 	}
 	var fileVersion string // "" => no check
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		n := cur.Node()
 		switch n := n.(type) {
 		case *ast.File:
 			if ast.IsGenerated(n) {
@@ -98,7 +99,7 @@ func run(pass *analysis.Pass) (any, error) {
 				}
 			}
 		}
-	})
+	}
 	return nil, nil
 }
 

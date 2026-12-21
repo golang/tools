@@ -14,6 +14,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -44,14 +45,10 @@ func run(pass *analysis.Pass) (any, error) {
 
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.CallExpr)(nil),
-	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		call := n.(*ast.CallExpr)
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		fn := typeutil.StaticCallee(pass.TypesInfo, call)
 		if fn == nil {
-			return // not a static call
+			continue // not a static call
 		}
 
 		// Classify the callee (without allocating memory).
@@ -79,17 +76,17 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		}
 		if argidx < 0 {
-			return // not a function we are interested in
+			continue // not a function we are interested in
 		}
 
 		if len(call.Args) < argidx+1 {
-			return // not enough arguments, e.g. called with return values of another function
+			continue // not enough arguments, e.g. called with return values of another function
 		}
 
 		t := pass.TypesInfo.Types[call.Args[argidx]].Type
 		switch t.Underlying().(type) {
 		case *types.Pointer, *types.Interface, *types.TypeParam:
-			return
+			continue
 		}
 
 		switch argidx {
@@ -98,6 +95,6 @@ func run(pass *analysis.Pass) (any, error) {
 		case 1:
 			pass.Reportf(call.Lparen, "call of %s passes non-pointer as second argument", fn.Name())
 		}
-	})
+	}
 	return nil, nil
 }

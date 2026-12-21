@@ -38,7 +38,8 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.StarExpr)(nil),
 		(*ast.UnaryExpr)(nil),
 	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		n := cur.Node()
 		switch x := n.(type) {
 		case *ast.CallExpr:
 			if len(x.Args) == 1 &&
@@ -53,13 +54,13 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		case *ast.UnaryExpr:
 			if x.Op != token.AND {
-				return
+				continue
 			}
 			if t := pass.TypesInfo.Types[x.X].Type; isReflectHeader(t) {
 				pass.ReportRangef(x, "possible misuse of %s", t)
 			}
 		}
-	})
+	}
 	return nil, nil
 }
 

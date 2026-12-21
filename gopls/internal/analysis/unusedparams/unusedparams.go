@@ -78,7 +78,8 @@ func run(pass *analysis.Pass) (any, error) {
 			(*ast.CallExpr)(nil),
 			(*ast.InterfaceType)(nil),
 		}
-		inspect.Preorder(filter, func(n ast.Node) {
+		for cur := range inspect.Root().Preorder(filter...) {
+			n := cur.Node()
 			switch n := n.(type) {
 			case *ast.CallExpr:
 				id := typesinternal.UsedIdent(pass.TypesInfo, n.Fun)
@@ -103,7 +104,7 @@ func run(pass *analysis.Pass) (any, error) {
 					}
 				}
 			}
-		})
+		}
 
 		for id, obj := range pass.TypesInfo.Uses {
 			if !callPosn.Contains(id) {

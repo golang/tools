@@ -44,19 +44,21 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.IfStmt)(nil),
 		(*ast.SwitchStmt)(nil),
 	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		n := cur.Node()
 		// TODO(adonovan): move updateDead into this file.
 		updateDead(pass.TypesInfo, dead, n)
-	})
+	}
 
 	nodeFilter = []ast.Node{
 		(*ast.AssignStmt)(nil),
 		(*ast.BinaryExpr)(nil),
 	}
-	inspect.Preorder(nodeFilter, func(node ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		node := cur.Node()
 		if dead[node] {
 			// Skip shift checks on unreachable nodes.
-			return
+			continue
 		}
 
 		switch node := node.(type) {
@@ -66,13 +68,13 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		case *ast.AssignStmt:
 			if len(node.Lhs) != 1 || len(node.Rhs) != 1 {
-				return
+				continue
 			}
 			if node.Tok == token.SHL_ASSIGN || node.Tok == token.SHR_ASSIGN {
 				checkLongShift(pass, node, node.Lhs[0], node.Rhs[0])
 			}
 		}
-	})
+	}
 	return nil, nil
 }
 

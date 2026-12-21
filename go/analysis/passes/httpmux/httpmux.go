@@ -19,6 +19,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -48,19 +49,14 @@ func run(pass *analysis.Pass) (any, error) {
 	// Look for calls to ServeMux.Handle or ServeMux.HandleFunc.
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.CallExpr)(nil),
-	}
-
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		call := n.(*ast.CallExpr)
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		if isServeMuxRegisterCall(pass, call) {
 			pat, ok := stringConstantExpr(pass, call.Args[0])
 			if ok && likelyEnhancedPattern(pat) {
 				pass.ReportRangef(call.Args[0], "possible enhanced ServeMux pattern used with Go version before 1.22 (update go.mod file?)")
 			}
 		}
-	})
+	}
 	return nil, nil
 }
 

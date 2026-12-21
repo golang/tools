@@ -618,7 +618,8 @@ func checkCalls(pass *analysis.Pass, res *Result) {
 	}
 
 	var fileVersion string // for selectively suppressing checks; "" if unknown.
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		n := cur.Node()
 		switch n := n.(type) {
 		case *ast.File:
 			fileVersion = versions.Lang(versions.FileVersion(pass.TypesInfo, n))
@@ -634,7 +635,7 @@ func checkCalls(pass *analysis.Pass, res *Result) {
 				}
 			}
 		}
-	})
+	}
 }
 
 func fullname(obj types.Object) string {

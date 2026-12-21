@@ -15,6 +15,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -32,15 +33,11 @@ var Analyzer = &analysis.Analyzer{
 func run(pass *analysis.Pass) (any, error) {
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.BinaryExpr)(nil),
-	}
 	seen := make(map[*ast.BinaryExpr]bool)
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		e := n.(*ast.BinaryExpr)
+	for e := range cursorutil.PreorderFor[*ast.BinaryExpr](inspect.Root()) {
 		if seen[e] {
 			// Already processed as a subexpression of an earlier node.
-			return
+			continue
 		}
 
 		var op boolOp
@@ -50,7 +47,7 @@ func run(pass *analysis.Pass) (any, error) {
 		case token.LAND:
 			op = and
 		default:
-			return
+			continue
 		}
 
 		comm := op.commutativeSets(pass.TypesInfo, e, seen)
@@ -58,7 +55,7 @@ func run(pass *analysis.Pass) (any, error) {
 			op.checkRedundant(pass, exprs)
 			op.checkSuspect(pass, exprs)
 		}
-	})
+	}
 	return nil, nil
 }
 
