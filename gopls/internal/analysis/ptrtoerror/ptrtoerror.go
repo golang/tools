@@ -17,6 +17,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
 //go:embed doc.go
@@ -186,8 +187,8 @@ func run(pass *analysis.Pass) (any, error) {
 		// are not in scope in a package-level declaration.
 		var fixes []analysis.SuggestedFix
 		if curIdent, ok := inspect.Root().FindByPos(tname.Pos(), tname.Pos()); ok && tspec.TypeParams == nil {
-			for curDecl := range curIdent.Enclosing((*ast.GenDecl)(nil)) {
-				pos := curDecl.Node().End()
+			if decl, _ := cursorutil.FirstEnclosing[*ast.GenDecl](curIdent); decl != nil {
+				pos := decl.End()
 				fixes = []analysis.SuggestedFix{
 					{
 						Message: fmt.Sprintf(`Declare that %s implements error`, tname.Name()),
@@ -206,7 +207,6 @@ func run(pass *analysis.Pass) (any, error) {
 						}},
 					},
 				}
-				break
 			}
 		}
 		pass.Report(analysis.Diagnostic{

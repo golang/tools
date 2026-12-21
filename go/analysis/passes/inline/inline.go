@@ -22,6 +22,7 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/packagepath"
 	"golang.org/x/tools/internal/refactor"
@@ -266,11 +267,10 @@ func (a *analyzer) withinTestOf(curUse inspector.Cursor, target types.Object) bo
 		return true
 	}
 
-	curFuncDecl, ok := moreiters.First(curUse.Enclosing((*ast.FuncDecl)(nil)))
-	if !ok {
+	funcDecl, _ := cursorutil.FirstEnclosing[*ast.FuncDecl](curUse)
+	if funcDecl == nil {
 		return false // not in a function
 	}
-	funcDecl := curFuncDecl.Node().(*ast.FuncDecl)
 	if funcDecl.Recv != nil {
 		return false // not a test func
 	}

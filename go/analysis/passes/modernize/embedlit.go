@@ -19,6 +19,7 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/typesinternal/typeindex"
 	"golang.org/x/tools/internal/versions"
@@ -231,9 +232,9 @@ func embedlitCombine(pass *analysis.Pass, index *typeindex.Index, info *types.In
 			return nil
 		}
 		lhs = spec.Names[0]
-		if decl, ok := moreiters.First(curLit.Enclosing((*ast.DeclStmt)(nil))); ok {
-			if gdecl, ok := decl.Node().(*ast.DeclStmt).Decl.(*ast.GenDecl); ok && len(gdecl.Specs) == 1 {
-				curStmt = decl
+		if declStmt, curDeclStmt := cursorutil.FirstEnclosing[*ast.DeclStmt](curLit); declStmt != nil {
+			if gdecl, ok := declStmt.Decl.(*ast.GenDecl); ok && len(gdecl.Specs) == 1 {
+				curStmt = curDeclStmt
 			}
 		}
 	default:

@@ -95,10 +95,7 @@ func Inline(caller *Caller, callee *Callee, opts *Options) (res *Result, err err
 	// if any, from the cursor.
 	caller.call = caller.Call.Node().(*ast.CallExpr)
 	caller.file = astutil.EnclosingFile(caller.Call)
-	caller.enclosingFunc = nil
-	for cur := range caller.Call.Enclosing((*ast.FuncDecl)(nil)) {
-		caller.enclosingFunc = cur.Node().(*ast.FuncDecl)
-	}
+	caller.enclosingFunc, _ = cursorutil.FirstEnclosing[*ast.FuncDecl](caller.Call)
 
 	st := &state{
 		caller: caller,

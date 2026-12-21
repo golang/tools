@@ -26,6 +26,7 @@ import (
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/driverutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/diff"
 	"golang.org/x/tools/internal/expect"
 	"golang.org/x/tools/internal/refactor"
@@ -218,14 +219,13 @@ func doInlineNote(logf func(string, ...any), pkg *packages.Package, file *ast.Fi
 	var caller *inline.Caller
 	{
 		cur, _ := inspector.New([]*ast.File{file}).Root().FindByPos(startPos, endPos)
-		for curCall := range cur.Enclosing((*ast.CallExpr)(nil)) {
+		if _, curCall := cursorutil.FirstEnclosing[*ast.CallExpr](cur); curCall.Valid() {
 			caller = &inline.Caller{
 				Fset:  pkg.Fset,
 				Types: pkg.Types,
 				Info:  pkg.TypesInfo,
 				Call:  curCall,
 			}
-			break
 		}
 		if caller == nil {
 			return fmt.Errorf("no enclosing call")

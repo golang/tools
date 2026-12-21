@@ -77,15 +77,16 @@ func New(files []*ast.File) *Inspector {
 // An event represents a push or a pop
 // of an ast.Node during a traversal.
 type event struct {
+	// Storing only the 2nd (value) word of node as an
+	// unsafe.Pointer and recovering the 1st (type) from the
+	// sole bit in typ reduces allocation by 25% but is
+	// not faster because a 3-word event is not cache-aligned.
+
 	node   ast.Node
 	typ    uint64 // typeOf(node) on push event, or union of typ strictly between push and pop events on pop events
 	index  int32  // index of corresponding push or pop event
 	parent int32  // index of parent's push node (push nodes only), or packed edge kind/index (pop nodes only)
 }
-
-// TODO: Experiment with storing only the second word of event.node (unsafe.Pointer).
-// Type can be recovered from the sole bit in typ.
-// [Tried this, wasn't faster. --adonovan]
 
 // Preorder visits all the nodes of the files supplied to [New] in
 // depth-first order. It calls f(n) for each node n before it visits
