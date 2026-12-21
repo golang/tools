@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal/typeindex"
 )
 
@@ -51,8 +52,7 @@ func run(pass *analysis.Pass) (any, error) {
 	//		for range f(...) { ... }
 	// 	}
 	// }
-	for curDecl := range inspector.Root().Preorder((*ast.FuncDecl)(nil)) {
-		decl := curDecl.Node().(*ast.FuncDecl)
+	for decl, curDecl := range cursorutil.PreorderFor[*ast.FuncDecl](inspector.Root()) {
 		fn := info.Defs[decl.Name].(*types.Func)
 		results := fn.Signature().Results()
 		if results.Len() != 1 {
@@ -68,13 +68,11 @@ func run(pass *analysis.Pass) (any, error) {
 			continue // result not iter.Seq{,2}
 		}
 		// Have: a FuncDecl that returns an iterator.
-		for curRet := range curDecl.Preorder((*ast.ReturnStmt)(nil)) {
-			ret := curRet.Node().(*ast.ReturnStmt)
+		for ret, curRet := range cursorutil.PreorderFor[*ast.ReturnStmt](curDecl) {
 			if len(ret.Results) != 1 || !is[*ast.FuncLit](ret.Results[0]) {
 				continue // not "return func(){...}"
 			}
-			for curRange := range curRet.Preorder((*ast.RangeStmt)(nil)) {
-				rng := curRange.Node().(*ast.RangeStmt)
+			for rng := range cursorutil.PreorderFor[*ast.RangeStmt](curRet) {
 				call, ok := rng.X.(*ast.CallExpr)
 				if !ok {
 					continue

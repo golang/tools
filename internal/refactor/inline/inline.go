@@ -349,8 +349,7 @@ func newImportState(logf func(string, ...any), caller *Caller, callee *gobCallee
 		}
 	}
 
-	for curSpec := range cursorutil.EnclosingFile(caller.Call).Preorder((*ast.ImportSpec)(nil)) {
-		imp := curSpec.Node().(*ast.ImportSpec)
+	for imp, curSpec := range cursorutil.PreorderFor[*ast.ImportSpec](cursorutil.EnclosingFile(caller.Call)) {
 		if pkgName, ok := importedPkgName(caller.Info, imp); ok &&
 			pkgName.Name() != "." &&
 			pkgName.Name() != "_" {

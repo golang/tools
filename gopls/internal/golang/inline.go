@@ -21,6 +21,7 @@ import (
 	"golang.org/x/tools/gopls/internal/cache/parsego"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/refactor/inline"
@@ -196,8 +197,7 @@ func canInlineVariable(info *types.Info, curFile inspector.Cursor, start, end to
 	if !found {
 		root = curFile
 	}
-	for cur := range root.Preorder((*ast.Ident)(nil)) {
-		id := cur.Node().(*ast.Ident)
+	for id, cur := range cursorutil.PreorderFor[*ast.Ident](root) {
 		if info.Uses[id] == v && typesinternal.IsAssignedOrAddressTaken(info, cur) {
 			return inspector.Cursor{}, inspector.Cursor{}, false
 		}
@@ -239,11 +239,10 @@ func inlineVariableOne(pkg *cache.Package, pgf *parsego.File, start, end token.P
 		pos   = use.Pos()
 		scope = info.Scopes[pgf.File].Innermost(pos)
 	)
-	for curIdent := range curRHS.Preorder((*ast.Ident)(nil)) {
+	for id, curIdent := range cursorutil.PreorderFor[*ast.Ident](curRHS) {
 		if curIdent.ParentEdgeKind() == edge.SelectorExpr_Sel {
 			continue // ignore f in x.f
 		}
-		id := curIdent.Node().(*ast.Ident)
 		obj1 := info.Uses[id]
 		if obj1 == nil {
 			continue // undefined; or a def, not a use

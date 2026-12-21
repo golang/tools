@@ -20,6 +20,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
 //go:embed doc.go
@@ -35,8 +36,7 @@ var Analyzer = &analysis.Analyzer{
 
 func run(pass *analysis.Pass) (any, error) {
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
-	for curStruct := range inspect.Root().Preorder((*ast.StructType)(nil)) {
-		s := curStruct.Node().(*ast.StructType)
+	for s, curStruct := range cursorutil.PreorderFor[*ast.StructType](inspect.Root()) {
 		// For every named struct defined as "type Name struct { ... }",
 		// the *ast.StructType node has a parent *ast.TypeSpec,
 		// which contains the struct's name in its Name field.

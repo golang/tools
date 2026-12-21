@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/typeparams"
 	"golang.org/x/tools/internal/typesinternal"
@@ -72,8 +73,7 @@ func rangeint(pass *analysis.Pass) (any, error) {
 
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_22) {
 	nextLoop:
-		for curLoop := range curFile.Preorder((*ast.ForStmt)(nil)) {
-			loop := curLoop.Node().(*ast.ForStmt)
+		for loop, curLoop := range cursorutil.PreorderFor[*ast.ForStmt](curFile) {
 			if init, ok := loop.Init.(*ast.AssignStmt); ok &&
 				isSimpleAssign(init) &&
 				is[*ast.Ident](init.Lhs[0]) &&

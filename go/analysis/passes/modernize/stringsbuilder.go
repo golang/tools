@@ -22,6 +22,7 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/typesinternal/typeindex"
 )
@@ -54,8 +55,7 @@ func stringsbuilder(pass *analysis.Pass) (any, error) {
 	// Gather all local string variables that appear on the
 	// LHS of some string += string assignment.
 	candidates := make(map[*types.Var]bool)
-	for curAssign := range inspect.Root().Preorder((*ast.AssignStmt)(nil)) {
-		assign := curAssign.Node().(*ast.AssignStmt)
+	for assign := range cursorutil.PreorderFor[*ast.AssignStmt](inspect.Root()) {
 		if assign.Tok == token.ADD_ASSIGN && is[*ast.Ident](assign.Lhs[0]) {
 			if v, ok := info.Uses[assign.Lhs[0].(*ast.Ident)].(*types.Var); ok &&
 				v.Kind() == types.LocalVar &&

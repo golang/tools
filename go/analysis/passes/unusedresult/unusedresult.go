@@ -26,6 +26,7 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -136,11 +137,8 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 	}
 
-	nodeFilter := []ast.Node{
-		(*ast.ExprStmt)(nil),
-	}
-	for cur := range inspect.Root().Preorder(nodeFilter...) {
-		call, ok := ast.Unparen(cur.Node().(*ast.ExprStmt).X).(*ast.CallExpr)
+	for stmt, cur := range cursorutil.PreorderFor[*ast.ExprStmt](inspect.Root()) {
+		call, ok := ast.Unparen(stmt.X).(*ast.CallExpr)
 		if !ok {
 			continue // not a call statement
 		}

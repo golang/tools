@@ -29,6 +29,7 @@ import (
 	"golang.org/x/tools/gopls/internal/util/bug"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/typesinternal"
@@ -442,8 +443,7 @@ func localImplementations(ctx context.Context, snapshot *cache.Snapshot, pkg *ca
 
 	// Scan through all type declarations in the syntax.
 	for _, pgf := range pkg.CompiledGoFiles() {
-		for cur := range pgf.Cursor().Preorder((*ast.TypeSpec)(nil)) {
-			spec := cur.Node().(*ast.TypeSpec)
+		for spec := range cursorutil.PreorderFor[*ast.TypeSpec](pgf.Cursor()) {
 			if spec.Name == id {
 				continue // avoid self-comparison of query type
 			}

@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/go/ast/edge"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 	"golang.org/x/tools/internal/typesinternal/typeindex"
 )
@@ -621,8 +622,7 @@ func DeleteUnusedVars(index *typeindex.Index, info *types.Info, tokFile *token.F
 
 	// Count number of deletions of each var.
 	delcount := make(map[*types.Var]int)
-	for curId := range curDelend.Preorder((*ast.Ident)(nil)) {
-		id := curId.Node().(*ast.Ident)
+	for id := range cursorutil.PreorderFor[*ast.Ident](curDelend) {
 		if v, ok := info.Uses[id].(*types.Var); ok && v.Kind() == types.LocalVar {
 			delcount[v]++
 		}

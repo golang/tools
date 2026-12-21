@@ -20,6 +20,7 @@ import (
 	"golang.org/x/tools/gopls/internal/file"
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/util/asm"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/event"
 )
 
@@ -188,8 +189,7 @@ func References(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, p
 
 	// Scan Go files in the declaring package for references to the symbol.
 	for _, pgf := range declPkg.CompiledGoFiles() {
-		for curId := range pgf.Cursor().Preorder((*ast.Ident)(nil)) {
-			id := curId.Node().(*ast.Ident)
+		for id := range cursorutil.PreorderFor[*ast.Ident](pgf.Cursor()) {
 			curObj := declPkg.TypesInfo().ObjectOf(id)
 			if curObj != symbolObj {
 				continue

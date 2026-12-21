@@ -14,6 +14,7 @@ import (
 	"golang.org/x/tools/go/ast/edge"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -37,8 +38,7 @@ func run(pass *analysis.Pass) (any, error) {
 		return nil, nil
 	}
 
-	for curCall := range inspect.Root().Preorder((*ast.CallExpr)(nil)) {
-		call := curCall.Node().(*ast.CallExpr)
+	for call, curCall := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		if !isHTTPFuncOrMethodOnClient(pass.TypesInfo, call) {
 			continue // the function call is not related to this check.
 		}

@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"golang.org/x/tools/go/ast/inspector"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
 // TestIsAssignedOrAddressTaken tests [IsAssignedOrAddressTaken].
@@ -235,8 +236,7 @@ func TestIsAssignedOrAddressTaken_IllTyped(t *testing.T) {
 		info := NewTypesInfo()
 		conf.Check("p", fset, []*ast.File{file}, info)
 
-		for cur := range inspector.New([]*ast.File{file}).Root().Preorder((*ast.Ident)(nil)) {
-			id := cur.Node().(*ast.Ident)
+		for id, cur := range cursorutil.PreorderFor[*ast.Ident](inspector.New([]*ast.File{file}).Root()) {
 			if id.Name != "x" || info.Defs[id] != nil {
 				continue // not a use of x
 			}

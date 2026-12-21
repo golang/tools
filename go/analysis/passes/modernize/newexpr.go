@@ -19,6 +19,7 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/versions"
 )
@@ -43,8 +44,7 @@ func run(pass *analysis.Pass) (any, error) {
 	//	func f(x T) *T { return &x }
 	//
 	// meaning that it is equivalent to new(x), if x has type T.
-	for curFuncDecl := range inspect.Root().Preorder((*ast.FuncDecl)(nil)) {
-		decl := curFuncDecl.Node().(*ast.FuncDecl)
+	for decl, curFuncDecl := range cursorutil.PreorderFor[*ast.FuncDecl](inspect.Root()) {
 		fn := info.Defs[decl.Name].(*types.Func)
 		if decl.Body != nil && len(decl.Body.List) == 1 {
 			if ret, ok := decl.Body.List[0].(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
@@ -128,8 +128,7 @@ func run(pass *analysis.Pass) (any, error) {
 	// Report and transform calls, when safe.
 	// In effect, this is inlining the new-like function
 	// even before we have marked the callee with //go:fix inline.
-	for curCall := range inspect.Root().Preorder((*ast.CallExpr)(nil)) {
-		call := curCall.Node().(*ast.CallExpr)
+	for call, curCall := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		var fact newLike
 		if fn, ok := typeutil.Callee(info, call).(*types.Func); ok &&
 			pass.ImportObjectFact(fn, &fact) {

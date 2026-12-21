@@ -19,6 +19,7 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/typesinternal"
 	"golang.org/x/tools/internal/typesinternal/typeindex"
@@ -78,9 +79,7 @@ func slicesbackward(pass *analysis.Pass) (any, error) {
 		file := curFile.Node().(*ast.File)
 
 	nextLoop:
-		for curLoop := range curFile.Preorder((*ast.ForStmt)(nil)) {
-			loop := curLoop.Node().(*ast.ForStmt)
-
+		for loop, curLoop := range cursorutil.PreorderFor[*ast.ForStmt](curFile) {
 			// Match init:  i := len(s) - 1.
 			init, ok := loop.Init.(*ast.AssignStmt)
 			if !ok || !isSimpleAssign(init) {
@@ -245,8 +244,8 @@ func slicesbackward(pass *analysis.Pass) (any, error) {
 			// Checking every such case would be excessively conservative.
 			if sliceIdxs > 0 {
 				curSlice, _ := curLoop.FindNode(sliceExpr)
-				for curIdent := range curSlice.Preorder((*ast.Ident)(nil)) {
-					if v, ok := info.Uses[curIdent.Node().(*ast.Ident)].(*types.Var); ok {
+				for id := range cursorutil.PreorderFor[*ast.Ident](curSlice) {
+					if v, ok := info.Uses[id].(*types.Var); ok {
 						for curUse := range index.Uses(v) {
 							// For a field use, check the selector itself: assigning
 							// ptr.items does not assign to the pointer ptr.

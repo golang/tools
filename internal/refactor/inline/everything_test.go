@@ -20,6 +20,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/types/typeutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/diff"
 	"golang.org/x/tools/internal/refactor/inline"
 	"golang.org/x/tools/internal/testenv"
@@ -99,8 +100,7 @@ func TestEverything(t *testing.T) {
 		// Find all static function calls in the package.
 		for _, callerFile := range callerPkg.Syntax {
 			noMutCheck := checkNoMutation(callerFile)
-			for curCall := range inspector.New([]*ast.File{callerFile}).Root().Preorder((*ast.CallExpr)(nil)) {
-				call := curCall.Node().(*ast.CallExpr)
+			for call, curCall := range cursorutil.PreorderFor[*ast.CallExpr](inspector.New([]*ast.File{callerFile}).Root()) {
 				fn := typeutil.StaticCallee(callerPkg.TypesInfo, call)
 				if fn == nil {
 					continue

@@ -1927,8 +1927,7 @@ func replaceBranchStmtWithReturnStmt(block ast.Node, br *ast.BranchStmt, ret *as
 // lies outside the (start, end) range.
 func freeBranches(info *types.Info, cur inspector.Cursor, start, end token.Pos) (free []*ast.BranchStmt) {
 nextBranch:
-	for curBr := range cur.Preorder((*ast.BranchStmt)(nil)) {
-		br := curBr.Node().(*ast.BranchStmt)
+	for br, curBr := range cursorutil.PreorderFor[*ast.BranchStmt](cur) {
 		if br.End() < start || br.Pos() > end {
 			continue
 		}

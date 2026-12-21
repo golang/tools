@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal/typeindex"
 	"golang.org/x/tools/internal/versions"
 )
@@ -60,9 +61,7 @@ func stringsseq(pass *analysis.Pass) (any, error) {
 	}
 
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_24) {
-		for curRange := range curFile.Preorder((*ast.RangeStmt)(nil)) {
-			rng := curRange.Node().(*ast.RangeStmt)
-
+		for rng, curRange := range cursorutil.PreorderFor[*ast.RangeStmt](curFile) {
 			// Reject "for i, line := ..." since SplitSeq is not an iter.Seq2.
 			// (We require that i is blank.)
 			if id, ok := rng.Key.(*ast.Ident); ok && id.Name != "_" {

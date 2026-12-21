@@ -814,9 +814,7 @@ func refactorRewriteEliminateDotImport(ctx context.Context, req *codeActionsRequ
 
 	// Go through each use of the dot imported package, checking its scope for
 	// shadowing and calculating an edit to qualify the identifier.
-	for curId := range req.pgf.Cursor().Preorder((*ast.Ident)(nil)) {
-		ident := curId.Node().(*ast.Ident)
-
+	for ident, curId := range cursorutil.PreorderFor[*ast.Ident](req.pgf.Cursor()) {
 		// Only keep identifiers that use a symbol from the
 		// dot imported package.
 		use := req.pkg.TypesInfo().Uses[ident]
@@ -947,8 +945,7 @@ func selectionContainsStruct(cursor inspector.Cursor, start, end token.Pos, remo
 	}
 
 	// Handles case where selection contains struct but may contain other nodes, including other structs.
-	for c := range cur.Preorder((*ast.StructType)(nil)) {
-		node := c.Node().(*ast.StructType)
+	for node := range cursorutil.PreorderFor[*ast.StructType](cur) {
 		// Check that at least one field is located within the selection. If we are removing tags, that field
 		// must also have a struct tag, otherwise we do not provide the code action.
 		if selectionContainsStructField(node, start, end, removeTags) {

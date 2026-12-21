@@ -20,6 +20,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/typesinternal"
 )
@@ -41,8 +42,7 @@ func run(pass *analysis.Pass) (any, error) {
 		info    = pass.TypesInfo
 	)
 
-	for curAssign := range inspect.Root().Preorder((*ast.AssignStmt)(nil)) {
-		stmt := curAssign.Node().(*ast.AssignStmt)
+	for stmt, curAssign := range cursorutil.PreorderFor[*ast.AssignStmt](inspect.Root()) {
 		if stmt.Tok != token.ASSIGN {
 			continue // ignore :=
 		}

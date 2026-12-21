@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typeparams"
 )
 
@@ -40,9 +41,7 @@ func init() {
 func run(pass *analysis.Pass) (any, error) {
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	for curLit := range inspect.Root().Preorder((*ast.CompositeLit)(nil)) {
-		complit := curLit.Node().(*ast.CompositeLit)
-
+	for complit := range cursorutil.PreorderFor[*ast.CompositeLit](inspect.Root()) {
 		// Skip empty or partly/fully keyed literals.
 		if len(complit.Elts) == 0 ||
 			slices.ContainsFunc(complit.Elts, func(e ast.Expr) bool { return is[*ast.KeyValueExpr](e) }) {

@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/refactor"
 )
@@ -67,8 +68,7 @@ func run(pass *analysis.Pass) (any, error) {
 				// Also delete any assignments to the unused variable (golang/go#81809).
 				if v, ok := pass.TypesInfo.Defs[ident].(*types.Var); ok {
 					if curFunc, ok := moreiters.First(curId.Enclosing((*ast.FuncDecl)(nil), (*ast.FuncLit)(nil))); ok {
-						for curUse := range curFunc.Preorder((*ast.Ident)(nil)) {
-							useIdent := curUse.Node().(*ast.Ident)
+						for useIdent, curUse := range cursorutil.PreorderFor[*ast.Ident](curFunc) {
 							if pass.TypesInfo.Uses[useIdent] == v {
 								if slices.ContainsFunc(edits, func(e analysis.TextEdit) bool {
 									return e.Pos <= useIdent.Pos() && useIdent.End() <= e.End

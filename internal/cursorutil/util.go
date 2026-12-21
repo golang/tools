@@ -11,6 +11,7 @@ package cursorutil
 
 import (
 	"go/ast"
+	"iter"
 
 	"golang.org/x/tools/go/ast/inspector"
 	// no dependencies other than those of Cursor!
@@ -44,4 +45,32 @@ func FirstEnclosing[N ast.Node](cur inspector.Cursor) (N, inspector.Cursor) {
 		return cur.Node().(N), cur
 	}
 	return typ, inspector.Cursor{}
+}
+
+// PreorderFor returns an iterator over the nodes of type N in the
+// subtree rooted at cur, in depth-first order. It yields each node
+// both as a value of type N and as a [inspector.Cursor] for it.
+// N must be a pointer-to-struct type that implements [ast.Node].
+//
+// It is equivalent to cur.Preorder((N)(nil)) followed by a type
+// assertion of each Cursor's Node to N, but more convenient:
+//
+//	for call := range cursorutil.PreorderFor[*ast.CallExpr](cur) { ... }
+//	for call, curCall := range cursorutil.PreorderFor[*ast.CallExpr](cur) { ... }
+//
+// TODO(adonovan): replace by a generic method Cursor.PreorderFor
+// once x/tools can use generic methods (go1.27).
+func PreorderFor[N interface {
+	*S
+	ast.Node
+}, S any](cur inspector.Cursor) iter.Seq2[N, inspector.Cursor] {
+	// PreorderFor does nothing but return the iterator closure,
+	// so that it is cheap enough to inline; see [inspector.Cursor.Preorder].
+	return func(yield func(N, inspector.Cursor) bool) {
+		for cur := range cur.Preorder((N)(nil)) {
+			if !yield(cur.Node().(N), cur) {
+				break
+			}
+		}
+	}
 }

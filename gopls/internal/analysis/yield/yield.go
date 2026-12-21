@@ -38,6 +38,7 @@ import (
 	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/flow"
 	"golang.org/x/tools/internal/typesinternal"
 )
@@ -97,8 +98,7 @@ func run(pass *analysis.Pass) (any, error) {
 		yieldCalls = make(map[token.Pos]*ast.CallExpr) // keyed by CallExpr.Lparen.
 		inspector  = pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 	)
-	for curCall := range inspector.Root().Preorder((*ast.CallExpr)(nil)) {
-		call := curCall.Node().(*ast.CallExpr)
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspector.Root()) {
 		if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "yield" {
 			if sig, ok := pass.TypesInfo.TypeOf(id).(*types.Signature); ok &&
 				sig.Params().Len() < 3 &&

@@ -17,6 +17,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/typeparams"
 	"golang.org/x/tools/internal/typesinternal"
@@ -229,9 +230,7 @@ func mapsloop(pass *analysis.Pass) (any, error) {
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_23) {
 		file := curFile.Node().(*ast.File)
 
-		for curRange := range curFile.Preorder((*ast.RangeStmt)(nil)) {
-			rng := curRange.Node().(*ast.RangeStmt)
-
+		for rng, curRange := range cursorutil.PreorderFor[*ast.RangeStmt](curFile) {
 			if rng.Tok == token.DEFINE &&
 				rng.Key != nil &&
 				rng.Value != nil &&

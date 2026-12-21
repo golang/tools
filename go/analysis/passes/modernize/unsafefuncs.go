@@ -18,6 +18,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/typeparams"
@@ -78,9 +79,8 @@ func unsafefuncs(pass *analysis.Pass) (any, error) {
 	//
 	// (Start from sum, not conversion, as it is not
 	// uncommon to use a local type alias for unsafe.Pointer.)
-	for curSum := range inspect.Root().Preorder((*ast.BinaryExpr)(nil)) {
-		if sum, ok := curSum.Node().(*ast.BinaryExpr); ok &&
-			sum.Op == token.ADD &&
+	for sum, curSum := range cursorutil.PreorderFor[*ast.BinaryExpr](inspect.Root()) {
+		if sum.Op == token.ADD &&
 			types.Identical(info.TypeOf(sum.X), types.Typ[types.Uintptr]) &&
 			curSum.ParentEdgeKind() == edge.CallExpr_Args {
 			// Have: sum ≡ T(x:...uintptr... + y:...uintptr...)

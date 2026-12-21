@@ -35,6 +35,7 @@ import (
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typeparams"
 )
 
@@ -283,8 +284,7 @@ func handleSelectJSON(w http.ResponseWriter, req *http.Request) {
 
 	// Show inventory of all objects, including addresses to disambiguate.
 	fmt.Fprintf(out, "Objects:\n")
-	for curId := range curFile.Preorder((*ast.Ident)(nil)) {
-		id := curId.Node().(*ast.Ident)
+	for id := range cursorutil.PreorderFor[*ast.Ident](curFile) {
 		if obj := pkg.TypesInfo.Defs[id]; obj != nil {
 			fmt.Fprintf(out, "%s: def %v (%p)\n", fset.Position(id.Pos()), obj, obj)
 		}

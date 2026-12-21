@@ -165,8 +165,7 @@ func run(pass *analysis.Pass) (any, error) {
 	// Report a diagnostic for each local named type E such that E
 	// and *E implement error yet neither type is converted to error
 	// (which would indicate intent).
-	for curTypeSpec := range inspect.Root().Preorder((*ast.TypeSpec)(nil)) {
-		tspec := curTypeSpec.Node().(*ast.TypeSpec)
+	for tspec := range cursorutil.PreorderFor[*ast.TypeSpec](inspect.Root()) {
 		if tspec.Assign.IsValid() {
 			continue // ignore aliases (need more thorough treatment)
 		}

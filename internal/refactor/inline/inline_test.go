@@ -2188,8 +2188,8 @@ func runTests(t *testing.T, tests []testcase) {
 
 			// Find first call to f() in caller file.
 			var curCall inspector.Cursor
-			for cur := range inspector.New([]*ast.File{callerFile}).Root().Preorder((*ast.CallExpr)(nil)) {
-				if id := typesinternal.UsedIdent(info, cur.Node().(*ast.CallExpr).Fun); id != nil && id.Name == funcName {
+			for call, cur := range cursorutil.PreorderFor[*ast.CallExpr](inspector.New([]*ast.File{callerFile}).Root()) {
+				if id := typesinternal.UsedIdent(info, call.Fun); id != nil && id.Name == funcName {
 					curCall = cur
 					break
 				}

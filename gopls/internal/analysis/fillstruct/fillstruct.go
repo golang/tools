@@ -59,8 +59,7 @@ func Diagnose(curFile inspector.Cursor, start, end token.Pos, pkg *types.Package
 	for c := range cur.Enclosing((*ast.CompositeLit)(nil)) {
 		lits = append(lits, c.Node().(*ast.CompositeLit))
 	}
-	for c := range cur.Preorder((*ast.CompositeLit)(nil)) {
-		expr := c.Node().(*ast.CompositeLit)
+	for expr := range cursorutil.PreorderFor[*ast.CompositeLit](cur) {
 		// Avoid double-counting when cur.Node() is itself a [ast.CompositeLit].
 		if expr == cur.Node() {
 			continue

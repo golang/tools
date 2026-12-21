@@ -20,6 +20,7 @@ import (
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/stdlib"
 	"golang.org/x/tools/internal/typeparams"
@@ -87,8 +88,7 @@ func run(pass *analysis.Pass) (any, error) {
 
 	// Gather names of unexported interface methods declared in this package.
 	localIfaceMethods := make(set.Set[string])
-	for cur := range inspect.Root().Preorder((*ast.InterfaceType)(nil)) {
-		iface := cur.Node().(*ast.InterfaceType)
+	for iface := range cursorutil.PreorderFor[*ast.InterfaceType](inspect.Root()) {
 		for _, field := range iface.Methods.List {
 			if len(field.Names) > 0 {
 				id := field.Names[0]
@@ -172,8 +172,7 @@ func run(pass *analysis.Pass) (any, error) {
 	// unreferenced field of T or U is falsely reported as unused,
 	// and the suggested fix breaks the conversion.
 	unkeyedFields := make(set.Set[*types.Var])
-	for curLit := range inspect.Root().Preorder((*ast.CompositeLit)(nil)) {
-		lit := curLit.Node().(*ast.CompositeLit)
+	for lit := range cursorutil.PreorderFor[*ast.CompositeLit](inspect.Root()) {
 		if len(lit.Elts) > 0 && !is[*ast.KeyValueExpr](lit.Elts[0]) { // unkeyed
 			if s, ok := typeparams.CoreType(pass.TypesInfo.TypeOf(lit)).(*types.Struct); ok {
 				for field := range s.Fields() {
@@ -184,8 +183,7 @@ func run(pass *analysis.Pass) (any, error) {
 	}
 
 	// Check each package-level declaration, method, and field for uses.
-	for curFile := range inspect.Root().Preorder((*ast.File)(nil)) {
-		file := curFile.Node().(*ast.File)
+	for file, curFile := range cursorutil.PreorderFor[*ast.File](inspect.Root()) {
 		if ast.IsGenerated(file) {
 			continue // skip generated files
 		}

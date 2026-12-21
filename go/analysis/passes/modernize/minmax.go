@@ -18,6 +18,7 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/typeparams"
 	"golang.org/x/tools/internal/typesinternal"
@@ -226,8 +227,7 @@ func minmax(pass *analysis.Pass) (any, error) {
 	}
 
 	// Find all "if a < b { lhs = rhs }" statements.
-	for curIfStmt := range inspect.Root().Preorder((*ast.IfStmt)(nil)) {
-		ifStmt := curIfStmt.Node().(*ast.IfStmt)
+	for ifStmt, curIfStmt := range cursorutil.PreorderFor[*ast.IfStmt](inspect.Root()) {
 		// Don't bother handling "if a < b { lhs = rhs }" when it appears
 		// as the "else" branch of another if-statement.
 		//    if cond { ... } else if a < b { lhs = rhs }

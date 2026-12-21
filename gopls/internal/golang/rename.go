@@ -1750,8 +1750,7 @@ func docComment(pgf *parsego.File, curId inspector.Cursor) *ast.CommentGroup {
 // comment contains pos, if any. The pos must be within an occurrence
 // of the identifier's name, otherwise it returns zero.
 func docCommentPosToIdent(pgf *parsego.File, start, end token.Pos, cur inspector.Cursor) (inspector.Cursor, bool) {
-	for curId := range cur.Preorder((*ast.Ident)(nil)) {
-		id := curId.Node().(*ast.Ident)
+	for id, curId := range cursorutil.PreorderFor[*ast.Ident](cur) {
 		if start > id.Pos() {
 			continue // Doc comments are not located after an ident.
 		}

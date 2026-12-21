@@ -14,6 +14,7 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/typesinternal"
 	"golang.org/x/tools/internal/versions"
@@ -49,8 +50,7 @@ func slicesclip(pass *analysis.Pass) (any, error) {
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_21) {
 		file := curFile.Node().(*ast.File)
 
-		for curSlice := range curFile.Preorder((*ast.SliceExpr)(nil)) {
-			slice := curSlice.Node().(*ast.SliceExpr)
+		for slice := range cursorutil.PreorderFor[*ast.SliceExpr](curFile) {
 			_, ok := info.TypeOf(slice.X).Underlying().(*types.Slice) // in case x is an array/pointer to array
 			if !slice.Slice3 || slice.Low != nil || !ok {
 				continue

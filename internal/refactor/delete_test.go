@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"golang.org/x/tools/go/ast/inspector"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/diff"
 	"golang.org/x/tools/internal/refactor"
 )
@@ -594,8 +595,8 @@ func TestDeleteVar(t *testing.T) {
 			conf.Check("p", fset, files, info) // ignore error
 
 			curId := func() inspector.Cursor {
-				for curId := range inspector.New(files).Root().Preorder((*ast.Ident)(nil)) {
-					if curId.Node().(*ast.Ident).Name == "v" {
+				for id, curId := range cursorutil.PreorderFor[*ast.Ident](inspector.New(files).Root()) {
+					if id.Name == "v" {
 						return curId
 					}
 				}
@@ -858,8 +859,8 @@ type T struct {
 			root := inspector.New([]*ast.File{f}).Root()
 
 			var curId inspector.Cursor
-			for cur := range root.Preorder((*ast.Ident)(nil)) {
-				if cur.Node().(*ast.Ident).Name == "v" {
+			for id, cur := range cursorutil.PreorderFor[*ast.Ident](root) {
+				if id.Name == "v" {
 					curId = cur
 					break
 				}

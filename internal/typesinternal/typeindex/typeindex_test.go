@@ -15,6 +15,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/types/typeutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/testenv"
 	"golang.org/x/tools/internal/testfiles"
 	"golang.org/x/tools/internal/typesinternal/typeindex"
@@ -137,8 +138,7 @@ func BenchmarkIndex(b *testing.B) {
 	b.Run("cursor", func(b *testing.B) {
 		for b.Loop() {
 			countB = 0
-			for curCall := range inspect.Root().Preorder((*ast.CallExpr)(nil)) {
-				call := curCall.Node().(*ast.CallExpr)
+			for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 				if typeutil.Callee(pkg.TypesInfo, call) == target {
 					countB++
 				}
@@ -347,7 +347,7 @@ func _() {
 
 	// Emulate index.Calls with a tree walk.
 	objToCall := make(map[types.Object][]token.Pos)
-	for call := range inspector.All[*ast.CallExpr](inspect) {
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		obj := typeutil.Callee(pkg.TypesInfo, call)
 		if obj != nil {
 			objToCall[obj] = append(objToCall[obj], call.Pos())

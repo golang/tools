@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/versions"
 )
 
@@ -115,8 +116,8 @@ func omitzero(pass *analysis.Pass) (any, error) {
 	}
 
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_24) {
-		for curStruct := range curFile.Preorder((*ast.StructType)(nil)) {
-			for _, curField := range curStruct.Node().(*ast.StructType).Fields.List {
+		for styp := range cursorutil.PreorderFor[*ast.StructType](curFile) {
+			for _, curField := range styp.Fields.List {
 				checkField(curField)
 			}
 		}

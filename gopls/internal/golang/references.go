@@ -611,8 +611,7 @@ func localReferences(pkg *cache.Package, targets set.Set[types.Object], correspo
 
 	// Scan through syntax looking for uses of one of the target objects.
 	for _, pgf := range pkg.CompiledGoFiles() {
-		for curId := range pgf.Cursor().Preorder((*ast.Ident)(nil)) {
-			id := curId.Node().(*ast.Ident)
+		for id := range cursorutil.PreorderFor[*ast.Ident](pgf.Cursor()) {
 			if !targetNames.Contains(id.Name) {
 				continue
 			}

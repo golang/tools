@@ -90,8 +90,8 @@ func highlightPath(info *types.Info, cur inspector.Cursor, start, end token.Pos)
 
 			// ...and all references to it in the file.
 			if pkgname := info.PkgNameOf(imp); pkgname != nil {
-				for c := range cursorutil.EnclosingFile(cur).Preorder((*ast.Ident)(nil)) {
-					if id := c.Node().(*ast.Ident); info.Uses[id] == pkgname {
+				for id := range cursorutil.PreorderFor[*ast.Ident](cursorutil.EnclosingFile(cur)) {
+					if info.Uses[id] == pkgname {
 						highlight(id)
 					}
 				}

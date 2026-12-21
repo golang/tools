@@ -31,6 +31,7 @@ import (
 	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/diff"
 	"golang.org/x/tools/internal/imports"
 	"golang.org/x/tools/internal/moreiters"
@@ -1026,8 +1027,7 @@ func (r movingRange) text(srcPkgScope *types.Scope, info *types.Info, destPkgPat
 	// Edit offsets are relative to startOff.
 	var edits []diff.Edit
 	if curNode, ok := r.pgf.Cursor().FindNode(r.node); ok {
-		for curSel := range curNode.Preorder((*ast.SelectorExpr)(nil)) {
-			sel := curSel.Node().(*ast.SelectorExpr)
+		for sel := range cursorutil.PreorderFor[*ast.SelectorExpr](curNode) {
 			if id, ok := sel.X.(*ast.Ident); ok {
 				if pkgName, ok := info.Uses[id].(*types.PkgName); ok && pkgName.Imported().Path() == destPkgPath {
 					// Without its "dest" qualifier, the reference must not
@@ -1401,8 +1401,7 @@ func updateSrcFileRefs(info *types.Info, pgf *parsego.File, destPkgName, destPkg
 	}
 
 	var positions []token.Pos // start poses of identifiers, re"()Foo"
-	for cur := range pgf.Cursor().Preorder((*ast.Ident)(nil)) {
-		id := cur.Node().(*ast.Ident)
+	for id := range cursorutil.PreorderFor[*ast.Ident](pgf.Cursor()) {
 		if inSkipRanges(id.Pos()) || !isMovingObj(info.Uses[id]) {
 			continue
 		}
@@ -1455,8 +1454,7 @@ func updatePkgQualifiedRefs(info *types.Info, pgf *parsego.File, srcPkgPath, des
 		ends             []token.Pos // end poses of the qualifier, re"src.()"
 		remainingPkgUses = make(map[*types.PkgName]int)
 	)
-	for cur := range pgf.Cursor().Preorder((*ast.SelectorExpr)(nil)) {
-		sel := cur.Node().(*ast.SelectorExpr)
+	for sel := range cursorutil.PreorderFor[*ast.SelectorExpr](pgf.Cursor()) {
 		xID, ok := sel.X.(*ast.Ident)
 		if !ok {
 			continue

@@ -105,8 +105,7 @@ func createUndeclared(pkg *cache.Package, pgf *parsego.File, start, end token.Po
 	if !ok {
 		return nil, nil, fmt.Errorf("no enclosing function found: %v", curId)
 	}
-	for curRef := range curFunc.Preorder((*ast.Ident)(nil)) {
-		n := curRef.Node().(*ast.Ident)
+	for n, curRef := range cursorutil.PreorderFor[*ast.Ident](curFunc) {
 		if n.Name == ident.Name && info.ObjectOf(n) == nil {
 			if curRef.ParentEdgeKind() == edge.AssignStmt_Lhs {
 				assign := curRef.Parent().Node().(*ast.AssignStmt)

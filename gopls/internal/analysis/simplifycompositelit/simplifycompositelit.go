@@ -20,6 +20,7 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
 //go:embed doc.go
@@ -56,9 +57,7 @@ func run(pass *analysis.Pass) (any, error) {
 	// simplification). We should also support named and alias
 	// types more thoroughly.
 
-	for curLit := range inspect.Root().Preorder((*ast.CompositeLit)(nil)) {
-		lit := curLit.Node().(*ast.CompositeLit)
-
+	for lit := range cursorutil.PreorderFor[*ast.CompositeLit](inspect.Root()) {
 		// Skip generated code.
 		if generated.Contains(pass.Fset.File(lit.Pos())) {
 			continue

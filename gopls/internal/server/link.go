@@ -27,6 +27,7 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/event"
 	"mvdan.cc/xurls/v2"
 )
@@ -203,8 +204,7 @@ func goLinks(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle) ([]p
 
 	// Gather links found in string literals.
 	var str []*ast.BasicLit
-	for curLit := range pgf.Cursor().Preorder((*ast.BasicLit)(nil)) {
-		lit := curLit.Node().(*ast.BasicLit)
+	for lit, curLit := range cursorutil.PreorderFor[*ast.BasicLit](pgf.Cursor()) {
 		if lit.Kind == token.STRING {
 			if _, ok := curLit.Parent().Node().(*ast.ImportSpec); ok {
 				continue // ignore import strings

@@ -15,6 +15,7 @@ import (
 	"golang.org/x/tools/gopls/internal/golang"
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
 type fileContextParams struct {
@@ -63,8 +64,7 @@ func (h *handler) fileContextHandler(ctx context.Context, req *mcp.CallToolReque
 		otherFiles[uri].Insert(obj.Name())
 	}
 
-	for cur := range pgf.Cursor().Preorder((*ast.Ident)(nil)) {
-		id := cur.Node().(*ast.Ident)
+	for id := range cursorutil.PreorderFor[*ast.Ident](pgf.Cursor()) {
 		addObj(info.Uses[id])
 		addObj(info.Defs[id])
 	}

@@ -20,6 +20,7 @@ import (
 	"golang.org/x/tools/gopls/internal/util/bug"
 	"golang.org/x/tools/internal/analysis/driverutil"
 	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/diff"
 	"golang.org/x/tools/internal/moremaps"
 	"golang.org/x/tools/internal/refactor"
@@ -333,8 +334,8 @@ func inlineAllCalls(ctx context.Context, snapshot *cache.Snapshot, pkg *cache.Pa
 			// Collect calls to the target function in the modified declaration,
 			// using a new inspector for the re-parsed file.
 			var calls2 []inspector.Cursor
-			for curCall := range inspector.New([]*ast.File{file}).Root().Preorder((*ast.CallExpr)(nil)) {
-				fn := typeutil.StaticCallee(tinfo, curCall.Node().(*ast.CallExpr))
+			for call, curCall := range cursorutil.PreorderFor[*ast.CallExpr](inspector.New([]*ast.File{file}).Root()) {
+				fn := typeutil.StaticCallee(tinfo, call)
 				if fn != nil && fn.Pkg().Path() == string(pkg.Metadata().PkgPath) && fn.Name() == origDecl.Name.Name {
 					calls2 = append(calls2, curCall)
 				}

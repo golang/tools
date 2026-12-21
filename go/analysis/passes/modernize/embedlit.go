@@ -324,8 +324,7 @@ stmtloop:
 		if uses(index, rhsCur, tObj) {
 			break
 		}
-		for c := range rhsCur.Preorder((*ast.Ident)(nil)) {
-			id := c.Node().(*ast.Ident)
+		for id := range cursorutil.PreorderFor[*ast.Ident](rhsCur) {
 			// If the rhs uses a value of t (e.g. t.x = t.y), don't suggest a fix because
 			// we can't evaluate t.y when constructing the new literal.
 			if info.ObjectOf(id) == tObj {
