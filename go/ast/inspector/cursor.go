@@ -174,9 +174,8 @@ func (c Cursor) indices() (int32, int32) {
 // If you need control over descent into subtrees,
 // or need both pre- and post-order notifications, use [Cursor.Inspect]
 func (c Cursor) Preorder(types ...ast.Node) iter.Seq[Cursor] {
-	mask := maskOf(types)
-
 	return func(yield func(Cursor) bool) {
+		mask := maskOf(types)
 		events := c.in.events
 
 		for i, limit := c.indices(); i < limit; {

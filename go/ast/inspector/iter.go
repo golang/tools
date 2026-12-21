@@ -89,8 +89,8 @@ func All[N interface {
 	// To avoid additional dynamic call overheads,
 	// we duplicate rather than call the logic of PreorderSeq.
 
-	mask := typeOf((N)(nil))
 	return func(yield func(N) bool) {
+		mask := typeOf((N)(nil))
 		for i := int32(0); i < int32(len(in.events)); {
 			ev := in.events[i]
 			if ev.index > i {
