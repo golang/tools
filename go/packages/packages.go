@@ -495,11 +495,11 @@ type Package struct {
 	// Note: it may be missing for std and cmd; see Go issue #65816.
 	Module *Module
 
-	// TestOnly indicates that the build system has marked the
-	// package as usable only by tests, as with the testonly
-	// attribute of Bazel. The go command has no such concept, so
-	// only drivers for other build systems (see [DriverResponse])
-	// set this field.
+	// TestOnly indicates that the package's owner has restricted
+	// it for use only within tests.
+	//
+	// (This concept exists only in certain build systems, such as
+	// Bazel, where it corresponds to the go_library.testonly attribute.)
 	TestOnly bool
 
 	// -- The following fields are not part of the driver JSON schema. --
