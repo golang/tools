@@ -24,6 +24,19 @@ type D struct {
     C //@rename("C", "C2", embedC)
 }
 
+-- c/c.go --
+package c
+
+type T struct{}
+
+type A = T //@rename("A", "B", alias)
+
+type S struct { A }
+
+type P struct { *A }
+
+var _ T = S{}.A
+
 -- @errAnonField --
 an embedded field must be renamed at its declaration (since it renames the type too)
 -- @type/a/a.go --
@@ -55,3 +68,16 @@ an embedded field must be renamed at its declaration (since it renames the type 
 @@ -12 +12 @@
 -    C //@rename("C", "C2", embedC)
 +    C2 //@rename("C", "C2", embedC)
+-- @alias/c/c.go --
+@@ -5 +5 @@
+-type A = T //@rename("A", "B", alias)
++type B = T //@rename("A", "B", alias)
+@@ -7 +7 @@
+-type S struct { A }
++type S struct { B }
+@@ -9 +9 @@
+-type P struct { *A }
++type P struct { *B }
+@@ -11 +11 @@
+-var _ T = S{}.A
++var _ T = S{}.B
