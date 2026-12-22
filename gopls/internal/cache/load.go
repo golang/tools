@@ -67,6 +67,13 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 			// go list and should already be GOPATH-vendorized when appropriate.
 			query = append(query, string(scope))
 
+		case dirLoadScope:
+			// An absolute directory is a pattern for the package in it.
+			// If there is none, go list reports an error for this pattern
+			// alone. The trailing separator keeps a file that replaced the
+			// directory from making go list read every pattern as a file.
+			query = append(query, string(scope)+string(filepath.Separator))
+
 		case fileLoadScope:
 			// Given multiple scopes, the resulting load might contain inaccurate
 			// information. For example go/packages returns at most one command-line
