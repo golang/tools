@@ -2269,6 +2269,14 @@ func TestCommandLineErrors(t *testing.T) {
 			args:     []string{"remote", "debug", "-v"},
 			wantErrs: []string{`gopls remote debug: flag -v must be placed before subcommand debug \(after gopls\)`},
 		},
+		{
+			name: "NestedSubcommandCLIErrorPrintsLeafUsage",
+			args: []string{"remote", "debug", "a", "b"},
+			wantErrs: []string{
+				`expected at most 1 argument, got 2`,
+				`gopls \[flags\] remote debug \[host:port\]`,
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := gopls(t, tree, tc.args...)

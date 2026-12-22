@@ -6,6 +6,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -64,6 +65,16 @@ type subcommand interface {
 	Parent() string
 }
 
+// subcommandLineError wraps a commandLineError returned by a subcommand so
+// Main prints help for the leaf subcommand rather than the parent.
+type subcommandLineError struct {
+	cmd command
+	err error
+}
+
+func (e *subcommandLineError) Error() string { return e.err.Error() }
+func (e *subcommandLineError) Unwrap() error { return e.err }
+
 // This is the type returned by commandLineErrorf, which causes the outer main
 // to trigger printing of the command line help.
 type commandLineError string
@@ -89,7 +100,7 @@ func Main() {
 			cmd = app
 		}
 		fmt.Fprintf(os.Stderr, "%s: %v\n", cmdPath(cmd), err)
-		if isCommandLineError(err) {
+		if _, ok := errors.AsType[commandLineError](err); ok {
 			printCommandHelp(os.Stderr, cmd)
 		}
 		os.Exit(2)
@@ -117,18 +128,14 @@ func Main() {
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "gopls: %v\n", err)
-		if isCommandLineError(err) {
+		if se, ok := errors.AsType[*subcommandLineError](err); ok {
+			printCommandHelp(os.Stderr, se.cmd)
+		} else if _, ok := errors.AsType[commandLineError](err); ok {
 			printCommandHelp(os.Stderr, cmd)
 		}
 		os.Exit(2)
 	}
 	os.Exit(0)
-}
-
-// isCommandLineError reports whether the error was created by [commandLineErrorf].
-func isCommandLineError(err error) bool {
-	_, ok := err.(commandLineError)
-	return ok
 }
 
 // cmdPath returns the full command path (e.g. "gopls remote debug") for target.

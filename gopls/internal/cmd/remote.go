@@ -125,8 +125,7 @@ func (c *startDebugging) DetailedHelp(f *flag.FlagSet) {
 
 func (c *startDebugging) Run(ctx context.Context, args ...string) error {
 	if len(args) > 1 {
-		fmt.Fprintln(os.Stderr, c.Usage())
-		return errors.New("invalid usage")
+		return commandLineErrorf("expected at most 1 argument, got %d", len(args))
 	}
 	remote := c.app.Remote
 	if remote == "" {
