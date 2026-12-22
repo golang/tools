@@ -1436,9 +1436,11 @@ func (s *Snapshot) reloadWorkspace(ctx context.Context) {
 
 	err := s.load(ctx, NoNetwork, scopes...)
 
-	// Unless the context was canceled, set "shouldLoad" to false for all
-	// of the metadata we attempted to load.
-	if !errors.Is(err, context.Canceled) {
+	// Unless the context was canceled or its deadline expired (for example,
+	// a time budget imposed by the caller), set "shouldLoad" to false for
+	// all of the metadata we attempted to load. Otherwise the load did not
+	// complete, so leave the packages marked for a later reload.
+	if ctx.Err() == nil {
 		s.clearShouldLoad(scopes...)
 		if err != nil {
 			event.Error(ctx, "reloading workspace", err, s.Labels()...)
