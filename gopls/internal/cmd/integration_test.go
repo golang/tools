@@ -1657,6 +1657,14 @@ func caller() {
 		res = gopls(t, tree, "inspect", "-pos=a/a.go:6:6", "someFunctionName", "extra")
 		res.checkExit(false)
 		res.checkStderr(regexp.QuoteMeta("inspect with -pos expects 0 or 1 argument (target)"))
+
+		res = gopls(t, tree, "inspect", "-pos=a/a.go")
+		res.checkExit(false)
+		res.checkStderr("-pos without a target symbol requires line:col or #offset coordinates")
+
+		res = gopls(t, tree, "inspect", "-pos=a/a.go:6:6-22")
+		res.checkExit(false)
+		res.checkStderr("-pos without a target symbol must be a single point, not a range")
 	}
 	{ // success
 		res := gopls(t, tree, "inspect", "example.com/a.someFunctionName")

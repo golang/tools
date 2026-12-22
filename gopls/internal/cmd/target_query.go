@@ -17,7 +17,7 @@ import (
 // TargetQueryFlags defines the set of flags for subcommands that take a target query param
 type TargetQueryFlags struct {
 	Pkg string       `flag:"pkg" help:"scopes the query to a specific package, resolving ambiguities in versioned package paths (for example, gopkg.in/yaml.v3) or vanity domains."`
-	Pos locationFlag `flag:"pos" help:"targets a file span."`
+	Pos locationFlag `flag:"pos" help:"targets a file span; if no target query is provided, this must be a single position."`
 }
 
 // targetSpec is a validated target ready to resolve to a [protocol.Location].
@@ -59,6 +59,12 @@ func (f TargetQueryFlags) parseTarget(targetArg string) (targetSpec, error) {
 
 	case hasPos:
 		if targetArg == "" { // gopls CMD -pos file.go:8:6
+			if !f.Pos.HasPosition() && !f.Pos.HasOffset() {
+				return targetSpec{}, commandLineErrorf("-pos without a target symbol requires line:col or #offset coordinates")
+			}
+			if !f.Pos.IsPoint() {
+				return targetSpec{}, commandLineErrorf("-pos without a target symbol must be a single point, not a range")
+			}
 			return targetSpec{pos: f.Pos.span}, nil
 		} else { // gopls CMD -pos file.go Symbol
 			return targetSpec{pos: f.Pos.span, query: targetArg}, nil
@@ -80,9 +86,6 @@ func (f TargetQueryFlags) parseTarget(targetArg string) (targetSpec, error) {
 // messages, especially once regex queries are supported.
 func (s targetSpec) resolveLocation(ctx context.Context, cli *cli) (protocol.Location, error) {
 	if s.query == "" {
-		// TODO(hxjiang): reject imprecise positions (e.g. a bare file or range
-		// without a target symbol) once span parsing distinguishes bare files
-		// from explicit points/ranges.
 		file, err := cli.openFile(ctx, s.pos.URI())
 		if err != nil {
 			return protocol.Location{}, err

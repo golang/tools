@@ -87,6 +87,9 @@ rename-flags:
 // - if -l is specified, prints the names of edited files; or
 // - if -d is specified (or none of -w, -d, -l, -json is set), prints unified diffs of the changes.
 func (r *rename) Run(ctx context.Context, args ...string) error {
+	// TODO(aputman): align with the other target commands by using
+	// TargetQueryFlags.parseTarget and spec.resolveLocation (removing position
+	// shorthand and enforcing single-point -pos without a target symbol).
 	var (
 		usePos    bool
 		targetArg string

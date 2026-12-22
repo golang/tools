@@ -16,9 +16,8 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol"
 )
 
-// A span represents a range of text within a source file.  The start
-// and end points of a valid span may be hold either its byte offset,
-// or its (line, column) pair, or both.  Columns are measured in bytes.
+// A span represents a range of text within a source file, or just a file when
+// neither line/column nor byte offset is set. Columns are measured in bytes.
 //
 // Spans are appropriate in user interfaces (e.g. command-line tools)
 // and tests where a position is notated without access to the content
@@ -42,8 +41,7 @@ type point struct {
 
 // locationFlag is a flag.Value type for CLI flags that accept a file span. It can
 // also accept a single point, which is turned into a range with both the start
-// and end being that same point. (If a flag ever needs to restrict its input
-// to a single point, a pointFlag wrapper validating s.IsPoint() can be added.)
+// and end being that same point. See fileFlag and positionFlag for restricted variants.
 //
 // When a flag is omitted on the command line, Set is never called and the flag
 // retains its zero value, for which IsValid() reports false. Callers can check
@@ -52,7 +50,21 @@ type locationFlag struct {
 	span
 }
 
-var _ helpFlagValue = (*locationFlag)(nil)
+// positionFlag is a locationFlag restricted to a single point with coordinates.
+type positionFlag struct {
+	locationFlag
+}
+
+// fileFlag is a locationFlag restricted to a file path with no coordinates.
+type fileFlag struct {
+	locationFlag
+}
+
+var (
+	_ helpFlagValue = (*locationFlag)(nil)
+	_ helpFlagValue = (*positionFlag)(nil)
+	_ helpFlagValue = (*fileFlag)(nil)
+)
 
 // The span_/point_ types have public fields to support JSON encoding,
 // but the span/point types hide these fields by defining methods that
@@ -77,6 +89,11 @@ func newSpan(uri protocol.DocumentURI, start, end point) span {
 	s := span{v: _span{URI: uri, Start: start.v, End: end.v}}
 	s.v.clean()
 	return s
+}
+
+// newFileSpan returns a span referring to uri with neither line/column nor byte offset.
+func newFileSpan(uri protocol.DocumentURI) span {
+	return newSpan(uri, newPoint(0, 0, -1), point{})
 }
 
 // newPoint returns a cleaned point with both 1-based line/column and 0-based
@@ -148,8 +165,8 @@ func comparePoint(a, b _point) int {
 
 func (s span) HasPosition() bool             { return s.v.URI != "" && s.v.Start.hasPosition() }
 func (s span) HasOffset() bool               { return s.v.URI != "" && s.v.Start.hasOffset() }
-func (s span) IsValid() bool                 { return s.v.URI != "" && s.v.Start.isValid() && s.v.End.isValid() }
-func (s span) IsPoint() bool                 { return s.v.Start == s.v.End }
+func (s span) IsValid() bool                 { return s.v.URI != "" }
+func (s span) IsPoint() bool                 { return (s.HasPosition() || s.HasOffset()) && s.v.Start == s.v.End }
 func (s span) URI() protocol.DocumentURI     { return s.v.URI }
 func (s span) Start() point                  { return point{s.v.Start} }
 func (s span) End() point                    { return point{s.v.End} }
@@ -165,6 +182,39 @@ func (f *locationFlag) Set(value string) error {
 	s, err := parseSpanRaw(value)
 	if err != nil {
 		return err
+	}
+	f.span = s
+	return nil
+}
+
+func (f fileFlag) HelpType() string   { return "file" }
+func (f fileFlag) HelpString() string { return "" }
+func (f *fileFlag) Set(value string) error {
+	s, err := parseSpanRaw(value)
+	if err != nil {
+		return err
+	}
+	if s.HasPosition() || s.HasOffset() {
+		return fmt.Errorf("file flag does not accept coordinates")
+	}
+	f.span = s
+	return nil
+}
+
+func (f positionFlag) HelpType() string { return "position" }
+func (f positionFlag) HelpString() string {
+	return "Single point location (file:line:col or file:#offset); see 'gopls help location'."
+}
+func (f *positionFlag) Set(value string) error {
+	s, err := parseSpanRaw(value)
+	if err != nil {
+		return err
+	}
+	if !s.HasPosition() && !s.HasOffset() {
+		return fmt.Errorf("position flag requires line:col or #offset coordinates")
+	}
+	if !s.IsPoint() {
+		return fmt.Errorf("position flag must be a single point, not a range")
 	}
 	f.span = s
 	return nil
@@ -241,7 +291,7 @@ func (s span) Format(f fmt.State, c rune) {
 		uri = s.v.URI.Path()
 	}
 	fmt.Fprint(f, uri)
-	if !s.IsValid() || (!fullForm && s.v.Start.isZero() && s.v.End.isZero()) {
+	if (!s.HasPosition() && !s.HasOffset()) || (!fullForm && s.v.Start.isZero() && s.v.End.isZero()) {
 		return
 	}
 	// see which bits of start to write

@@ -1204,6 +1204,9 @@ func (f *cmdFile) spanRange(s span) (protocol.Range, error) {
 	if !strings.EqualFold(f.mapper.URI.Base(), s.URI().Base()) {
 		return protocol.Range{}, bug.Errorf("mapper is for file %q instead of %q", f.mapper.URI, s.URI())
 	}
+	if !s.HasPosition() && !s.HasOffset() {
+		return protocol.Range{}, nil
+	}
 	start, err := pointPosition(f.mapper, s.Start())
 	if err != nil {
 		return protocol.Range{}, fmt.Errorf("start: %w", err)

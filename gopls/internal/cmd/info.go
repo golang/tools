@@ -112,7 +112,7 @@ the syntax that specifies each form ('[]' indicate optional parts):
     - file.go:line[:col]
     - file.go:#offset
 
-  * whole file: refers to byte offset 0 (the start of the file)
+  * whole file: file path with no position or offset
     - path/to/file.go
 
 Coordinates and rules:
@@ -120,8 +120,8 @@ Coordinates and rules:
     UTF-8 encoding (not runes or UTF-16 code units).
   - Byte offsets ('#offset') are 0-based.
   - The first ':' in the file's base name separates the file from the position.
-  - A line specified with no column (e.g. ':4-7') assumes a column of 1, so the
-    example is effectively the same as ':4:1-7:1'.
+  - A line specified with no column (e.g. ':3' or ':4-7') assumes a column of 1,
+    so the examples are effectively the same as ':3:1' and ':4:1-7:1'.
 
 Examples:
   $ gopls inspect -pos=pkg/a.go:10:5 MyFunc

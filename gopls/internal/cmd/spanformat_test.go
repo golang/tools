@@ -25,7 +25,7 @@ func TestSpanFormat(t *testing.T) {
 	// The '#' form displays offsets; the '+' form outputs a URI.
 	// If len=4, element 0 is a noncanonical input and 1-3 are expected outputs.
 	for _, test := range [][]string{
-		{"C:/file_a", "C:/file_a", "file:///C:/file_a:#0"},
+		{"C:/file_a", "C:/file_a", "file:///C:/file_a"},
 		{"C:/file_b:1:2", "C:/file_b:1:2", "file:///C:/file_b:1:2"},
 		{"C:/file_c:1000", "C:/file_c:1000", "file:///C:/file_c:1000:1"},
 		{"C:/file_d:14:9", "C:/file_d:14:9", "file:///C:/file_d:14:9"},
@@ -143,13 +143,7 @@ func TestParseSpanErrors(t *testing.T) {
 }
 
 func TestSpanFlagValue(t *testing.T) {
-	var zero locationFlag
-	if zero.IsValid() || zero.HasPosition() || zero.HasOffset() || zero.String() != "" {
-		t.Errorf("zero spanFlag: IsValid=%v HasPosition=%v HasOffset=%v String=%q; want false, false, false, \"\"",
-			zero.IsValid(), zero.HasPosition(), zero.HasOffset(), zero.String())
-	}
-
-	newFlagSet := func(s *locationFlag) *flag.FlagSet {
+	newFlagSet := func(s flag.Value) *flag.FlagSet {
 		fs := flag.NewFlagSet("test", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		fs.Var(s, "span", "a span flag")
@@ -161,16 +155,23 @@ func TestSpanFlagValue(t *testing.T) {
 		input     string
 		want      string
 		wantPoint bool
+		wantPos   bool
+		wantOff   bool
 	}{
-		{"C:/file_e:1:2-7", "C:/file_e:1:2-7", false},
-		{"C:/file_b:14:9", "C:/file_b:14:9", true},
+		{"C:/file_a", "C:/file_a", false, false, false},
+		{"C:/file_a:#0", "C:/file_a", true, false, true},
+		{"C:/file_a:1", "C:/file_a", true, true, false},
+		{"C:/file_a:1:1", "C:/file_a", true, true, false},
+		{"C:/file_e:1:2-7", "C:/file_e:1:2-7", false, true, false},
+		{"C:/file_b:14:9", "C:/file_b:14:9", true, true, false},
 	} {
 		var s locationFlag
 		if err := newFlagSet(&s).Parse([]string{"-span=" + tc.input}); err != nil {
 			t.Fatalf("fs.Parse(-span=%q) unexpected error: %v", tc.input, err)
 		}
-		if !s.IsValid() || s.IsPoint() != tc.wantPoint {
-			t.Errorf("after -span=%q: IsValid=%v IsPoint=%v; want true, %v", tc.input, s.IsValid(), s.IsPoint(), tc.wantPoint)
+		if !s.IsValid() || s.IsPoint() != tc.wantPoint || s.HasPosition() != tc.wantPos || s.HasOffset() != tc.wantOff {
+			t.Errorf("after -span=%q: IsValid=%v IsPoint=%v HasPosition=%v HasOffset=%v; want true, %v, %v, %v",
+				tc.input, s.IsValid(), s.IsPoint(), s.HasPosition(), s.HasOffset(), tc.wantPoint, tc.wantPos, tc.wantOff)
 		}
 		if got, want := s.String(), toPath(tc.want); got != want {
 			t.Errorf("after -span=%q: String() = %q, want %q", tc.input, got, want)
@@ -199,6 +200,73 @@ func TestSpanFlagValue(t *testing.T) {
 	want := "-span=location a span flag. " + s.HelpString()
 	if got != want {
 		t.Errorf("printFlagDefaults =\n  %q\nwant:\n  %q", got, want)
+	}
+
+	type spanFlagValue interface {
+		helpFlagValue
+		IsValid() bool
+		IsPoint() bool
+		HasPosition() bool
+		HasOffset() bool
+	}
+	for _, tc := range []struct {
+		name     string
+		flag     spanFlagValue
+		good     []string
+		bad      []string
+		wantType string
+		wantHelp string
+	}{
+		{
+			name:     "locationFlag",
+			flag:     new(locationFlag),
+			good:     []string{"C:/file_a", "C:/file_a:#0", "C:/file_e:1:2-7"},
+			bad:      []string{"file.go:abc", "C:/file_a:"},
+			wantType: "location",
+			wantHelp: "gopls help location",
+		},
+		{
+			name:     "positionFlag",
+			flag:     new(positionFlag),
+			good:     []string{"C:/file_a:#0", "C:/file_b:14:9", "C:/file_b:14"},
+			bad:      []string{"C:/file_a", "C:/file_e:1:2-7", "C:/file_a:"},
+			wantType: "position",
+			wantHelp: "gopls help location",
+		},
+		{
+			name:     "fileFlag",
+			flag:     new(fileFlag),
+			good:     []string{"C:/file_a"},
+			bad:      []string{"C:/file_b:1:2", "C:/file_a:#0"},
+			wantType: "file",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.flag.IsValid() || tc.flag.IsPoint() || tc.flag.HasPosition() || tc.flag.HasOffset() || tc.flag.String() != "" {
+				t.Errorf("zero %s: IsValid=%v IsPoint=%v HasPosition=%v HasOffset=%v String=%q; want false, false, false, false, \"\"",
+					tc.name, tc.flag.IsValid(), tc.flag.IsPoint(), tc.flag.HasPosition(), tc.flag.HasOffset(), tc.flag.String())
+			}
+			for _, in := range tc.good {
+				if err := newFlagSet(tc.flag).Parse([]string{"-span=" + in}); err != nil {
+					t.Fatalf("Parse(%q) failed: %v", in, err)
+				}
+			}
+			before := tc.flag.String()
+			for _, in := range tc.bad {
+				if err := newFlagSet(tc.flag).Parse([]string{"-span=" + in}); err == nil {
+					t.Errorf("Parse(%q) succeeded, want error", in)
+				}
+			}
+			if got := tc.flag.String(); got != before {
+				t.Errorf("after failed Set, String() = %q, want %q", got, before)
+			}
+			if got := tc.flag.HelpType(); got != tc.wantType {
+				t.Errorf("HelpType() = %q, want %q", got, tc.wantType)
+			}
+			if got := tc.flag.HelpString(); (tc.wantHelp == "" && got != "") || (tc.wantHelp != "" && !strings.Contains(got, tc.wantHelp)) {
+				t.Errorf("HelpString() = %q, want %q", got, tc.wantHelp)
+			}
+		})
 	}
 }
 

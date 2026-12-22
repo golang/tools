@@ -19,4 +19,4 @@ move_decl-flags:
   -pkg=string
     	scopes the query to a specific package, resolving ambiguities in versioned package paths (for example, gopkg.in/yaml.v3) or vanity domains.
   -pos=location
-    	targets a file span. Run 'gopls help location' for accepted location syntax.
+    	targets a file span; if no target query is provided, this must be a single position. Run 'gopls help location' for accepted location syntax.

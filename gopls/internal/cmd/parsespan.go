@@ -22,7 +22,7 @@ import (
 func parseSpan(input string) span {
 	s, err := parseSpanErr(input)
 	if err != nil {
-		return newSpan(protocol.URIFromPath(input), newPointOffset(0), point{})
+		return newFileSpan(protocol.URIFromPath(input))
 	}
 	return s
 }
@@ -102,8 +102,8 @@ func parseSpanRaw(input string) (span, error) {
 		return span{}, errors.New("'#' must be preceded by ':'") // e.g. "a.go#3:4", "b#2"
 	}
 	if !sepFound {
-		// No separator found, so the range only contains a file (which we offset at 0).
-		return newSpan(uri, newPointOffset(0), point{}), nil
+		// No separator found, so the span refers to the file with no coordinates.
+		return newFileSpan(uri), nil
 	}
 	// For all the rest, the separator was found, so coordinates must be valid to pass.
 	if coords == "" {
