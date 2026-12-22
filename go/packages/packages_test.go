@@ -50,6 +50,8 @@ func TestMain(m *testing.M) {
 		driver1()
 	case "driver2":
 		driver2()
+	case "driver3":
+		driver3()
 	default:
 		log.Fatalf("unexpected ENTRYPOINT %q", entrypoint)
 	}
@@ -1780,6 +1782,78 @@ func driver2() {
 {"ID": "c", "Name": "c"},
 {"ID": "a", "Name": "a"}
 ]}`)
+}
+
+// driver3 returns a package marked test-only that is imported by one
+// that is not.
+func driver3() {
+	fmt.Println(`{"Roots": ["lib"], "Packages": [
+{"ID": "lib", "Name": "lib", "PkgPath": "example.com/lib", "Imports": {"example.com/testutil": "testutil"}},
+{"ID": "testutil", "Name": "testutil", "PkgPath": "example.com/testutil", "TestOnly": true}
+]}`)
+}
+
+// TestDriverTestOnly checks that the TestOnly field of a driver
+// response reaches the loaded packages.
+func TestDriverTestOnly(t *testing.T) {
+	testenv.NeedsExec(t)
+
+	// Reuse the current test executable as the driver, as testDriver does.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gopackagesdriver := filepath.Join(t.TempDir(), "gopackagesdriver"+cond(runtime.GOOS == "windows", ".exe", ""))
+	if err := copyfile(gopackagesdriver, exe); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &packages.Config{
+		Mode: packages.NeedName | packages.NeedImports | packages.NeedDeps,
+		Dir:  t.TempDir(),
+		Env: append(os.Environ(),
+			"GOPACKAGESDRIVER="+gopackagesdriver,
+			"ENTRYPOINT=driver3"),
+	}
+	pkgs, err := packages.Load(cfg, "lib")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 || pkgs[0].ID != "lib" {
+		t.Fatalf("Load returned %v, want [lib]", pkgs)
+	}
+	lib := pkgs[0]
+	if lib.TestOnly {
+		t.Errorf("lib.TestOnly = true, want false")
+	}
+	testutil := lib.Imports["example.com/testutil"]
+	if testutil == nil {
+		t.Fatalf("lib does not import example.com/testutil: %v", lib.Imports)
+	}
+	if !testutil.TestOnly {
+		t.Errorf("testutil.TestOnly = false, want true")
+	}
+}
+
+// TestTestOnlyJSON checks that TestOnly survives a round trip through
+// the driver JSON form, and is omitted when false.
+func TestTestOnlyJSON(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		data, err := json.Marshal(&packages.Package{ID: "p", TestOnly: want})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := bytes.Contains(data, []byte(`"TestOnly"`)); got != want {
+			t.Errorf("JSON for TestOnly=%t is %s; TestOnly present = %t", want, data, got)
+		}
+		var pkg packages.Package
+		if err := json.Unmarshal(data, &pkg); err != nil {
+			t.Fatal(err)
+		}
+		if pkg.TestOnly != want {
+			t.Errorf("TestOnly after round trip = %t, want %t", pkg.TestOnly, want)
+		}
+	}
 }
 
 // copyfile copies a file from src to dst.
