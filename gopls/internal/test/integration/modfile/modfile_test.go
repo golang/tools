@@ -5,9 +5,12 @@
 package modfile
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/tools/gopls/internal/test/compare"
@@ -1298,4 +1301,101 @@ func main() {fmt.Println(aaa.A)}
 		}
 	})
 
+}
+
+// Test for golang/go#84144: background NoNetwork go invocations (such as
+// go mod tidy diagnostics and workspace reloads) must not attempt direct
+// VCS/meta-import lookups for uncached modules matching GOPRIVATE or GONOPROXY.
+func TestNoNetworkPrivateModule(t *testing.T) {
+	const files = `
+-- go.mod --
+module mod.com
+
+go 1.23
+
+require example.test/cached v1.0.0 // indirect
+-- go.sum --
+example.test/cached v1.0.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+example.test/cached v1.0.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+-- main.go --
+package main
+
+func main() {}
+-- private.go --
+//go:build repro
+
+package main
+
+import _ "example.test/dep"
+`
+
+	for _, tc := range []struct {
+		name string
+		env  EnvVars
+	}{
+		{
+			name: "GOPRIVATE",
+			env: EnvVars{
+				"GOPRIVATE": "example.test",
+				"GONOPROXY": "",
+			},
+		},
+		{
+			name: "GONOPROXY",
+			env: EnvVars{
+				"GOPRIVATE": "",
+				"GONOPROXY": "example.test",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				mu   sync.Mutex
+				reqs []string
+			)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				reqs = append(reqs, r.Method+" "+r.Host)
+				mu.Unlock()
+				http.Error(w, "network access disallowed", http.StatusNotFound)
+			}))
+			defer srv.Close()
+
+			envVars := EnvVars{
+				"GOENV":       "off",
+				"HTTP_PROXY":  srv.URL,
+				"HTTPS_PROXY": srv.URL,
+				"NO_PROXY":    "localhost",
+			}
+			for k, v := range tc.env {
+				envVars[k] = v
+			}
+
+			WithOptions(
+				envVars,
+				Modes(Default),
+			).Run(t, files, func(t *testing.T, env *Env) {
+				checkNoReqs := func(phase string) {
+					t.Helper()
+					mu.Lock()
+					got := append([]string(nil), reqs...)
+					reqs = nil
+					mu.Unlock()
+					if len(got) > 0 {
+						t.Errorf("unexpected remote lookup(s) during %s: %v", phase, got)
+					}
+				}
+
+				// 1. Background go mod tidy (Snapshot.GoCommandInvocation with NoNetwork).
+				env.OpenFile("main.go")
+				env.AfterChange()
+				checkNoReqs("background go mod tidy")
+
+				// 2. Workspace reload on edit (Snapshot.config with NoNetwork).
+				env.SetBufferContent("main.go", "package main\n\nimport _ \"example.test/cached\"\n\nfunc main() {}\n")
+				env.AfterChange()
+				checkNoReqs("workspace reload")
+			})
+		})
+	}
 }

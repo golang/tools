@@ -456,7 +456,7 @@ func TempModDir(ctx context.Context, fs file.Source, modURI protocol.DocumentURI
 }
 
 // AllowNetwork determines whether Go commands are permitted to use the
-// network. (Controlled via GOPROXY=off.)
+// network. (Controlled via GOPROXY=off and GONOPROXY=none.)
 type AllowNetwork bool
 
 const (
@@ -474,7 +474,7 @@ const (
 // additional refactoring is still required: the responsibility for Env and
 // BuildFlags should be more clearly expressed in the API.
 //
-// If allowNetwork is NoNetwork, set GOPROXY=off.
+// If allowNetwork is NoNetwork, set GOPROXY=off and GONOPROXY=none.
 func (s *Snapshot) GoCommandInvocation(allowNetwork AllowNetwork, dir, verb string, args []string, env ...string) (_ *gocommand.Invocation, cleanup func(), _ error) {
 	inv := &gocommand.Invocation{
 		Verb:       verb,
@@ -484,7 +484,7 @@ func (s *Snapshot) GoCommandInvocation(allowNetwork AllowNetwork, dir, verb stri
 		BuildFlags: slices.Clone(s.Options().BuildFlags),
 	}
 	if !allowNetwork {
-		inv.Env = append(inv.Env, "GOPROXY=off")
+		inv.Env = append(inv.Env, "GOPROXY=off", "GONOPROXY=none")
 	}
 
 	// Write overlay files for unsaved editor buffers.
