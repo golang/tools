@@ -16,6 +16,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/printer"
+	"go/scanner"
 	"go/token"
 	"go/types"
 	"log"
@@ -64,6 +65,11 @@ type FixAction struct {
 // same import. The merge algorithm may often cleanly resolve such
 // fixes, coalescing identical edits, but the merge may sometimes be
 // confused by nearby changes.
+//
+// Two fixes can conflict even if they edit different text. For example,
+// they may use the same new name in two nested loops (golang/go#78617).
+// So a fix is also discarded if it adds the same name as an applied fix
+// and the ranges of the two names overlap.
 //
 // Even when merging succeeds, there is no guarantee that the
 // composition of the two fixes is semantically correct. Coalescing
@@ -161,6 +167,7 @@ func ApplyFixes(actions []FixAction, writeFile func(filename string, content []b
 	// only if the entire fix can be cleanly merged.
 	var (
 		accumulatedEdits = make(map[string][]diff.Edit)
+		appliedNames     = make(map[addedName]bool)        // names added by applied fixes
 		filePkgs         = make(map[string]*types.Package) // maps each file to an arbitrary package that includes it
 
 		goodFixes    = 0 // number of fixes cleanly applied
@@ -206,6 +213,19 @@ fixloop:
 			})
 		}
 
+		// Skip the fix if it adds the same name as an overlapping applied fix.
+		names := make(map[addedName]bool)
+		for file, edits := range fileEdits {
+			for _, name := range addedNames(file, edits) {
+				for prev := range appliedNames {
+					if name.conflicts(prev) {
+						continue fixloop // conflict
+					}
+				}
+				names[name] = true
+			}
+		}
+
 		// Apply each set of edits by merging atop
 		// the previous accumulated state.
 		after := make(map[string][]diff.Edit)
@@ -227,6 +247,7 @@ fixloop:
 		// The entire fix applied cleanly; commit it.
 		goodFixes++
 		maps.Copy(accumulatedEdits, after)
+		maps.Copy(appliedNames, names)
 		// debugging
 		if false {
 			log.Printf("%s: fix %s applied", fixact.act.Name, fixact.fix.Message)
@@ -331,6 +352,47 @@ fixloop:
 	}
 
 	return nil
+}
+
+// An addedName is an identifier that a fix adds to a file,
+// with the range from the first edit that adds it to the last.
+type addedName struct {
+	file, name string
+	start, end int
+}
+
+// conflicts reports whether x and y are the same name with overlapping
+// ranges. Equal ranges don't conflict, because the same fix may be
+// reported for each test variant of a package.
+func (x addedName) conflicts(y addedName) bool {
+	return x.file == y.file && x.name == y.name &&
+		x != y && x.start < y.end && y.start < x.end
+}
+
+// addedNames returns the identifiers added by two or more of the edits.
+// (A fix that declares a new name has other edits that use it.)
+func addedNames(file string, edits []diff.Edit) map[string]addedName {
+	names := make(map[string]addedName)
+	first := make(map[string]int) // start of first edit that adds each name
+	for _, edit := range edits {
+		var s scanner.Scanner
+		s.Init(token.NewFileSet().AddFile("", -1, len(edit.New)), []byte(edit.New), nil, 0)
+		for {
+			_, tok, lit := s.Scan()
+			if tok == token.EOF {
+				break
+			}
+			if tok != token.IDENT || lit == "_" {
+				continue
+			}
+			if start, ok := first[lit]; !ok {
+				first[lit] = edit.Start
+			} else if start != edit.Start {
+				names[lit] = addedName{file, lit, start, edit.End}
+			}
+		}
+	}
+	return names
 }
 
 // FormatSourceRemoveImports is a variant of [format.Source] that
