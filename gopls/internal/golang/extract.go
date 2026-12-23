@@ -773,7 +773,11 @@ func extractFunctionMethod(cpkg *cache.Package, pgf *parsego.File, start, end to
 			continue
 		}
 		isUsed, firstUseAfter := objUsed(info, end, vscope.End(), v.obj)
-		if v.assigned && isUsed && !varOverridden(info, firstUseAfter, v.obj, v.free, outer) {
+		// A free variable that may be read through a pointer or a closure
+		// created before the selection must get its new value back, even if
+		// it is not used by name after the selection.
+		aliased := v.free && v.assigned && aliasedBefore(info, outer, start, end, v.obj)
+		if v.assigned && (aliased || isUsed && !varOverridden(info, firstUseAfter, v.obj, v.free, outer)) {
 			returnTypes = append(returnTypes, &ast.Field{Type: typ})
 			returns = append(returns, identifier)
 			if !v.free {
@@ -1568,6 +1572,54 @@ func objUsed(info *types.Info, start, end token.Pos, obj types.Object) (bool, *a
 		}
 	}
 	return firstUse != nil, firstUse
+}
+
+// aliasedBefore reports whether obj may be read through an alias created
+// before start, outside of any function literal that contains the selection
+// [start, end): its address is taken, explicitly or by a method value or
+// call with a pointer receiver or by slicing an array, or a function literal
+// refers to it.
+func aliasedBefore(info *types.Info, node ast.Node, start, end token.Pos, obj types.Object) bool {
+	isObj := func(e ast.Expr) bool {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		return ok && info.Uses[id] == obj
+	}
+	isPointer := func(t types.Type) bool {
+		_, ok := types.Unalias(t).(*types.Pointer)
+		return ok
+	}
+	found := false
+	ast.Inspect(node, func(n ast.Node) bool {
+		if found || n == nil || n.Pos() >= start {
+			return false
+		}
+		switch n := n.(type) {
+		case *ast.UnaryExpr:
+			found = n.Op == token.AND && isObj(n.X)
+		case *ast.SliceExpr:
+			if isObj(n.X) {
+				_, found = info.TypeOf(n.X).Underlying().(*types.Array)
+			}
+		case *ast.SelectorExpr:
+			if sel, ok := info.Selections[n]; ok && sel.Kind() == types.MethodVal && isObj(n.X) {
+				recv := sel.Obj().(*types.Func).Signature().Recv()
+				found = recv != nil && isPointer(recv.Type()) && !isPointer(info.TypeOf(n.X))
+			}
+		case *ast.FuncLit:
+			if n.Pos() <= start && end <= n.End() {
+				return true // the selection is in this function literal
+			}
+			ast.Inspect(n.Body, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && info.Uses[id] == obj {
+					found = true
+				}
+				return !found
+			})
+			return false
+		}
+		return !found
+	})
+	return found
 }
 
 // varOverridden traverses the given AST node until we find the given identifier. Then, we
