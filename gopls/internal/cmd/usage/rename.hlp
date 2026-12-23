@@ -5,9 +5,8 @@ Usage:
 
 Renames a symbol across the workspace.
 
-The target may be specified by symbol name (resolved via -pkg / -pos), by a
-coordinate with -pos (omitting <target>), or by a file:line:col / file:#offset
-position shorthand as <target>.
+The target may be specified by symbol name (resolved via -pkg / -pos) or by a
+single position with -pos (omitting <target>).
 
 By default, unified diffs of the changes are printed to stdout (same as -diff).
 To specify other output formats, use -list or -json. To directly apply the
@@ -17,8 +16,7 @@ Examples:
 	$ gopls rename -w example.com/a.OldName NewName
 	$ gopls rename -w -pkg example.com/a OldName NewName
 	$ gopls rename -w -pos helper/helper.go:8:6 Foo
-	$ gopls rename helper/helper.go:8:6 Foo
-	$ gopls rename helper/helper.go:#53 Foo
+	$ gopls rename -pos helper/helper.go:#53 Foo
 
 rename-flags:
   -d,-diff

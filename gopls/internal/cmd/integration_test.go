@@ -1122,26 +1122,26 @@ func oldname() {}
 	}
 	// in 'package' keyword
 	{
-		res := gopls(t, tree, "rename", "a.go:1:3", "newname")
+		res := gopls(t, tree, "rename", "-pos=a.go:1:3", "newname")
 		res.checkExit(false)
 		res.checkStderr("no identifier found")
 	}
 	// in 'package' identifier
 	{
-		res := gopls(t, tree, "rename", "a.go:1:9", "newname")
+		res := gopls(t, tree, "rename", "-pos=a.go:1:9", "newname")
 		res.checkExit(false)
 		res.checkStderr(`cannot rename package: module path .* same as the package path, so .* no effect`)
 	}
-	// success, func oldname (and -diff) via position shorthand
+	// success, func oldname (and -diff) via -pos
 	{
-		res := gopls(t, tree, "rename", "-diff", "a.go:2:9", "newname")
+		res := gopls(t, tree, "rename", "-diff", "-pos=a.go:2:9", "newname")
 		res.checkExit(true)
 		res.checkStdout(regexp.QuoteMeta("-func oldname() {}"))
 		res.checkStdout(regexp.QuoteMeta("+func newname() {}"))
 	}
 	// default (no write/output flags) emits unified diff instead of whole files
 	{
-		res := gopls(t, tree, "rename", "a.go:2:9", "newname")
+		res := gopls(t, tree, "rename", "-pos=a.go:2:9", "newname")
 		res.checkExit(true)
 		res.checkStdout(regexp.QuoteMeta("-func oldname() {}"))
 		res.checkStdout(regexp.QuoteMeta("+func newname() {}"))
@@ -1154,24 +1154,24 @@ func oldname() {}
 		res.checkStderr("expects 1 argument")
 	}
 	{
-		res := gopls(t, tree, "rename", "-pos=a.go:2:9", "a.go:2:9", "newname")
-		res.checkExit(false)
-		res.checkStderr("cannot specify both -pos and a position argument")
-	}
-	{
-		res := gopls(t, tree, "rename", "-pkg=example.com", "a.go:2:9", "newname")
-		res.checkExit(false)
-		res.checkStderr("cannot use -pkg with a position argument")
-	}
-	{
 		res := gopls(t, tree, "rename", "-pkg=example.com", "-pos=a.go:2:9", "newname")
 		res.checkExit(false)
-		res.checkStderr("cannot use -pkg with -pos without a target symbol")
+		res.checkStderr("cannot use -pkg with -pos")
 	}
 	{
-		res := gopls(t, tree, "rename", "a.go:", "newname")
+		res := gopls(t, tree, "rename", "-pos=a.go", "newname")
 		res.checkExit(false)
-		res.checkStderr("invalid span")
+		res.checkStderr("-pos without a target symbol requires line:col or #offset coordinates")
+	}
+	{
+		res := gopls(t, tree, "rename", "-pos=a.go:2:9-12", "newname")
+		res.checkExit(false)
+		res.checkStderr("-pos without a target symbol must be a single point, not a range")
+	}
+	{
+		res := gopls(t, tree, "rename", "-pos=a.go:", "newname")
+		res.checkExit(false)
+		res.checkStderr("missing position after ':'")
 	}
 
 	// Symbol-addressed, -pos, and -json rename across packages.

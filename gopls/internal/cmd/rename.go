@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"strings"
 
 	"golang.org/x/tools/gopls/internal/protocol"
 )
@@ -61,9 +60,8 @@ func (r *rename) DetailedHelp(f *flag.FlagSet) {
 	fmt.Fprint(f.Output(), `
 Renames a symbol across the workspace.
 
-The target may be specified by symbol name (resolved via -pkg / -pos), by a
-coordinate with -pos (omitting <target>), or by a file:line:col / file:#offset
-position shorthand as <target>.
+The target may be specified by symbol name (resolved via -pkg / -pos) or by a
+single position with -pos (omitting <target>).
 
 By default, unified diffs of the changes are printed to stdout (same as -diff).
 To specify other output formats, use -list or -json. To directly apply the
@@ -73,8 +71,7 @@ Examples:
 	$ gopls rename -w example.com/a.OldName NewName
 	$ gopls rename -w -pkg example.com/a OldName NewName
 	$ gopls rename -w -pos helper/helper.go:8:6 Foo
-	$ gopls rename helper/helper.go:8:6 Foo
-	$ gopls rename helper/helper.go:#53 Foo
+	$ gopls rename -pos helper/helper.go:#53 Foo
 
 rename-flags:
 `)
@@ -87,49 +84,25 @@ rename-flags:
 // - if -l is specified, prints the names of edited files; or
 // - if -d is specified (or none of -w, -d, -l, -json is set), prints unified diffs of the changes.
 func (r *rename) Run(ctx context.Context, args ...string) error {
-	// TODO(aputman): align with the other target commands by using
-	// TargetQueryFlags.parseTarget and spec.resolveLocation (removing position
-	// shorthand and enforcing single-point -pos without a target symbol).
-	var (
-		usePos    bool
-		targetArg string
-		newName   string
-		posSpan   span
-	)
+	var targetArg, newName string
 	switch len(args) {
 	case 1:
 		if !r.Pos.IsValid() {
 			return commandLineErrorf("rename expects 2 arguments (target, new name), or 1 argument (new name) with -pos")
 		}
-		if r.Pkg != "" {
-			return commandLineErrorf("cannot use -pkg with -pos without a target symbol")
-		}
-		usePos = true
-		posSpan = r.Pos.span
 		newName = args[0]
-
 	case 2:
 		targetArg, newName = args[0], args[1]
-		if isPositionShorthand(targetArg) {
-			if r.Pos.IsValid() {
-				return commandLineErrorf("cannot specify both -pos and a position argument %q", targetArg)
-			}
-			if r.Pkg != "" {
-				return commandLineErrorf("cannot use -pkg with a position argument %q", targetArg)
-			}
-			var err error
-			posSpan, err = parseSpanErr(targetArg)
-			if err != nil {
-				return err
-			}
-			usePos = true
-		}
-
 	default:
 		if r.Pos.IsValid() {
 			return commandLineErrorf("rename with -pos expects 1 argument (new name) or 2 arguments (target, new name)")
 		}
 		return commandLineErrorf("rename expects 2 arguments (target, new name), or 1 argument (new name) with -pos")
+	}
+
+	spec, err := r.parseTarget(targetArg)
+	if err != nil {
+		return err
 	}
 
 	editFlags := r.EditFlags
@@ -143,26 +116,9 @@ func (r *rename) Run(ctx context.Context, args ...string) error {
 	}
 	defer cli.terminate(ctx)
 
-	var loc protocol.Location
-	if usePos {
-		file, err := cli.openFile(ctx, posSpan.URI())
-		if err != nil {
-			return err
-		}
-		loc, err = file.spanLocation(posSpan)
-		if err != nil {
-			return err
-		}
-	} else {
-		root, err := os.Getwd() // resolve relative to the user's current dir
-		if err != nil {
-			return fmt.Errorf("finding workdir: %v", err)
-		}
-		target, err := resolveSingleTarget(ctx, cli, r.TargetQueryFlags, root, targetArg)
-		if err != nil {
-			return err
-		}
-		loc = target.loc
+	loc, err := spec.resolveLocation(ctx, cli)
+	if err != nil {
+		return err
 	}
 
 	p := protocol.RenameParams{
@@ -177,18 +133,6 @@ func (r *rename) Run(ctx context.Context, args ...string) error {
 		return cli.applyWorkspaceEditJSON(edit, r.EditFlags)
 	}
 	return cli.applyWorkspaceEdit(edit)
-}
-
-// isPositionShorthand reports whether arg is a file:coords position shorthand
-// rather than a symbol identifier pattern or /regexp/.
-//
-// TODO: move this and the -pos/position-shorthand resolution logic into
-// target_query.go so other CLI subcommands can share it.
-func isPositionShorthand(arg string) bool {
-	if len(arg) >= 2 && strings.HasPrefix(arg, "/") && strings.HasSuffix(arg, "/") {
-		return false
-	}
-	return strings.Contains(arg, ":")
 }
 
 // applyWorkspaceEditJSON builds a TransformationResult JSON payload for edit,
