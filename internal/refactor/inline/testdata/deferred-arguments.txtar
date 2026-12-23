@@ -1,0 +1,53 @@
+Arguments to defer and go must be evaluated before the inlined body runs.
+
+-- go.mod --
+module testdata
+go 1.26
+
+-- a/a.go --
+package a
+
+func accumulate(v any) { println(v) }
+
+func f() {
+	v := 0.0
+	for i := 0; i < 3; i++ {
+		v += 0.1
+		defer accumulate(v) //@ inline(re"accumulate", deferred)
+	}
+	go identity(v) //@ inline(re"identity", concurrent)
+}
+
+func identity(v any) any { return v }
+
+-- deferred --
+package a
+
+func accumulate(v any) { println(v) }
+
+func f() {
+	v := 0.0
+	for i := 0; i < 3; i++ {
+		v += 0.1
+		defer func(v any) { println(v) }(v) //@ inline(re"accumulate", deferred)
+	}
+	go identity(v) //@ inline(re"identity", concurrent)
+}
+
+func identity(v any) any { return v }
+
+-- concurrent --
+package a
+
+func accumulate(v any) { println(v) }
+
+func f() {
+	v := 0.0
+	for i := 0; i < 3; i++ {
+		v += 0.1
+		defer accumulate(v) //@ inline(re"accumulate", deferred)
+	}
+	go func(v any) any { return v }(v) //@ inline(re"identity", concurrent)
+}
+
+func identity(v any) any { return v }
