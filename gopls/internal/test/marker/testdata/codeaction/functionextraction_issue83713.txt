@@ -1,0 +1,190 @@
+This test verifies the fix for golang/go#83713: extracting a function
+from a generic function, or from a method of a generic type, must
+declare the type parameters that the extracted code needs.
+
+-- go.mod --
+module mod.test/extract
+
+go 1.18
+
+-- a.go --
+package a
+
+type Box[T any] struct{ value T }
+
+func (b *Box[T]) Set(value T) {
+	b.value = value //@codeaction("b.value = value", "refactor.extract.function", result=a)
+}
+
+-- @a/a.go --
+package a
+
+type Box[T any] struct{ value T }
+
+func (b *Box[T]) Set(value T) {
+	newFunction(b, value) //@codeaction("b.value = value", "refactor.extract.function", result=a)
+}
+
+func newFunction[T any](b *Box[T], value T) {
+	b.value = value
+}
+
+-- b.go --
+package a
+
+// The receiver may rename the type parameters, and a constraint may
+// refer to another type parameter.
+type List[E any, S ~[]E] struct{ s S }
+
+func (l *List[X, Y]) Add(x X) {
+	l.s = append(l.s, x) //@codeaction("l.s = append(l.s, x)", "refactor.extract.function", result=b)
+}
+
+-- @b/b.go --
+package a
+
+// The receiver may rename the type parameters, and a constraint may
+// refer to another type parameter.
+type List[E any, S ~[]E] struct{ s S }
+
+func (l *List[X, Y]) Add(x X) {
+	newFunction(l, x) //@codeaction("l.s = append(l.s, x)", "refactor.extract.function", result=b)
+}
+
+func newFunction[X any, Y ~[]X](l *List[X, Y], x X) {
+	l.s = append(l.s, x)
+}
+
+-- c.go --
+package a
+
+// The extracted code names T, and only T is needed.
+func Sum[T int | float64, U any](xs []T, u U) T {
+	var s T //@codeaction("var", "refactor.extract.function", end=endSum, result=c)
+	for _, x := range xs {
+		s += x
+	} //@loc(endSum, "}")
+	println(u)
+	return s
+}
+
+-- @c/c.go --
+package a
+
+// The extracted code names T, and only T is needed.
+func Sum[T int | float64, U any](xs []T, u U) T {
+	s := newFunction(xs) //@loc(endSum, "}")
+	println(u)
+	return s
+}
+
+func newFunction[T int | float64](xs []T) T {
+	var s T //@codeaction("var", "refactor.extract.function", end=endSum, result=c)
+	for _, x := range xs {
+		s += x
+	}
+	return s
+}
+
+-- d.go --
+package a
+
+// T cannot be inferred from the arguments, so it is passed explicitly.
+func Zero[T any]() T {
+	z := *new(T) //@codeaction("z := *new(T)", "refactor.extract.function", result=d)
+	return z
+}
+
+-- @d/d.go --
+package a
+
+// T cannot be inferred from the arguments, so it is passed explicitly.
+func Zero[T any]() T {
+	z := newFunction[T]() //@codeaction("z := *new(T)", "refactor.extract.function", result=d)
+	return z
+}
+
+func newFunction[T any]() T {
+	z := *new(T)
+	return z
+}
+
+-- e.go --
+package a
+
+// E is needed by the constraint of S but cannot be inferred.
+func Len[S ~[]E, E any](s S) int {
+	n := len(s) //@codeaction("n := len(s)", "refactor.extract.function", result=e)
+	return n
+}
+
+-- @e/e.go --
+package a
+
+// E is needed by the constraint of S but cannot be inferred.
+func Len[S ~[]E, E any](s S) int {
+	n := newFunction[S, E](s) //@codeaction("n := len(s)", "refactor.extract.function", result=e)
+	return n
+}
+
+func newFunction[S ~[]E, E any](s S) int {
+	n := len(s)
+	return n
+}
+
+-- f.go --
+package a
+
+// Extracting a method keeps the receiver, so no type parameters are added.
+type Cell[T any] struct{ v T }
+
+func (c *Cell[T]) Set(v T) {
+	c.v = v //@codeaction("c.v = v", "refactor.extract.method", result=f)
+}
+
+-- @f/f.go --
+package a
+
+// Extracting a method keeps the receiver, so no type parameters are added.
+type Cell[T any] struct{ v T }
+
+func (c *Cell[T]) Set(v T) {
+	c.newMethod(v) //@codeaction("c.v = v", "refactor.extract.method", result=f)
+}
+
+func (c *Cell[T]) newMethod(v T) {
+	c.v = v
+}
+
+-- g.go --
+package a
+
+// The results of the enclosing function are needed for a return statement.
+func G[T any](n int) T {
+	if n > 0 { //@codeaction("if", "refactor.extract.function", end=endG, result=g)
+		return *new(T)
+	} //@loc(endG, "}")
+	println(n)
+	return *new(T)
+}
+
+-- @g/g.go --
+package a
+
+// The results of the enclosing function are needed for a return statement.
+func G[T any](n int) T {
+	t, shouldReturn := newFunction[T](n)
+	if shouldReturn {
+		return t
+	} //@loc(endG, "}")
+	println(n)
+	return *new(T)
+}
+
+func newFunction[T any](n int) (T, bool) {
+	if n > 0 { //@codeaction("if", "refactor.extract.function", end=endG, result=g)
+		return *new(T), true
+	}
+	return *new(T), false
+}
+
