@@ -325,6 +325,24 @@ replace (
 			[]string{"a/a.go", "b/b.go"},
 			[]viewSummary{{GoModView, ".", nil}, {GoModView, "b", nil}},
 		},
+		{
+			// b.go also matches the plan9 view, but must get a view for
+			// the default port even if a_plan9.go comes first (golang/go#84302).
+			"nested module, file for another port first",
+			map[string]string{
+				"a/go.mod":     "module golang.org/a\ngo 1.18\n",
+				"b/go.mod":     "module golang.org/b\ngo 1.18\n",
+				"b/a_plan9.go": "package b",
+				"b/b.go":       "package b",
+			},
+			[]folderSummary{{dir: "."}},
+			[]string{"b/a_plan9.go", "b/b.go"},
+			[]viewSummary{
+				{AdHocView, ".", nil},
+				{GoModView, "b", nil},
+				{GoModView, "b", []string{"GOARCH=386", "GOOS=plan9"}},
+			},
+		},
 	}
 
 	for _, test := range tests {
