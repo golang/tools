@@ -5,6 +5,7 @@
 package golang
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,11 +21,33 @@ import (
 	"golang.org/x/tools/gopls/internal/cache/parsego"
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/settings"
+	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/packagepath"
 )
 
 var errNoCommentReference = errors.New("no comment reference found")
+
+// commentSource returns the source bytes of c. The Go scanner strips
+// carriage returns from c.Text, so c.End() may undercount its extent.
+func commentSource(pgf *parsego.File, c *ast.Comment) []byte {
+	start, err := safetoken.Offset(pgf.Tok, c.Pos())
+	if err != nil {
+		return nil
+	}
+	src := pgf.Src[start:]
+	switch {
+	case bytes.HasPrefix(src, []byte("//")):
+		line, _, _ := bytes.Cut(src, []byte("\n"))
+		return bytes.TrimSuffix(line, []byte("\r"))
+	case bytes.HasPrefix(src, []byte("/*")):
+		if end := bytes.Index(src[len("/*"):], []byte("*/")); end >= 0 {
+			return src[:len("/*")+end+len("*/")]
+		}
+		return src // unterminated block comment
+	}
+	return nil
+}
 
 // DocCommentToMarkdown converts the text of a [doc comment] to Markdown.
 //
