@@ -567,7 +567,14 @@ func selectViewDefs(ctx context.Context, fs file.Source, folders []*Folder, open
 		return longest
 	}
 
-checkFiles:
+	// A file that matches the default port of its folder also matches some of
+	// the views created for files that don't. Consider such files first, so that
+	// they get a view for the default port regardless of the order of openFiles.
+	type openFile struct {
+		fh     file.Handle
+		folder *Folder
+	}
+	var defaultPort, otherPort []openFile
 	for _, uri := range openFiles {
 		folder := folderForFile(uri)
 		if folder == nil || !folder.Options.ZeroConfig {
@@ -577,6 +584,16 @@ checkFiles:
 		if err != nil {
 			return nil, err
 		}
+		if matchesDefaultPort(fh, folder) {
+			defaultPort = append(defaultPort, openFile{fh, folder})
+		} else {
+			otherPort = append(otherPort, openFile{fh, folder})
+		}
+	}
+
+checkFiles:
+	for _, f := range slices.Concat(defaultPort, otherPort) {
+		fh, folder := f.fh, f.folder
 		relevantViews, err := RelevantViews(ctx, fs, fh.URI(), defs)
 		if err != nil {
 			// We should never call selectViewDefs with a cancellable context, so
@@ -607,6 +624,23 @@ checkFiles:
 	}
 
 	return defs, nil
+}
+
+// matchesDefaultPort reports whether the build constraints of the given file, if
+// any, are satisfied by the GOOS and GOARCH of the folder's environment.
+//
+// Note: keep this function in sync with defineView.
+func matchesDefaultPort(fh file.Handle, folder *Folder) bool {
+	kind := fileKind(fh)
+	if !zeroConfigSupported(kind) {
+		return true
+	}
+	content, err := fh.Content()
+	if err != nil {
+		return true // file does not exist
+	}
+	defaultPort := port{folder.Env.GOOS, folder.Env.GOARCH}
+	return defaultPort.matches(fh.URI().Path(), buildConstraintFile(kind, content))
 }
 
 // The viewDefiner interface allows the [RelevantViews] algorithm to operate on both
