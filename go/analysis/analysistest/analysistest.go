@@ -24,8 +24,6 @@ import (
 	"strings"
 	"testing"
 	"text/scanner"
-	"unicode"
-	"unicode/utf8"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/checker"
@@ -391,23 +389,17 @@ func applyDiffsAndCompare(pkg *types.Package, filename string, original, want []
 //
 //	fmt.Printf("%s", 1) // want `cannot provide int 1 to %s`
 //
-// A diagnostic expectation may be followed by one or more related
-// information expectations of the form '@anchor:"pattern"' or
-// '@*:"pattern"', where pattern is a regular expression that must match
-// the corresponding [analysis.RelatedInformation.Message]. An anchor
-// refers to a line named by a '// anchor name' comment in any file of
-// the package, where name matches [a-zA-Z_][a-zA-Z0-9_]*; anchor
-// comments follow the same comment-finding rules as 'want' comments
-// (and may precede '// want' in the same comment). The wildcard '*'
-// matches any position, including positions outside the package.
-// For example:
+// A diagnostic expectation may be followed by expectations for the
+// diagnostic's entire [analysis.Diagnostic.Related] slice, in order,
+// each of the form '@anchor:"pattern"', where pattern must match
+// [analysis.RelatedInformation.Message] and anchor names a line via an
+// 'anchor name' comment anywhere in the package (found like 'want'
+// comments; name matches [a-zA-Z_][a-zA-Z0-9_]*). Anchor '*' matches
+// any position, including positions outside the package. If omitted,
+// related information is ignored. For example:
 //
 //	ctx, cancel := context.WithCancel(ctx) // anchor def
 //	return                                 // want `context leak` @def:`defined here`
-//
-// If a diagnostic expectation includes any related information fields,
-// they must match the diagnostic's entire [analysis.Diagnostic.Related]
-// slice in order. Otherwise, related information is ignored.
 //
 // An expectation of a Fact associated with an object is specified by
 // 'name:"pattern"', where name is the name of the object, which must be
@@ -578,20 +570,74 @@ func loadPackages(dir string, patterns ...string) ([]*packages.Package, error) {
 // specified by the contents of "// want ..." comments in the package's
 // source files, which must have been parsed with comments enabled.
 func check(t Testing, gopath string, act *checker.Action) {
-	c := &expectationChecker{
-		t:       t,
-		gopath:  gopath,
-		act:     act,
-		want:    make(map[lineKey][]expectation),
-		anchors: make(map[string]lineKey),
+	type key struct {
+		file string
+		line int
+	}
+
+	want := make(map[key][]expectation)
+	anchors := make(map[string]key) // line names for related information
+
+	// processAnchor records an anchor defined by an "anchor name" comment.
+	processAnchor := func(filename string, linenum int, text string) {
+		if _, after, ok := strings.Cut(text, "// anchor"); ok {
+			text = "anchor" + after
+		}
+		words := strings.Fields(text)
+		if len(words) == 0 || words[0] != "anchor" {
+			return
+		}
+		if len(words) != 2 || !anchorRx.MatchString(words[1]) {
+			t.Errorf("%s:%d: in 'anchor' comment: want 'anchor name'", filename, linenum)
+			return
+		}
+		name := words[1]
+		if prev, ok := anchors[name]; ok {
+			t.Errorf("%s:%d: anchor %q already defined at %s:%d",
+				filename, linenum, name, prev.file, prev.line)
+			return
+		}
+		anchors[name] = key{filename, linenum}
+	}
+
+	// processComment parses expectations and anchors out of comments.
+	processComment := func(filename string, linenum int, text string) {
+		// Hack: treat a comment of the form "//...// want..."
+		// or "/*...// want... */" as if it starts at 'want'.
+		// This allows us to add comments on comments,
+		// as required when testing the buildtag analyzer,
+		// and to combine an anchor with an expectation
+		// ("// anchor a // want ...").
+		if i := strings.Index(text, "// want"); i >= 0 {
+			processAnchor(filename, linenum, text[:i])
+			text = text[i+len("// "):]
+		}
+
+		text = strings.TrimSpace(text)
+
+		// Any comment starting with "want" is treated
+		// as an expectation, even without following whitespace.
+		if rest, ok := strings.CutPrefix(text, "want"); ok {
+			lineDelta, expects, err := parseExpectations(rest)
+			if err != nil {
+				t.Errorf("%s:%d: in 'want' comment: %s", filename, linenum, err)
+				return
+			}
+			if expects != nil {
+				want[key{filename, linenum + lineDelta}] = expects
+			}
+			return
+		}
+		processAnchor(filename, linenum, text)
 	}
 
 	// Extract 'want' and 'anchor' comments from parsed Go files.
 	for _, f := range act.Package.Syntax {
 		for _, cgroup := range f.Comments {
-			for _, comment := range cgroup.List {
-				text := strings.TrimPrefix(comment.Text, "//")
-				if text == comment.Text { // not a //-comment.
+			for _, c := range cgroup.List {
+
+				text := strings.TrimPrefix(c.Text, "//")
+				if text == c.Text { // not a //-comment.
 					text = strings.TrimPrefix(text, "/*")
 					text = strings.TrimSuffix(text, "*/")
 				}
@@ -600,8 +646,9 @@ func check(t Testing, gopath string, act *checker.Action) {
 				// once outside the loop, but it's
 				// incorrect because it can change due
 				// to //line directives.
-				_, k := c.positionOf(comment.Pos())
-				c.processComment(k.file, k.line, text)
+				posn := act.Package.Fset.Position(c.Pos())
+				filename := sanitize(gopath, posn.Filename)
+				processComment(filename, posn.Line, text)
 			}
 		}
 	}
@@ -630,13 +677,90 @@ func check(t Testing, gopath string, act *checker.Action) {
 		for line := range strings.SplitSeq(string(data), "\n") {
 			linenum++
 			if _, comment, ok := strings.Cut(line, "//"); ok {
-				c.processComment(filename, linenum, comment)
+				processComment(filename, linenum, comment)
 			}
 		}
 	}
 
-	c.checkUnknownAnchors()
-	c.checkDiagnostics()
+	// checkRelated checks a diagnostic's related information
+	// against the expectations, if any.
+	checkRelated := func(expects []relatedExpectation, related []analysis.RelatedInformation) error {
+		if expects == nil {
+			return nil // related information is ignored
+		}
+		if len(related) != len(expects) {
+			return fmt.Errorf("got %d related items, want %d", len(related), len(expects))
+		}
+		for i, exp := range expects {
+			rel := related[i]
+			if exp.anchor != "*" {
+				k, ok := anchors[exp.anchor]
+				if !ok {
+					return fmt.Errorf("related[%d]: unknown anchor %q", i, exp.anchor)
+				}
+				posn := act.Package.Fset.Position(rel.Pos)
+				posn.Filename = sanitize(gopath, posn.Filename)
+				if k != (key{posn.Filename, posn.Line}) {
+					return fmt.Errorf("related[%d] at %v, not at anchor %q (%s:%d)",
+						i, posn, exp.anchor, k.file, k.line)
+				}
+			}
+			if !exp.rx.MatchString(rel.Message) {
+				return fmt.Errorf("related[%d] message %q does not match pattern %#q",
+					i, rel.Message, exp.rx)
+			}
+		}
+		return nil
+	}
+
+	checkMessage := func(posn token.Position, kind, name, message string, related []analysis.RelatedInformation) {
+		posn.Filename = sanitize(gopath, posn.Filename)
+		k := key{posn.Filename, posn.Line}
+		expects := want[k]
+		var unmatched []string
+		var relatedErr error // first mismatch of related information
+		// Try expectations with related information first so an
+		// unconstrained expectation cannot steal a diagnostic needed
+		// by one with related expectations, e.g. want "x" "x" @a:"y".
+		for _, withRelated := range [2]bool{true, false} {
+			for i, exp := range expects {
+				if exp.kind != kind || exp.name != name || (exp.related != nil) != withRelated {
+					continue
+				}
+				if !exp.rx.MatchString(message) {
+					unmatched = append(unmatched, fmt.Sprintf("%#q", exp.rx))
+					continue
+				}
+				if err := checkRelated(exp.related, related); err != nil {
+					if relatedErr == nil {
+						relatedErr = err
+					}
+					continue
+				}
+				// matched: remove the expectation.
+				expects[i] = expects[len(expects)-1]
+				expects = expects[:len(expects)-1]
+				want[k] = expects
+				return
+			}
+		}
+		switch {
+		case relatedErr != nil:
+			t.Errorf("%v: %s %q: %v", posn, kind, message, relatedErr)
+		case unmatched == nil:
+			t.Errorf("%v: unexpected %s: %v", posn, kind, message)
+		default:
+			t.Errorf("%v: %s %q does not match pattern %s",
+				posn, kind, message, strings.Join(unmatched, " or "))
+		}
+	}
+
+	// Check the diagnostics match expectations.
+	for _, f := range act.Diagnostics {
+		// TODO(matloob): Support ranges in analysistest.
+		posn := act.Package.Fset.Position(f.Pos)
+		checkMessage(posn, "diagnostic", "", f.Message, f.Related)
+	}
 
 	// Check the facts match expectations.
 	// We check only facts relating to the current package.
@@ -651,7 +775,7 @@ func check(t Testing, gopath string, act *checker.Action) {
 		if pkgFact.Package == act.Package.Types {
 			posn := act.Package.Fset.Position(act.Package.Syntax[0].Pos())
 			posn.Line, posn.Column = 1, 1
-			c.checkFact(posn, "package", fmt.Sprint(pkgFact))
+			checkMessage(posn, "fact", "package", fmt.Sprint(pkgFact), nil)
 		}
 	}
 
@@ -663,7 +787,7 @@ func check(t Testing, gopath string, act *checker.Action) {
 	for _, objFact := range objFacts {
 		if obj := objFact.Object; obj.Pkg() == act.Package.Types {
 			posn := act.Package.Fset.Position(obj.Pos())
-			c.checkFact(posn, obj.Name(), fmt.Sprint(objFact.Fact))
+			checkMessage(posn, "fact", obj.Name(), fmt.Sprint(objFact.Fact), nil)
 		}
 	}
 
@@ -675,7 +799,7 @@ func check(t Testing, gopath string, act *checker.Action) {
 	// TODO(adonovan): print a better error:
 	// "got 2 diagnostics here; each one needs its own expectation".
 	var surplus []string
-	for key, expects := range c.want {
+	for key, expects := range want {
 		for _, exp := range expects {
 			err := fmt.Sprintf("%s:%d: no %s was reported matching %#q", key.file, key.line, exp.kind, exp.rx)
 			surplus = append(surplus, err)
@@ -687,325 +811,38 @@ func check(t Testing, gopath string, act *checker.Action) {
 	}
 }
 
-type lineKey struct {
-	file string
-	line int
-}
-
-type expectationChecker struct {
-	t       Testing
-	gopath  string
-	act     *checker.Action
-	want    map[lineKey][]expectation
-	anchors map[string]lineKey
-}
-
-func (c *expectationChecker) positionOf(pos token.Pos) (token.Position, lineKey) {
-	posn := c.act.Package.Fset.Position(pos)
-	posn.Filename = sanitize(c.gopath, posn.Filename)
-	return posn, lineKey{posn.Filename, posn.Line}
-}
-
-// processComment extracts 'want' and 'anchor' directives from a comment's
-// text (with its outer "//" or "/* ... */" delimiters already removed).
-func (c *expectationChecker) processComment(filename string, linenum int, text string) {
-	// Hack: treat a comment of the form "//...// want..."
-	// or "/*...// want... */" as if it starts at 'want'.
-	// This allows us to add comments on comments,
-	// as required when testing the buildtag analyzer.
-	// If an anchor precedes "// want" in the same comment
-	// (e.g. "// anchor a // want ..."), process it too.
-	if i := strings.Index(text, "// want"); i >= 0 {
-		c.processAnchor(filename, linenum, text[:i])
-		text = text[i+len("// "):]
-	}
-	text = strings.TrimSpace(text)
-
-	// Any comment starting with "want" is treated
-	// as an expectation, even without following whitespace.
-	if rest, ok := strings.CutPrefix(text, "want"); ok {
-		lineDelta, expects, err := parseExpectations(rest)
-		if err != nil {
-			c.t.Errorf("%s:%d: in 'want' comment: %s", filename, linenum, err)
-			return
-		}
-		if expects != nil {
-			for i := range expects {
-				expects[i].commentLine = linenum
-			}
-			c.want[lineKey{filename, linenum + lineDelta}] = expects
-		}
-		return
-	}
-
-	c.processAnchor(filename, linenum, text)
-}
-
-func (c *expectationChecker) processAnchor(filename string, linenum int, text string) {
-	rest, ok := cutAnchorPrefix(text)
-	if !ok {
-		return
-	}
-	name, err := parseAnchor(rest)
-	if err != nil {
-		c.t.Errorf("%s:%d: in 'anchor' comment: %s", filename, linenum, err)
-		return
-	}
-	if prev, dup := c.anchors[name]; dup {
-		c.t.Errorf("%s:%d: duplicate anchor %q (already defined at %s:%d)",
-			filename, linenum, name, prev.file, prev.line)
-		return
-	}
-	c.anchors[name] = lineKey{filename, linenum}
-}
-
-func (c *expectationChecker) checkUnknownAnchors() {
-	var unknown []string
-	for k, expects := range c.want {
-		for _, exp := range expects {
-			for _, rel := range exp.related {
-				if rel.anchor == "*" {
-					continue
-				}
-				if _, ok := c.anchors[rel.anchor]; !ok {
-					unknown = append(unknown,
-						fmt.Sprintf("%s:%d: unknown anchor %q", k.file, exp.commentLine, rel.anchor))
-				}
-			}
-		}
-	}
-	slices.Sort(unknown)
-	for _, msg := range slices.Compact(unknown) {
-		c.t.Errorf("%s", msg)
-	}
-}
-
-func (c *expectationChecker) checkDiagnostics() {
-	// Match exact (message + related) expectations first so multiple
-	// diagnostics on the same line do not steal each other's expectations.
-	var unmatched []analysis.Diagnostic
-	for _, diag := range c.act.Diagnostics {
-		// TODO(matloob): Support ranges in analysistest.
-		_, k := c.positionOf(diag.Pos)
-		if !c.matchDiagnostic(k, diag) {
-			unmatched = append(unmatched, diag)
-		}
-	}
-	for _, diag := range unmatched {
-		c.reportUnmatchedDiagnostic(diag)
-	}
-}
-
-// matchDiagnostic tries to match diag against an expectation at k, preferring
-// expectations with related constraints over unconstrained ones.
-func (c *expectationChecker) matchDiagnostic(k lineKey, diag analysis.Diagnostic) bool {
-	expects := c.want[k]
-	fallback := -1
-	for i, exp := range expects {
-		if exp.kind != kindDiagnostic || !exp.rx.MatchString(diag.Message) {
-			continue
-		}
-		if len(exp.related) == 0 {
-			if fallback < 0 {
-				fallback = i
-			}
-			continue
-		}
-		if ok, _ := c.matchRelated(diag.Related, exp.related); ok {
-			c.want[k] = slices.Delete(expects, i, i+1)
-			return true
-		}
-	}
-	if fallback >= 0 {
-		c.want[k] = slices.Delete(expects, fallback, fallback+1)
-		return true
-	}
-	return false
-}
-
-func (c *expectationChecker) reportUnmatchedDiagnostic(diag analysis.Diagnostic) {
-	posn, k := c.positionOf(diag.Pos)
-	expects := c.want[k]
-
-	var patterns []string
-	for i, exp := range expects {
-		if exp.kind != kindDiagnostic {
-			continue
-		}
-		if exp.rx.MatchString(diag.Message) {
-			c.want[k] = slices.Delete(expects, i, i+1)
-			_, errs := c.matchRelated(diag.Related, exp.related)
-			for _, msg := range errs {
-				c.t.Errorf("%v: diagnostic %q: %s", posn, diag.Message, msg)
-			}
-			return
-		}
-		patterns = append(patterns, fmt.Sprintf("%#q", exp.rx))
-	}
-	c.reportUnmatched(posn, kindDiagnostic, diag.Message, patterns)
-}
-
-func (c *expectationChecker) reportUnmatched(posn token.Position, kind expectationKind, message string, patterns []string) {
-	if len(patterns) == 0 {
-		c.t.Errorf("%v: unexpected %s: %v", posn, kind, message)
-		return
-	}
-	c.t.Errorf("%v: %s %q does not match pattern %s",
-		posn, kind, message, strings.Join(patterns, " or "))
-}
-
-// matchRelated checks whether got matches want in order. When ok is false,
-// errs lists the mismatches (omitting unknown anchors already reported by
-// checkUnknownAnchors).
-func (c *expectationChecker) matchRelated(got []analysis.RelatedInformation, want []relatedExpectation) (ok bool, errs []string) {
-	if len(got) != len(want) {
-		return false, []string{fmt.Sprintf("got %d related information entries, want %d", len(got), len(want))}
-	}
-	ok = true
-	for i, relExp := range want {
-		rel := got[i]
-		if posOK, msg := c.checkRelatedPos(i, rel.Pos, relExp.anchor); !posOK {
-			ok = false
-			if msg != "" {
-				errs = append(errs, msg)
-			}
-		}
-		if !relExp.rx.MatchString(rel.Message) {
-			ok = false
-			errs = append(errs, fmt.Sprintf("related information[%d] %q does not match pattern %#q",
-				i, rel.Message, relExp.rx))
-		}
-	}
-	return ok, errs
-}
-
-func (c *expectationChecker) checkRelatedPos(i int, pos token.Pos, anchor string) (ok bool, mismatch string) {
-	if anchor == "*" {
-		return true, ""
-	}
-	wantPos, defined := c.anchors[anchor]
-	if !defined {
-		return false, "" // already reported by checkUnknownAnchors
-	}
-	relPosn, relKey := c.positionOf(pos)
-	if relKey == wantPos {
-		return true, ""
-	}
-	return false, fmt.Sprintf("related information[%d] at %v does not match anchor %q (%s:%d)",
-		i, relPosn, anchor, wantPos.file, wantPos.line)
-}
-
-func (c *expectationChecker) checkFact(posn token.Position, name, message string) {
-	posn.Filename = sanitize(c.gopath, posn.Filename)
-	k := lineKey{posn.Filename, posn.Line}
-	expects := c.want[k]
-	var patterns []string
-	for i, exp := range expects {
-		if exp.kind == kindFact && exp.name == name {
-			if exp.rx.MatchString(message) {
-				c.want[k] = slices.Delete(expects, i, i+1)
-				return
-			}
-			patterns = append(patterns, fmt.Sprintf("%#q", exp.rx))
-		}
-	}
-	c.reportUnmatched(posn, kindFact, message, patterns)
-}
-
-type expectationKind string
-
-const (
-	kindDiagnostic expectationKind = "diagnostic"
-	kindFact       expectationKind = "fact"
-)
-
-type relatedExpectation struct {
-	anchor string // anchor name or "*"
-	rx     *regexp.Regexp
-}
-
 type expectation struct {
-	kind        expectationKind
-	name        string // name of object to which fact belongs, or "package" (kindFact only)
-	rx          *regexp.Regexp
-	related     []relatedExpectation // kindDiagnostic only
-	commentLine int                  // line of the "// want" comment
+	kind    string // either "fact" or "diagnostic"
+	name    string // name of object to which fact belongs, or "package" ("fact" only)
+	rx      *regexp.Regexp
+	related []relatedExpectation // expected related information ("diagnostic" only)
 }
 
 func (ex expectation) String() string {
 	return fmt.Sprintf("%s %s:%q", ex.kind, ex.name, ex.rx) // for debugging
 }
 
-var anchorNameRx = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
-
-// cutAnchorPrefix finds an "anchor" directive in text (either at the start
-// or after "// ") and returns the remainder after "anchor".
-func cutAnchorPrefix(text string) (string, bool) {
-	for {
-		if rest, ok := cutDirectiveWord(strings.TrimSpace(text), "anchor"); ok {
-			return rest, true
-		}
-		_, after, ok := strings.Cut(text, "// ")
-		if !ok {
-			return "", false
-		}
-		text = after
-	}
+// A relatedExpectation is an expectation of an
+// [analysis.RelatedInformation], of the form @anchor:"rx".
+type relatedExpectation struct {
+	anchor string // anchor name, or "*" for any position
+	rx     *regexp.Regexp
 }
 
-// cutDirectiveWord strips word from the start of s if followed by EOF or a
-// non-identifier rune (so ordinary comments like "// anchored ..." are ignored).
-func cutDirectiveWord(s, word string) (string, bool) {
-	rest, ok := strings.CutPrefix(s, word)
-	if !ok {
-		return "", false
-	}
-	if r, _ := utf8.DecodeRuneInString(rest); unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
-		return "", false
-	}
-	return rest, true
-}
-
-func newExpectationScanner(text string, scanErr *string) *scanner.Scanner {
-	sc := new(scanner.Scanner).Init(strings.NewReader(text))
-	sc.Error = func(s *scanner.Scanner, msg string) {
-		*scanErr = msg // e.g. bad string escape
-	}
-	sc.Mode = scanner.ScanIdents | scanner.ScanStrings | scanner.ScanRawStrings | scanner.ScanInts
-	return sc
-}
-
-// parseAnchor parses the content of a "// anchor <name>" comment (after "anchor").
-func parseAnchor(text string) (string, error) {
-	var scanErr string
-	sc := newExpectationScanner(text, &scanErr)
-
-	tok := sc.Scan()
-	if scanErr != "" {
-		return "", fmt.Errorf("%s", scanErr)
-	}
-	if tok != scanner.Ident {
-		return "", fmt.Errorf("got %s, want anchor name", scanner.TokenString(tok))
-	}
-	name := sc.TokenText()
-	if !anchorNameRx.MatchString(name) {
-		return "", fmt.Errorf("invalid anchor name %q", name)
-	}
-	if tok := sc.Scan(); tok != scanner.EOF {
-		if scanErr != "" {
-			return "", fmt.Errorf("%s", scanErr)
-		}
-		return "", fmt.Errorf("unexpected %q", sc.TokenText())
-	}
-	return name, nil
-}
+// anchorRx matches valid anchor names.
+var anchorRx = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 // parseExpectations parses the content of a "// want ..." comment
-// and returns the expectations, a mixture of diagnostics ("rx" with
-// optional @anchor:"rx" related expectations) and facts (name:"rx").
+// and returns the expectations, a mixture of diagnostics ("rx"),
+// each optionally followed by related information (@anchor:"rx"),
+// and facts (name:"rx").
 func parseExpectations(text string) (lineDelta int, expects []expectation, err error) {
 	var scanErr string
-	sc := newExpectationScanner(text, &scanErr)
+	sc := new(scanner.Scanner).Init(strings.NewReader(text))
+	sc.Error = func(s *scanner.Scanner, msg string) {
+		scanErr = msg // e.g. bad string escape
+	}
+	sc.Mode = scanner.ScanIdents | scanner.ScanStrings | scanner.ScanRawStrings | scanner.ScanInts
 
 	scanRegexp := func(tok rune) (*regexp.Regexp, error) {
 		if tok != scanner.String && tok != scanner.RawString {
@@ -1030,38 +867,36 @@ func parseExpectations(text string) (lineDelta int, expects []expectation, err e
 			if err != nil {
 				return 0, nil, err
 			}
-			expects = append(expects, expectation{kind: kindDiagnostic, rx: rx})
+			expects = append(expects, expectation{kind: "diagnostic", rx: rx})
 
 		case '@':
-			if len(expects) == 0 || expects[len(expects)-1].kind != kindDiagnostic {
-				return 0, nil, fmt.Errorf("related information expectation must follow a diagnostic expectation")
+			// @anchor:"rx" or @*:"rx"
+			if len(expects) == 0 || expects[len(expects)-1].kind != "diagnostic" {
+				return 0, nil, fmt.Errorf("@ must follow a diagnostic expectation")
 			}
-			tok = sc.Scan()
 			var anchor string
-			switch tok {
+			switch tok = sc.Scan(); tok {
 			case '*':
 				anchor = "*"
 			case scanner.Ident:
 				anchor = sc.TokenText()
-				if !anchorNameRx.MatchString(anchor) {
+				if !anchorRx.MatchString(anchor) {
 					return 0, nil, fmt.Errorf("invalid anchor name %q", anchor)
 				}
 			default:
-				return 0, nil, fmt.Errorf("got %s after '@', want anchor name or '*'",
+				return 0, nil, fmt.Errorf("got %s after @, want anchor name or '*'",
 					scanner.TokenString(tok))
 			}
-			tok = sc.Scan()
-			if tok != ':' {
+			if tok = sc.Scan(); tok != ':' {
 				return 0, nil, fmt.Errorf("got %s after @%s, want ':'",
 					scanner.TokenString(tok), anchor)
 			}
-			tok = sc.Scan()
-			rx, err := scanRegexp(tok)
+			rx, err := scanRegexp(sc.Scan())
 			if err != nil {
 				return 0, nil, err
 			}
 			last := &expects[len(expects)-1]
-			last.related = append(last.related, relatedExpectation{anchor: anchor, rx: rx})
+			last.related = append(last.related, relatedExpectation{anchor, rx})
 
 		case scanner.Ident:
 			name := sc.TokenText()
@@ -1075,7 +910,7 @@ func parseExpectations(text string) (lineDelta int, expects []expectation, err e
 			if err != nil {
 				return 0, nil, err
 			}
-			expects = append(expects, expectation{kind: kindFact, name: name, rx: rx})
+			expects = append(expects, expectation{kind: "fact", name: name, rx: rx})
 
 		case scanner.EOF:
 			if scanErr != "" {
