@@ -56,7 +56,7 @@ type incomingCalls struct {
 
 func (c *incomingCalls) Name() string      { return "incoming-calls" }
 func (c *incomingCalls) Parent() string    { return c.app.Name() }
-func (c *incomingCalls) Usage() string     { return "[incoming-calls-flags] <target>" }
+func (c *incomingCalls) Usage() string     { return "[incoming-calls-flags] [<target>]" }
 func (c *incomingCalls) ShortHelp() string { return "display direct callers of a function" }
 func (c *incomingCalls) DetailedHelp(f *flag.FlagSet) {
 	fmt.Fprint(f.Output(), `
@@ -68,6 +68,7 @@ and name, followed by indented call-site locations inside that caller
 Examples:
 	$ gopls incoming-calls example.com/a.Foo
 	$ gopls incoming-calls -pkg example.com/a -context=1 Foo
+	$ gopls incoming-calls -pos helper/helper.go:8:6
 
 incoming-calls-flags:
 `)
@@ -85,7 +86,7 @@ type outgoingCalls struct {
 
 func (c *outgoingCalls) Name() string      { return "outgoing-calls" }
 func (c *outgoingCalls) Parent() string    { return c.app.Name() }
-func (c *outgoingCalls) Usage() string     { return "[outgoing-calls-flags] <target>" }
+func (c *outgoingCalls) Usage() string     { return "[outgoing-calls-flags] [<target>]" }
 func (c *outgoingCalls) ShortHelp() string { return "display direct callees of a function" }
 func (c *outgoingCalls) DetailedHelp(f *flag.FlagSet) {
 	fmt.Fprint(f.Output(), `
@@ -97,6 +98,7 @@ function where it is called (and optional context lines).
 Examples:
 	$ gopls outgoing-calls example.com/a.Foo
 	$ gopls outgoing-calls -pkg example.com/a -context=1 Foo
+	$ gopls outgoing-calls -pos helper/helper.go:8:6
 
 outgoing-calls-flags:
 `)
@@ -108,8 +110,23 @@ func (c *outgoingCalls) Run(ctx context.Context, args ...string) error {
 }
 
 func (c *CallFlags) runCalls(ctx context.Context, name string, dir callDirection, args []string) error {
-	if len(args) != 1 {
-		return commandLineErrorf("%s expects 1 argument (target)", name)
+	var targetArg string
+	switch len(args) {
+	case 0:
+		if !c.Pos.IsValid() {
+			return commandLineErrorf("%s expects 1 argument (target), or 0 arguments with -pos", name)
+		}
+	case 1:
+		targetArg = args[0]
+	default:
+		if c.Pos.IsValid() {
+			return commandLineErrorf("%s with -pos expects 0 or 1 argument (target)", name)
+		}
+		return commandLineErrorf("%s expects 1 argument (target), or 0 arguments with -pos", name)
+	}
+	spec, err := c.parseTarget(targetArg)
+	if err != nil {
+		return err
 	}
 	if c.Context < 0 {
 		return commandLineErrorf("-context must not be negative")
@@ -124,26 +141,22 @@ func (c *CallFlags) runCalls(ctx context.Context, name string, dir callDirection
 	}
 	defer cli.terminate(ctx)
 
-	root, err := os.Getwd() // resolve relative to the user's current dir
-	if err != nil {
-		return fmt.Errorf("finding workdir: %v", err)
-	}
-	target, err := resolveSingleTarget(ctx, cli, c.TargetQueryFlags, root, args[0])
+	loc, err := spec.resolveLocation(ctx, cli)
 	if err != nil {
 		return err
 	}
 
 	callItems, err := cli.server.PrepareCallHierarchy(ctx, &protocol.CallHierarchyPrepareParams{
-		TextDocumentPositionParams: protocol.LocationTextDocumentPositionParams(target.loc),
+		TextDocumentPositionParams: protocol.LocationTextDocumentPositionParams(loc),
 	})
 	if err != nil {
 		return err
 	}
 	if len(callItems) == 0 {
-		if q := target.qualifiedName(); q != args[0] {
-			return fmt.Errorf("function declaration not found for %q (query: %q)", q, args[0])
+		if spec.query != "" {
+			return fmt.Errorf("function declaration not found for %q", spec.query)
 		}
-		return fmt.Errorf("function declaration not found for %q", args[0])
+		return fmt.Errorf("function declaration not found at %v", spec.pos)
 	}
 
 	type rawCall struct {

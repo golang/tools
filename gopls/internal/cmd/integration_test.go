@@ -2089,7 +2089,22 @@ func Caller2() {
 	{
 		res := gopls(t, tree, "incoming-calls")
 		res.checkExit(false)
-		res.checkStderr(regexp.QuoteMeta(`incoming-calls expects 1 argument (target)`))
+		res.checkStderr(regexp.QuoteMeta(`incoming-calls expects 1 argument (target), or 0 arguments with -pos`))
+	}
+	{
+		res := gopls(t, tree, "incoming-calls", "-pos=a/a.go")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(`-pos without a target symbol requires line:col or #offset coordinates`))
+	}
+	{
+		res := gopls(t, tree, "incoming-calls", "-pos=a/a.go:9:6-12")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(`-pos without a target symbol must be a single point, not a range`))
+	}
+	{
+		res := gopls(t, tree, "incoming-calls", "-pkg=example.com/a", "-pos=a/a.go:9:6")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(`cannot use -pkg with -pos`))
 	}
 	{
 		res := gopls(t, tree, "outgoing-calls", "-context=-1", "example.com/a.Target")
@@ -2105,6 +2120,29 @@ func Caller2() {
 		res := gopls(t, tree, "incoming-calls", "example.com/a.MyType")
 		res.checkExit(false)
 		res.checkStderr(`not a function`)
+	}
+
+	// incoming-calls and outgoing-calls with -pos and no target argument.
+	{
+		res := gopls(t, tree, "incoming-calls", "-pos=a/a.go:9:6")
+		res.checkExit(true)
+		res.checkStdout(
+			`a\.go:14:6-13 Caller1`,
+			`\t.*a\.go:15:2-8`,
+			`\t.*a\.go:16:2-8`,
+			`b\.go:5:6-13 Caller2`,
+			`\t.*b\.go:6:4-10`,
+		)
+	}
+	{
+		res := gopls(t, tree, "outgoing-calls", "-pos=a/a.go:9:6")
+		res.checkExit(true)
+		res.checkStdout(
+			`a\.go:5:6-13 HelperA`,
+			`\t.*a\.go:10:2-9`,
+			`a\.go:7:6-13 HelperB`,
+			`\t.*a\.go:11:2-9`,
+		)
 	}
 
 	// incoming-calls plain text with -pkg and multiple call sites.

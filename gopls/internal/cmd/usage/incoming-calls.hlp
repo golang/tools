@@ -1,7 +1,7 @@
 display direct callers of a function
 
 Usage:
-  gopls [flags] incoming-calls [incoming-calls-flags] <target>
+  gopls [flags] incoming-calls [incoming-calls-flags] [<target>]
 
 Traces direct callers of the target function (1 level), sorted by caller
 declaration location. Each caller is printed as its declaration location
@@ -11,6 +11,7 @@ and name, followed by indented call-site locations inside that caller
 Examples:
 	$ gopls incoming-calls example.com/a.Foo
 	$ gopls incoming-calls -pkg example.com/a -context=1 Foo
+	$ gopls incoming-calls -pos helper/helper.go:8:6
 
 incoming-calls-flags:
   -context=int
