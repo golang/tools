@@ -161,13 +161,14 @@ func diagnoseOne(ctx context.Context, snapshot *cache.Snapshot, meta *metadata.G
 		// Query the already-loaded metadata graph directly rather than
 		// snapshot.NarrowestMetadataForPath so typing in go.vet does not
 		// invoke go list on every keystroke.
-		// TODO(hxjiang): load external analyzer packages on demand when their
-		// module is required in go.mod.
 		mp := meta.NarrowestForPath(metadata.PackagePath(d.Var.PkgPath))
 		if mp == nil {
+			// The package is not loaded: it may not exist, or it may be an
+			// analyzer package that no Go file imports.
 			// TODO(hxjiang): report a diagnostic when the referenced
 			// package cannot be found once go.vet files are enabled by
-			// default (no longer behind GOEXPERIMENT=vetfiles).
+			// default (no longer behind GOEXPERIMENT=vetfiles). That needs
+			// a way to tell the two cases apart without loading here.
 			continue
 		}
 		if mp.ForTest != "" {

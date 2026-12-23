@@ -50,17 +50,19 @@ func Definition(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, r
 }
 
 // lookupVar resolves (pkgPath, name) to its declaring package and Go object,
-// or (nil, nil, nil) if pkgPath is not loaded or name is unresolved.
+// or (nil, nil, nil) if pkgPath cannot be loaded or name is unresolved.
+//
+// A package that no Go file imports is loaded on demand; see
+// [cache.Snapshot.NarrowestMetadataForPath].
 func lookupVar(ctx context.Context, snapshot *cache.Snapshot, pkgPath metadata.PackagePath, name string) (*cache.Package, types.Object, error) {
 	mp, err := snapshot.NarrowestMetadataForPath(ctx, pkgPath)
 	if err != nil {
 		if errors.Is(err, cache.ErrNoPackageMetadata) {
-			// The package is not in the workspace metadata graph (e.g., an
-			// external analyzer package not imported by any Go file, or a
-			// missing dependency). Treat it as unresolved for now.
-			// TODO(golang/go#82464): load unimported analyzer packages on
-			// demand, and consider returning err once go.vet files are enabled
-			// by default.
+			// The package could not be loaded offline (e.g., a misspelled
+			// path, or a module that is not required in go.mod or not yet
+			// downloaded). Treat it as unresolved for now.
+			// TODO(golang/go#82464): consider returning err once go.vet
+			// files are enabled by default.
 			return nil, nil, nil
 		}
 		return nil, nil, err
