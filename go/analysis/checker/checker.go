@@ -49,13 +49,14 @@ import (
 	"golang.org/x/tools/go/analysis/internal"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/internal/analysis/driverutil"
+	"golang.org/x/tools/internal/astutil"
 )
 
 // Options specifies options that control the analysis driver.
 type Options struct {
 	// These options correspond to existing flags exposed by multichecker:
 	Sequential  bool      // disable parallelism
-	SanityCheck bool      // check fact encoding is ok and deterministic
+	SanityCheck bool      // check fact encoding is ok and deterministic, and syntax is not mutated
 	FactLog     io.Writer // if non-nil, log each exported fact to it
 
 	// TODO(adonovan): expose ReadFile so that an Overlay specified
@@ -207,8 +208,25 @@ func Analyze(analyzers []*analysis.Analyzer, pkgs []*packages.Package, opts *Opt
 		}
 	}
 
+	// Optionally check that analyzers do not mutate
+	// the syntax trees of the initial packages.
+	var pre [][]byte // hash of each package's syntax
+	if opts.SanityCheck {
+		for _, pkg := range pkgs {
+			pre = append(pre, hashSyntax(pkg))
+		}
+	}
+
 	// Execute the graph in parallel.
 	execAll(roots)
+
+	if opts.SanityCheck {
+		for i, pkg := range pkgs {
+			if !bytes.Equal(pre[i], hashSyntax(pkg)) {
+				return nil, fmt.Errorf("syntax trees of package %s were mutated during analysis", pkg)
+			}
+		}
+	}
 
 	// Ensure that only root Results are visible to caller.
 	// (The others are considered temporary intermediaries.)
@@ -221,6 +239,15 @@ func Analyze(analyzers []*analysis.Analyzer, pkgs []*packages.Package, opts *Opt
 	}
 
 	return &Graph{Roots: roots}, nil
+}
+
+// hashSyntax returns a hash of the package's syntax trees.
+func hashSyntax(pkg *packages.Package) []byte {
+	var hash []byte
+	for _, file := range pkg.Syntax {
+		hash = append(hash, astutil.DeepHash(file)...)
+	}
+	return hash
 }
 
 func init() {

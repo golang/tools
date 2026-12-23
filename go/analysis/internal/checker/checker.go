@@ -40,7 +40,7 @@ var (
 	//
 	//	f	show [f]acts as they are created
 	// 	p	disable [p]arallel execution of analyzers
-	//	s	do additional [s]anity checks on fact types and serialization
+	//	s	do additional [s]anity checks (fact serialization, syntax mutation)
 	//	t	show [t]iming info (NB: use 'p' flag to avoid GC/scheduler noise)
 	//	v	show [v]erbose logging
 	//

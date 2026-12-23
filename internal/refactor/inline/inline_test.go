@@ -6,8 +6,6 @@ package inline_test
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/gob"
 	"fmt"
 	"go/ast"
@@ -16,16 +14,15 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
-	"unsafe"
 
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/driverutil"
+	"golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/diff"
 	"golang.org/x/tools/internal/expect"
@@ -2284,10 +2281,10 @@ func runTests(t *testing.T, tests []testcase) {
 // checkNoMutation returns a function that, when called,
 // asserts that file was not modified since the checkNoMutation call.
 func checkNoMutation(file *ast.File) func() {
-	pre := deepHash(file)
+	pre := astutil.DeepHash(file)
 	return func() {
-		post := deepHash(file)
-		if pre != post {
+		post := astutil.DeepHash(file)
+		if !bytes.Equal(pre, post) {
 			panic("Inline mutated caller.File")
 		}
 	}
@@ -2306,114 +2303,6 @@ func checkTranscode(callee *inline.Callee) error {
 		return fmt.Errorf("internal error: gob decoding failed: %v", err)
 	}
 	return nil
-}
-
-// deepHash computes a cryptographic hash of an ast.Node so that
-// if the data structure is mutated, the hash changes.
-// It assumes Go variables do not change address.
-//
-// TODO(adonovan): consider publishing this in the astutil package.
-//
-// TODO(adonovan): consider a variant that reports where in the tree
-// the mutation occurred (obviously at a cost in space).
-func deepHash(n ast.Node) any {
-	seen := make(map[unsafe.Pointer]bool) // to break cycles
-
-	hasher := sha256.New()
-	le := binary.LittleEndian
-	writeUint64 := func(v uint64) {
-		var bs [8]byte
-		le.PutUint64(bs[:], v)
-		hasher.Write(bs[:])
-	}
-
-	var visit func(reflect.Value)
-	visit = func(v reflect.Value) {
-		switch v.Kind() {
-		case reflect.Pointer:
-			ptr := v.UnsafePointer()
-			writeUint64(uint64(uintptr(ptr)))
-			if !v.IsNil() {
-				if !seen[ptr] {
-					seen[ptr] = true
-					// Skip types we don't handle yet, but don't care about.
-					switch v.Interface().(type) {
-					case *ast.Scope:
-						return // involves a map
-					}
-
-					visit(v.Elem())
-				}
-			}
-
-		case reflect.Struct:
-			for i := 0; i < v.Type().NumField(); i++ {
-				visit(v.Field(i))
-			}
-
-		case reflect.Slice:
-			ptr := v.UnsafePointer()
-			// We may encounter different slices at the same address,
-			// so don't mark ptr as "seen".
-			writeUint64(uint64(uintptr(ptr)))
-			writeUint64(uint64(v.Len()))
-			writeUint64(uint64(v.Cap()))
-			for i := 0; i < v.Len(); i++ {
-				visit(v.Index(i))
-			}
-
-		case reflect.Interface:
-			if v.IsNil() {
-				writeUint64(0)
-			} else {
-				rtype := reflect.ValueOf(v.Type()).UnsafePointer()
-				writeUint64(uint64(uintptr(rtype)))
-				visit(v.Elem())
-			}
-
-		case reflect.String:
-			writeUint64(uint64(v.Len()))
-			hasher.Write([]byte(v.String()))
-
-		case reflect.Int:
-			writeUint64(uint64(v.Int()))
-
-		case reflect.Uint:
-			writeUint64(uint64(v.Uint()))
-
-		case reflect.Bool, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-			// Bools and fixed width numbers can be handled by binary.Write.
-			binary.Write(hasher, le, v.Interface())
-
-		default: // reflect.Array, reflect.Chan, reflect.Func, reflect.Map, reflect.UnsafePointer, reflect.Uintptr
-			panic(v) // unreachable in AST
-		}
-	}
-	visit(reflect.ValueOf(n))
-
-	var hash [sha256.Size]byte
-	hasher.Sum(hash[:0])
-	return hash
-}
-
-func TestDeepHash(t *testing.T) {
-	// This test reproduces a bug in DeepHash that was encountered during work on
-	// the inliner.
-	//
-	// TODO(rfindley): consider replacing this with a fuzz test.
-	id := &ast.Ident{
-		NamePos: 2,
-		Name:    "t",
-	}
-	c := &ast.CallExpr{
-		Fun: id,
-	}
-	h1 := deepHash(c)
-	id.NamePos = 1
-	h2 := deepHash(c)
-	if h1 == h2 {
-		t.Fatal("bad")
-	}
 }
 
 // applyEdits transforms content by applying the specified edits

@@ -134,6 +134,8 @@ reporting diagnostics and other information back to the driver.
 
 The Fset, Files, Pkg, and TypesInfo fields provide the syntax trees,
 type information, and source positions for a single package of Go code.
+An Analyzer must not modify the syntax trees or other package
+information, as it is shared with other Analyzers.
 
 The OtherFiles field provides the names of non-Go
 files such as assembly that are part of this package.
