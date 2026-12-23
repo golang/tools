@@ -6,6 +6,7 @@ package analysistest_test
 
 import (
 	"fmt"
+	"go/ast"
 	"go/token"
 	"log"
 	"os"
@@ -304,6 +305,176 @@ func TestCategoryCheck(t *testing.T) {
 	})
 	if len(got) > 0 {
 		t.Errorf("call via reflection: got unexpected errors:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// TestRelated tests expectations of related information.
+func TestRelated(t *testing.T) {
+	testenv.NeedsTool(t, "go")
+
+	// The use analyzer reports each call use(x, y, ...), with
+	// related information for the declaration of each argument.
+	// It also reports line 2 of each .s file, with related
+	// information for line 1.
+	use := &analysis.Analyzer{
+		Name: "use",
+		Doc:  "reports calls to use, with related information for each argument",
+		Run: func(pass *analysis.Pass) (any, error) {
+			for _, filename := range pass.OtherFiles {
+				data, err := os.ReadFile(filename)
+				if err != nil {
+					return nil, err
+				}
+				tf := pass.Fset.AddFile(filename, -1, len(data))
+				tf.SetLinesForContent(data)
+				pass.Report(analysis.Diagnostic{
+					Pos:     tf.LineStart(2),
+					Message: "asm",
+					Related: []analysis.RelatedInformation{{Pos: tf.LineStart(1), Message: "line 1"}},
+				})
+			}
+			for _, f := range pass.Files {
+				ast.Inspect(f, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					id, ok := call.Fun.(*ast.Ident)
+					if !ok || id.Name != "use" {
+						return true
+					}
+					var related []analysis.RelatedInformation
+					for _, arg := range call.Args {
+						if sel, ok := arg.(*ast.SelectorExpr); ok {
+							arg = sel.Sel
+						}
+						obj := pass.TypesInfo.Uses[arg.(*ast.Ident)]
+						related = append(related, analysis.RelatedInformation{
+							Pos:     obj.Pos(),
+							Message: obj.Name() + " declared here",
+						})
+					}
+					pass.Report(analysis.Diagnostic{
+						Pos:     call.Pos(),
+						Message: "use",
+						Related: related,
+					})
+					return true
+				})
+			}
+			return nil, nil
+		},
+	}
+
+	dir, cleanup, err := analysistest.WriteFiles(map[string]string{
+		"a/a.go": `package a
+
+import "b"
+
+func use(...any) {}
+
+var x int // anchor x
+var y int /* anchor y */
+var w int // a comment // anchor w
+var ns int //anchor ns
+var unused int // anchor unused
+
+// anchored: an ordinary comment, not an anchor.
+
+func _() {
+	// Good expectations.
+	use(x)         // want "use"
+	use(x)         // want "use" @x:"x declared"
+	use(x, y, w)   // want "use" @x:"x" @y:"y" @w:"w"
+	use(ns, z)     // want "use" @ns:` + "`ns declared`" + ` @z:"z declared"
+	use(b.B)       // want "use" @*:"B declared"
+	use()          // want "use"
+	use(x); use(y) // want "use" @y:"y" "use" @x:"x"
+	use(y); use(x) // want "use" "use" @y:"y"
+	use(x); use(y) // want "use" "use" @y:"y"
+	use(nil)       // want "use" @*:"nil declared"
+	v := 0; use(v) // anchor v // want "use" @v:"v declared"
+	u := 0; use(u) // note // anchor u // want "use" @u:"u declared"
+
+	// Bad expectations.
+	use(x)    // want "use" @y:"x"
+	use(x)    // want "use" @x:"wrong"
+	use(x, y) // want "use" @x:"x"
+	use(y, x) // want "use" @x:"x" @y:"y"
+	use(x)    // want "use" @nonesuch:"x"
+	use(nil)  // want "use" @x:"nil"
+	use(x)    // want "use" @y:"x" "use" @z:"x"
+	use(x)    // want "other" @x:"x"
+	use(x)
+
+	// want @x:"x"
+	// want x:"fact" @x:"x"
+	// want "use" @x "x"
+	// want "use" @1:"x"
+	// want "use" @α:"x"
+	// want "use" @x:"[bad"
+}
+
+// anchor x
+// anchor 1x
+// anchor p q
+// anchor
+`,
+		"a/a.s": `// anchor asm1
+// anchor asm2 // want "asm" @asm1:"line 1"
+`,
+		"a/z.go": `package a
+
+var z int // anchor z
+`,
+		"b/b.go": `package b
+
+var B int
+`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+
+	var got []string
+	t2 := errorfunc(func(s string) { got = append(got, s) }) // a fake *testing.T
+	analysistest.Run(t2, dir, use, "a")
+
+	want := []string{
+		`a/a.go:41: in 'want' comment: @ must follow a diagnostic expectation`,
+		`a/a.go:42: in 'want' comment: @ must follow a diagnostic expectation`,
+		`a/a.go:43: in 'want' comment: got String after @x, want ':'`,
+		`a/a.go:44: in 'want' comment: got Int after @, want anchor name or '*'`,
+		`a/a.go:45: in 'want' comment: invalid anchor name "α"`,
+		`a/a.go:46: in 'want' comment: error parsing regexp: missing closing ]: ` + "`[bad`",
+		`a/a.go:49: anchor "x" already defined at a/a.go:7`,
+		`a/a.go:50: in 'anchor' comment: want 'anchor name'`,
+		`a/a.go:51: in 'anchor' comment: want 'anchor name'`,
+		`a/a.go:52: in 'anchor' comment: want 'anchor name'`,
+		`a/a.go:31:2: diagnostic "use": related[0] at a/a.go:7:5, not at anchor "y" (a/a.go:8)`,
+		"a/a.go:32:2: diagnostic \"use\": related[0] message \"x declared here\" does not match pattern `wrong`",
+		`a/a.go:33:2: diagnostic "use": got 2 related items, want 1`,
+		`a/a.go:34:2: diagnostic "use": related[0] at a/a.go:8:5, not at anchor "x" (a/a.go:7)`,
+		`a/a.go:35:2: diagnostic "use": related[0]: unknown anchor "nonesuch"`,
+		`a/a.go:36:2: diagnostic "use": related[0] at -, not at anchor "x" (a/a.go:7)`,
+		`a/a.go:37:2: diagnostic "use": related[0] at a/a.go:7:5, not at anchor "y" (a/a.go:8)`,
+		"a/a.go:38:2: diagnostic \"use\" does not match pattern `other`",
+		`a/a.go:39:2: unexpected diagnostic: use`,
+		"a/a.go:31: no diagnostic was reported matching `use`",
+		"a/a.go:32: no diagnostic was reported matching `use`",
+		"a/a.go:33: no diagnostic was reported matching `use`",
+		"a/a.go:34: no diagnostic was reported matching `use`",
+		"a/a.go:35: no diagnostic was reported matching `use`",
+		"a/a.go:36: no diagnostic was reported matching `use`",
+		"a/a.go:37: no diagnostic was reported matching `use`",
+		"a/a.go:37: no diagnostic was reported matching `use`",
+		"a/a.go:38: no diagnostic was reported matching `other`",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got:\n%s\nwant:\n%s",
+			strings.Join(got, "\n"),
+			strings.Join(want, "\n"))
 	}
 }
 
