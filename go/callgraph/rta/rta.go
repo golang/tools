@@ -28,8 +28,10 @@
 // method.
 //
 // In addition, we must consider as reachable all address-taken
-// functions and all exported methods of any runtime type, since they
-// may be called via reflection.
+// functions, since they may be called via reflection. If a reachable
+// function looks up methods using reflection (for example, by calling
+// reflect.Value.Method), the same is true of all exported methods of
+// any runtime type.
 //
 // Each time a newly added call edge causes a new function to become
 // reachable, the code of that function is analyzed for more call sites,
@@ -56,8 +58,8 @@ type Result struct {
 	CallGraph *callgraph.Graph
 
 	// Reachable contains the set of reachable functions and methods.
-	// This includes exported methods of runtime types, since
-	// they may be accessed via reflection.
+	// If the program may look up methods using reflection, this
+	// includes all exported methods of runtime types.
 	// The value indicates whether the function is address-taken.
 	//
 	// (We wrap the bool in a struct to avoid inadvertent use of
@@ -87,6 +89,15 @@ type rta struct {
 	prog *ssa.Program
 
 	reflectValueCall *ssa.Function // (*reflect.Value).Call, iff part of prog
+
+	// reflectLookups contains the functions of package reflect
+	// that all reflective method lookups go through, if part of prog.
+	// Once one of them is reachable, reflectMethods is set, and
+	// all exported methods of runtime types are reachable too.
+	// Until then, those methods are recorded in exportedMethods.
+	reflectLookups  map[*ssa.Function]bool
+	reflectMethods  bool
+	exportedMethods []*ssa.Function
 
 	worklist []*ssa.Function // list of functions to visit
 
@@ -261,6 +272,10 @@ func (r *rta) visitInvoke(site ssa.CallInstruction) {
 
 // visitFunc processes function f.
 func (r *rta) visitFunc(f *ssa.Function) {
+	if r.reflectLookups[f] {
+		r.addReflectMethods()
+	}
+
 	var space [32]*ssa.Value // preallocate space for common case
 
 	for _, b := range f.Blocks {
@@ -287,7 +302,8 @@ func (r *rta) visitFunc(f *ssa.Function) {
 				// Converting a value of type T to an
 				// interface materializes its runtime
 				// type, allowing any of its exported
-				// methods to be called though reflection.
+				// methods to be called through reflection
+				// (if the program looks up methods that way).
 				r.addRuntimeType(instr.X.Type())
 			}
 
@@ -334,6 +350,19 @@ func Analyze(roots []*ssa.Function, buildCallGraph bool) *Result {
 	if reflectPkg := r.prog.ImportedPackage("reflect"); reflectPkg != nil {
 		reflectValue := reflectPkg.Members["Value"].(*ssa.Type)
 		r.reflectValueCall = r.prog.LookupMethod(reflectValue.Object().Type(), reflectPkg.Pkg, "Call")
+
+		// Value.{Method,MethodByName,Methods} all call Value.Method, and
+		// Type.{Method,MethodByName,Methods} all call (*rtype).Method.
+		r.reflectLookups = map[*ssa.Function]bool{
+			r.prog.LookupMethod(reflectValue.Object().Type(), reflectPkg.Pkg, "Method"): true,
+		}
+		if rtype, ok := reflectPkg.Members["rtype"].(*ssa.Type); ok {
+			ptr := types.NewPointer(rtype.Object().Type())
+			r.reflectLookups[r.prog.LookupMethod(ptr, reflectPkg.Pkg, "Method")] = true
+		} else {
+			// Unfamiliar version of package reflect: be conservative.
+			r.reflectMethods = true
+		}
 	}
 
 	hasher := typeutil.MakeHasher()
@@ -434,7 +463,7 @@ func (r *rta) addRuntimeType(T types.Type) {
 		if !types.IsInterface(T) {
 			// T is a new concrete type.
 
-			// Exported methods are always potentially callable via reflection.
+			// Exported methods are potentially callable via reflection.
 			for sel := range methodSetOf(T).Methods() {
 				obj := sel.Obj()
 				if !obj.Exported() {
@@ -446,7 +475,12 @@ func (r *rta) addRuntimeType(T types.Type) {
 					// them without instantiating them first.
 					continue
 				}
-				r.addReachable(r.prog.MethodValue(sel), true)
+				m := r.prog.MethodValue(sel)
+				if r.reflectMethods || isPanicMethod(obj) {
+					r.addReachable(m, true)
+				} else {
+					r.exportedMethods = append(r.exportedMethods, m)
+				}
 			}
 
 			// Add callgraph edge for each existing dynamic
@@ -461,6 +495,30 @@ func (r *rta) addRuntimeType(T types.Type) {
 
 		return false
 	})
+}
+
+// addReflectMethods is called when the program is found to look up
+// methods using reflection. It marks as reachable all exported methods
+// of the runtime types seen so far; addRuntimeType does the rest.
+func (r *rta) addReflectMethods() {
+	r.reflectMethods = true
+	for _, m := range r.exportedMethods {
+		r.addReachable(m, true)
+	}
+	r.exportedMethods = nil
+}
+
+// isPanicMethod reports whether m is a method that the runtime calls to
+// print the value of a panic: Error() string or String() string.
+// Those calls are not visible in the SSA code of the program.
+func isPanicMethod(m types.Object) bool {
+	if m.Name() != "Error" && m.Name() != "String" {
+		return false
+	}
+	sig := m.Type().(*types.Signature)
+	return sig.Params().Len() == 0 &&
+		sig.Results().Len() == 1 &&
+		types.Identical(sig.Results().At(0).Type(), types.Typ[types.String])
 }
 
 // fingerprint returns a bitmask with one bit set per method id,

@@ -1,0 +1,54 @@
+-- go.mod --
+module example.com
+go 1.18
+
+-- reflectmethod.go --
+// Test of a method lookup using reflect.Value.MethodByName.
+//
+// The lookup makes all exported methods of runtime types reachable,
+// whether their type is converted to an interface before or after it.
+
+package main
+
+import "reflect"
+
+func use(any)
+
+type Before int
+
+func (Before) F() {}
+func (Before) f() {} // unreachable: not exported
+
+type After int
+
+func (After) F() {}
+
+type NotRuntime int // never converted to an interface
+
+func (NotRuntime) F() {} // unreachable
+
+func main() {
+	use(Before(0))
+	call(Before(0), "F")
+	print(NotRuntime(0))
+}
+
+func call(x any, name string) {
+	reflect.ValueOf(x).MethodByName(name).Call(nil)
+	after()
+}
+
+func after() {
+	use(After(0))
+}
+
+// WANT:
+//
+//  reachable (Before).F
+// !reachable (Before).f
+//  reachable (After).F
+// !reachable (NotRuntime).F
+//
+//  rtype Before
+//  rtype After
+// !rtype NotRuntime

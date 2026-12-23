@@ -1,0 +1,26 @@
+-- go.mod --
+module example.com
+go 1.18
+
+-- reflecttypemethod.go --
+// Test of a method lookup using reflect.Type.Method.
+
+package main
+
+import "reflect"
+
+type T int
+
+func (T) F() {}
+func (T) f() {} // unreachable: not exported
+
+func main() {
+	reflect.TypeOf(T(0)).Method(0).Func.Call([]reflect.Value{reflect.ValueOf(T(0))})
+}
+
+// WANT:
+//
+//  reachable (T).F
+// !reachable (T).f
+//
+//  rtype T
