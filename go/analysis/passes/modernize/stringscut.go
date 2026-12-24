@@ -377,10 +377,15 @@ func stringscut(pass *analysis.Pass) (any, error) {
 			// which must be converted to a string or []byte to be a valid arg
 			// for Cut/CutLast/Contains.
 			if strings.HasSuffix(obj.Name(), "Byte") {
+				byteShadowed := lookup(info, curCall, "byte") != builtinByte
+				stringShadowed := lookup(info, curCall, "string") != builtinString
 				switch obj.Pkg().Name() {
 				case "strings":
 					searchByteVal := info.Types[substr].Value
 					if searchByteVal == nil {
+						if byteShadowed || stringShadowed {
+							continue
+						}
 						// substr is a variable, e.g. substr := byte('b')
 						// use string([]byte{substr}), not string(substr),
 						// which would UTF-8 encode a byte >= 0x80 as a
@@ -406,6 +411,9 @@ func stringscut(pass *analysis.Pass) (any, error) {
 						})
 					}
 				case "bytes":
+					if byteShadowed {
+						continue
+					}
 					// bytes.Cut/CutLast/Contains requires a []byte, so wrap substr in a []byte{}
 					edits = append(edits, []analysis.TextEdit{
 						{
