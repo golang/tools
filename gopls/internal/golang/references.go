@@ -250,7 +250,11 @@ func ordinaryReferences(ctx context.Context, snapshot *cache.Snapshot, uri proto
 	// Pick first object arbitrarily.
 	// The case variables of a type switch have different
 	// types but that difference is immaterial here.
-	obj := candidates[0].obj
+	//
+	// For a method or field of an instantiated type, find
+	// references to the generic one that it originates from,
+	// since only that has an objectpath.
+	obj := origin(candidates[0].obj)
 
 	// nil, error, error.Error, iota, or other built-in?
 	if isBuiltin(obj) {
@@ -277,8 +281,6 @@ func ordinaryReferences(ctx context.Context, snapshot *cache.Snapshot, uri proto
 		globalTargets map[PackagePath]map[objectpath.Path]unit
 		expansions    = make(set.Set[PackageID]) // packages that caused search expansion
 	)
-	// TODO(adonovan): what about generic functions? Need to consider both
-	// uninstantiated and instantiated. The latter have no objectpath. Use Origin?
 	if path, err := objectpath.For(obj); err == nil && obj.Exported() {
 		pkgPath := variants[0].PkgPath // (all variants have same package path)
 		globalTargets = map[PackagePath]map[objectpath.Path]unit{

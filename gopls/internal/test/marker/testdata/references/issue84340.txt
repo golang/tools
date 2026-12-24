@@ -1,0 +1,45 @@
+This test checks that a references query at a use of a method of an
+instantiated generic type finds the uses in all packages, including
+the one at which the query was made. See golang/go#84340.
+
+-- go.mod --
+module example.com
+go 1.24
+
+-- a/a.go --
+package a
+
+type Box[T any] struct{ v T }
+
+func (b Box[T]) Get() T { return b.v } //@loc(def, "Get"), refs("Get", def, local, alias, direct)
+
+var _ = Box[bool]{}.Get() //@loc(local, "Get"), refs("Get", def, local, alias, direct)
+
+-- b/b.go --
+package b
+
+import "example.com/a"
+
+type Alias[T any] = a.Box[T]
+
+func Make() Alias[int] { return Alias[int]{} }
+
+-- c/c.go --
+package c
+
+import (
+	"example.com/a"
+	"example.com/b"
+)
+
+var _ = b.Make().Get() //@loc(alias, "Get"), refs("Get", def, local, alias, direct)
+
+var _ = a.Box[string]{}.Get() //@loc(direct, "Get"), refs("Get", def, local, alias, direct)
+
+-- d/d.go --
+package d
+
+// Box is an unrelated type whose Get method must not be reported.
+type Box struct{}
+
+func (Box) Get() (_ int) { return } //@loc(other, "Get"), refs("Get", other)
