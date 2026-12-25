@@ -825,6 +825,14 @@ func TestSubstitution(t *testing.T) {
 	_ = func() { y := 1; print(y); print(x) }
 }`,
 		},
+		{
+			// This case is only effective while the b in f(b, a) and
+			// the b in g(a, b) are at the same offset in their files.
+			"Argument has same position as a parameter reference.",
+			`func f(a, b int) int { return g(a, b) }; func g(a, b int) int { return a - b }`,
+			`func test(a, b int) int { return f(b, a) }`,
+			`func test(a, b int) int { return g(b, a) }`,
+		},
 	})
 }
 
@@ -2149,6 +2157,11 @@ func runTests(t *testing.T, tests []testcase) {
 				return src
 			}
 
+			// Parse caller file first, so that its positions, like those of the
+			// callee once it is reparsed by Inline, start from 1 and may coincide.
+			callerContent := addPackageClause(test.caller)
+			callerFile := mustParse("caller.go", callerContent)
+
 			// Parse callee file and find first func decl named f.
 			calleeContent := addPackageClause(test.callee)
 			calleeFile := mustParse("callee.go", calleeContent)
@@ -2162,10 +2175,6 @@ func runTests(t *testing.T, tests []testcase) {
 			if decl == nil {
 				t.Fatalf("declaration of func %s not found: %s", funcName, test.callee)
 			}
-
-			// Parse caller file.
-			callerContent := addPackageClause(test.caller)
-			callerFile := mustParse("caller.go", callerContent)
 
 			// Type check both files as one package.
 			info := &types.Info{
