@@ -37,6 +37,7 @@ TEXT ·foo(SB), $0-8                 //@hover("·foo", "·foo", foo)
 	MOVQ ·x(SB), R0             //@hover("·x", "·x", x)
 	CALL ·foo(SB)               //@hover("·foo", "·foo", foo)
 	CALL ·g(SB)                 //@hover("·g", "·g", g)
+	NOP; CALL ·g(SB)            //@hover("·g", "·g", g)
 	CALL example·com∕b·B(SB)    //@hover("B", "example·com∕b·B", bB)
 loop:
 	JMP loop
