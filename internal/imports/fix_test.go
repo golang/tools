@@ -3388,16 +3388,19 @@ func f() {
 	}
 }
 
-// Tests that removing a duplicate import on the line of the rparen, at the
-// end of the file, does not panic (golang/go#69183).
-func TestDedupImportOnRparenLine(t *testing.T) {
-	src := "package p\n\nimport (\n\t\"fmt\" // a\n\t\"fmt\")"
-	want := "package p\n\nimport (\n\t\"fmt\" // a\n)\n"
-	got, err := Process("p.go", []byte(src), &Options{Comments: true, TabIndent: true, TabWidth: 8, FormatOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != want {
-		t.Errorf("got %q, want %q", got, want)
+// Tests that removing a duplicate import on the last line of the file does
+// not panic (golang/go#84242).
+func TestDedupImportOnLastLine(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"package p\n\nimport (\n\t\"fmt\" // a\n\t\"fmt\")", "package p\n\nimport (\n\t\"fmt\" // a\n)\n"},
+		{"package p\n\nimport _ \"fmt\"; import _ \"fmt\"", "package p\n\nimport (\n\t_ \"fmt\"\n)\n"},
+	} {
+		got, err := Process("p.go", []byte(tc.src), &Options{Comments: true, TabIndent: true, TabWidth: 8, FormatOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != tc.want {
+			t.Errorf("Process(%q) = %q, want %q", tc.src, got, tc.want)
+		}
 	}
 }
