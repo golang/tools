@@ -3388,12 +3388,16 @@ func f() {
 	}
 }
 
-// Tests that removing a duplicate import on the last line of the file does
-// not panic (golang/go#84242).
-func TestDedupImportOnLastLine(t *testing.T) {
+// Tests that removing a duplicate import does not panic on the last line of
+// the file and only merges lines inside the import block (golang/go#84242).
+func TestDedupImportMergeLine(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{"package p\n\nimport (\n\t\"fmt\" // a\n\t\"fmt\")", "package p\n\nimport (\n\t\"fmt\" // a\n)\n"},
 		{"package p\n\nimport _ \"fmt\"; import _ \"fmt\"", "package p\n\nimport (\n\t_ \"fmt\"\n)\n"},
+		// The directive must stay on its own line above f.
+		{"package p\n\nimport (\n\t\"fmt\" // a\n\t\"fmt\")\n//go:noinline\nfunc f() {}\n", "package p\n\nimport (\n\t\"fmt\" // a\n)\n\n//go:noinline\nfunc f() {}\n"},
+		// Line directives must not change which lines are merged.
+		{"package p\n\n// c1\n\n// c2\n//line foo.go:1\nimport (\n\t\"fmt\" // a\n\t\"fmt\")\n", "package p\n\n// c1\n\n// c2\n//line foo.go:1\nimport (\n\t\"fmt\" // a\n)\n"},
 	} {
 		got, err := Process("p.go", []byte(tc.src), &Options{Comments: true, TabIndent: true, TabWidth: 8, FormatOnly: true})
 		if err != nil {

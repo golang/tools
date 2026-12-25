@@ -45,11 +45,11 @@ func sortImports(localPrefix string, tokFile *token.File, f *ast.File) {
 		for j, s := range d.Specs {
 			if j > i && tokFile.Line(s.Pos()) > 1+tokFile.Line(d.Specs[j-1].End()) {
 				// j begins a new run.  End this one.
-				specs = append(specs, sortSpecs(localPrefix, tokFile, f, d.Specs[i:j])...)
+				specs = append(specs, sortSpecs(localPrefix, tokFile, f, d, d.Specs[i:j])...)
 				i = j
 			}
 		}
-		specs = append(specs, sortSpecs(localPrefix, tokFile, f, d.Specs[i:])...)
+		specs = append(specs, sortSpecs(localPrefix, tokFile, f, d, d.Specs[i:])...)
 		d.Specs = specs
 
 		// Deduping can leave a blank line before the rparen; clean that up.
@@ -151,7 +151,7 @@ type posSpan struct {
 
 // sortSpecs sorts the import specs within each import decl.
 // It may mutate the token.File.
-func sortSpecs(localPrefix string, tokFile *token.File, f *ast.File, specs []ast.Spec) []ast.Spec {
+func sortSpecs(localPrefix string, tokFile *token.File, f *ast.File, d *ast.GenDecl, specs []ast.Spec) []ast.Spec {
 	// Can't short-circuit here even if specs are already sorted,
 	// since they might yet need deduplication.
 	// A lone import, however, may be safely ignored.
@@ -205,17 +205,37 @@ func sortSpecs(localPrefix string, tokFile *token.File, f *ast.File, specs []ast
 	// Dedup. Thanks to our sorting, we can just consider
 	// adjacent pairs of imports.
 	deduped := specs[:0]
+	var removedLines []int
 	for i, s := range specs {
 		if i == len(specs)-1 || !collapse(s, specs[i+1]) {
 			deduped = append(deduped, s)
 		} else {
-			// MergeLine panics on the last line of the file.
-			if l := tokFile.Line(s.Pos()); l < tokFile.LineCount() {
+			removedLines = append(removedLines, lineAt(tokFile, s.Pos()))
+		}
+	}
+	specs = deduped
+	if len(removedLines) > 0 {
+		// Only merge lines that no remaining spec or paren is on, so that
+		// lines after the import block (such as //go: directives) stay put.
+		occupied := make(map[int]bool, len(specs)+2)
+		if d.Lparen.IsValid() {
+			occupied[lineAt(tokFile, d.Lparen)] = true
+		}
+		if d.Rparen.IsValid() {
+			occupied[lineAt(tokFile, d.Rparen)] = true
+		}
+		for _, s := range specs {
+			occupied[lineAt(tokFile, s.Pos())] = true
+		}
+		slices.Sort(removedLines)
+		removedLines = slices.Compact(removedLines)
+		// Merge in descending order so earlier line numbers stay valid.
+		for i := len(removedLines) - 1; i >= 0; i-- {
+			if l := removedLines[i]; l > 0 && l < tokFile.LineCount() && !occupied[l] {
 				tokFile.MergeLine(l) // has side effects!
 			}
 		}
 	}
-	specs = deduped
 
 	// Fix up comment positions
 	for i, s := range specs {
@@ -306,4 +326,9 @@ func updateBasicLitPos(lit *ast.BasicLit, pos token.Pos) {
 	len := lit.End() - lit.Pos()
 	lit.ValuePos = pos
 	lit.ValueEnd = pos + len
+}
+
+// lineAt returns the line of pos in tokFile, ignoring line directives.
+func lineAt(tokFile *token.File, pos token.Pos) int {
+	return tokFile.PositionFor(pos, false).Line
 }
