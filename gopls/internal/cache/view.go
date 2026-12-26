@@ -1076,6 +1076,9 @@ func FetchGoEnv(ctx context.Context, folder protocol.DocumentURI, opts *settings
 	} else {
 		env.ExplicitGOWORK = os.Getenv("GOWORK")
 	}
+	if env.ExplicitGOWORK == "auto" {
+		env.ExplicitGOWORK = "" // equivalent, according to 'go help environment'
+	}
 
 	// Similarly, when GO111MODULE=auto, 'go env' may resolve GO111MODULE to
 	// "off" based on whether a go.mod or go.work file currently exists in dir.

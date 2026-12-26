@@ -195,6 +195,22 @@ func TestZeroConfigAlgorithm(t *testing.T) {
 			[]viewSummary{{GoWorkView, ".", nil}},
 		},
 		{
+			"GOWORK=auto", // equivalent to unset; not the name of a file
+			map[string]string{
+				"go.mod": "module golang.org/a\ngo 1.18\n",
+			},
+			[]folderSummary{{
+				dir: ".",
+				options: func(dir string) map[string]any {
+					return map[string]any{
+						"env": map[string]any{"GOWORK": "auto"},
+					}
+				},
+			}},
+			nil,
+			[]viewSummary{{GoModView, ".", nil}},
+		},
+		{
 			"independent module view",
 			map[string]string{
 				"go.work":  "go 1.18\nuse (\n\t./a\n)\n", // not using b
