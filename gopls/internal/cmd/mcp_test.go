@@ -226,6 +226,51 @@ package b
 	call("go_diagnostics", nil, "no longer loaded")
 	call("go_workspace", map[string]any{"dir": work}, "(module example.com/a)")
 	call("go_diagnostics", nil, "undefinedInA")
+
+	// The removal of another project doesn't prevent updates.
+	tmp := filepath.Join(tree, "tmp")
+	if err := os.Mkdir(tmp, 0777); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(tmp, "go.mod"), "module example.com/tmp\n\ngo 1.18\n")
+	call("go_workspace", map[string]any{"dir": tmp}, "(module example.com/tmp)")
+	if err := os.RemoveAll(tmp); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(work, "go.work"), "go 1.18\n\nuse (\n\t./a\n\t../b\n)\n")
+	call("go_workspace", map[string]any{"dir": work}, "(module example.com/b)")
+}
+
+func TestMCPCommandFileOrder(t *testing.T) {
+	// Test that go_diagnostics loads the projects of all files before it chooses
+	// a view for each: here, b is in a workspace that is found only through a.
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	tree := writeTree(t, `
+-- work/go.work --
+go 1.18
+
+use (
+	./a
+	../b
+)
+-- work/a/go.mod --
+module example.com/a
+go 1.18
+-- work/a/a.go --
+package a
+-- b/go.mod --
+module example.com/b
+go 1.18
+-- b/b.go --
+package b
+
+import _ "example.com/a"
+`)
+	call := startMCP(t, tree)
+	call("go_diagnostics", map[string]any{"files": []string{
+		filepath.Join(tree, "b", "b.go"),
+		filepath.Join(tree, "work", "a", "a.go"),
+	}}, "No diagnostics")
 }
 
 func TestMCPCommandNewPackage(t *testing.T) {
@@ -250,6 +295,12 @@ package a
 	}
 	writeFile(t, filepath.Join(tree, "p", "p.go"), "package p\n\nvar _ = undefinedInP\n")
 	call("go_diagnostics", nil, "undefinedInP")
+
+	if err := os.Mkdir(filepath.Join(tree, "s"), 0777); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(tree, "s", "s.go"), "package s\n\nfunc FindMe() {}\n")
+	call("go_search", map[string]any{"query": "FindMe"}, "FindMe (Function in")
 
 	nested := filepath.Join(tree, "nested", "n.go")
 	writeFile(t, filepath.Join(tree, "nested", "go.mod"), "module example.com/nested\n\ngo 1.18\n")
@@ -280,9 +331,114 @@ package a
 	call("go_diagnostics", nil, "undefinedInQ")
 }
 
+func TestMCPCommandCancel(t *testing.T) {
+	// Test that cancelling a call that is loading a module, for example because
+	// the go command is waiting for the network, doesn't block other calls.
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	goCmd, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := fmt.Sprintf(`#!/bin/sh
+[ -e "$PWD/hang" ] && exec sleep 60
+case "$*" in *worse/...*|*newpkg*) exec sleep 60;; esac # loading packages
+exec '%s' "$@"
+`, goCmd)
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command(filepath.Join(bin, "go"), "version").Run(); err != nil {
+		t.Skipf("can't run shell scripts: %v", err)
+	}
+	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+
+	tree := writeTree(t, `
+-- good/go.mod --
+module example.com/good
+go 1.18
+-- bad/go.mod --
+module example.com/bad
+go 1.18
+-- bad/hang --
+-- other/go.mod --
+module example.com/other
+go 1.18
+-- other/other.go --
+package other
+-- worse/go.mod --
+module example.com/worse
+go 1.18
+`)
+	session := connectMCP(t, tree)
+	call := func(dir string, timeout time.Duration) error {
+		ctx, cancel := context.WithTimeout(t.Context(), timeout)
+		defer cancel()
+		_, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "go_workspace",
+			Arguments: map[string]any{"dir": filepath.Join(tree, dir)},
+		})
+		return err
+	}
+	for _, bad := range []string{"bad", "worse"} {
+		if err := call(bad, 1*time.Second); err == nil {
+			t.Fatalf("loading %s succeeded unexpectedly", bad)
+		}
+		// The change causes the session to update all views.
+		writeFile(t, filepath.Join(tree, "good", "good.go"), "package "+bad+"\n")
+		if err := call("good", 20*time.Second); err != nil {
+			t.Fatalf("call after cancelling the load of %s failed: %v", bad, err)
+		}
+	}
+
+	// Likewise for a new package in a module that is already loaded.
+	if err := call("other", 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	newpkg := filepath.Join(tree, "other", "newpkg")
+	if err := os.Mkdir(newpkg, 0777); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(newpkg, "p.go"), "package newpkg\n")
+	diagnose := func(file string, timeout time.Duration) error {
+		ctx, cancel := context.WithTimeout(t.Context(), timeout)
+		defer cancel()
+		_, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "go_diagnostics",
+			Arguments: map[string]any{"files": []string{filepath.Join(tree, file)}},
+		})
+		return err
+	}
+	if err := diagnose("other/other.go", 1*time.Second); err == nil {
+		t.Fatal("loading newpkg succeeded unexpectedly")
+	}
+	if err := diagnose("good/good.go", 20*time.Second); err != nil {
+		t.Fatalf("call after cancelling the load of newpkg failed: %v", err)
+	}
+}
+
 // startMCP starts a headless MCP server over stdio in dir. It returns a
 // function that calls a tool and checks that its result contains want.
 func startMCP(t *testing.T, dir string) func(tool string, args map[string]any, want string) {
+	t.Helper()
+	session := connectMCP(t, dir)
+	return func(tool string, args map[string]any, want string) {
+		t.Helper()
+		if args == nil {
+			args = map[string]any{}
+		}
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resultText(t, res); !strings.Contains(got, want) {
+			t.Errorf("CallTool(%s, %v) = %v, want containing %q", tool, args, got, want)
+		}
+	}
+}
+
+// connectMCP starts a headless MCP server in dir, and connects to it.
+func connectMCP(t *testing.T, dir string) *mcp.ClientSession {
 	t.Helper()
 
 	goplsCmd := exec.Command(os.Args[0], "mcp")
@@ -300,19 +456,7 @@ func startMCP(t *testing.T, dir string) func(tool string, args map[string]any, w
 			t.Logf("closing MCP connection: %v", err) // see TestMCPCommandStdio
 		}
 	})
-	return func(tool string, args map[string]any, want string) {
-		t.Helper()
-		if args == nil {
-			args = map[string]any{}
-		}
-		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := resultText(t, res); !strings.Contains(got, want) {
-			t.Errorf("CallTool(%s, %v) = %v, want containing %q", tool, args, got, want)
-		}
-	}
+	return session
 }
 
 func writeFile(t *testing.T, name, content string) {

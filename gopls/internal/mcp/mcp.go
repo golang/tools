@@ -378,13 +378,33 @@ func (h *handler) snapshotOf(ctx context.Context, project protocol.DocumentURI) 
 			release()
 			return nil, nil, fmt.Errorf("%s is no longer loaded; call a tool with a file or directory in the project to work on", project.Path())
 		}
+		if err := h.loadNewPackages(ctx, snapshot); err != nil {
+			release()
+			return nil, nil, err
+		}
 		return snapshot, release, nil
 	}
 	views := h.session.Views()
 	if len(views) == 0 {
 		return nil, nil, fmt.Errorf("No active builds.")
 	}
-	return views[0].Snapshot()
+	snapshot, release, err := views[0].Snapshot()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := h.loadNewPackages(ctx, snapshot); err != nil {
+		release()
+		return nil, nil, err
+	}
+	return snapshot, release, nil
+}
+
+// loadNewPackages calls [Headless.loadNewPackages] in headless mode.
+func (h *handler) loadNewPackages(ctx context.Context, snapshot *cache.Snapshot) error {
+	if h.headless == nil {
+		return nil
+	}
+	return h.headless.loadNewPackages(ctx, snapshot)
 }
 
 // selectProject records that a tool parameter named dir (or a file in it).
@@ -421,6 +441,10 @@ func (h *handler) fileOf(ctx context.Context, filePath string) (file.Handle, *ca
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err := h.loadNewPackages(ctx, snapshot); err != nil {
+		release()
+		return nil, nil, nil, err
+	}
 	md, err := snapshot.NarrowestMetadataForFile(ctx, uri)
 	if err != nil {
 		release()
@@ -446,7 +470,15 @@ func (h *handler) fileOf(ctx context.Context, filePath string) (file.Handle, *ca
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return h.session.FileOf(ctx, uri)
+	fh, snapshot, release, err = h.session.FileOf(ctx, uri)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := h.loadNewPackages(ctx, snapshot); err != nil {
+		release()
+		return nil, nil, nil, err
+	}
+	return fh, snapshot, release, nil
 }
 
 // respell returns uri in terms of dir if it is below the same directory by

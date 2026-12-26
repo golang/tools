@@ -6,7 +6,10 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,6 +33,12 @@ import (
 type Headless struct {
 	mu      sync.Mutex // serializes changes to the session
 	scanner filewatcher.Scanner
+
+	// written holds created or changed Go files whose packages may not be loaded.
+	// It has its own mutex because it is used while holding a snapshot, whereas
+	// mu is held while waiting for the server, whose shutdown awaits snapshots.
+	writtenMu sync.Mutex
+	written   map[*cache.View][]protocol.DocumentURI
 }
 
 // NewHeadless returns a Headless for a session that will be created in dir.
@@ -37,7 +46,7 @@ type Headless struct {
 // It must be called before the session is created, so that no file changes
 // are missed while the session loads.
 func NewHeadless(dir string) *Headless {
-	h := new(Headless)
+	h := &Headless{written: make(map[*cache.View][]protocol.DocumentURI)}
 	switch mod, work := findModFiles(dir, os.Getenv("GOWORK") == ""); {
 	case work != "":
 		h.scanner.Add(workspaceDirs(work))
@@ -54,8 +63,16 @@ func (h *Headless) refresh(ctx context.Context, session *cache.Session) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	// Once scanned, changes must reach the session even if the call is cancelled.
-	ctx = context.WithoutCancel(ctx)
+	// A missing folder would prevent the session from updating any view.
+	for _, v := range session.Views() {
+		dir := v.Folder().Dir
+		if info, err := os.Stat(dir.Path()); errors.Is(err, fs.ErrPermission) || err == nil && info.IsDir() {
+			continue
+		}
+		if session.HasView(dir) {
+			session.RemoveView(ctx, dir)
+		}
+	}
 
 	// A change to a go.mod or go.work file may add directories to the workspace,
 	// so repeat until there are no changes. The limit is arbitrary: it avoids
@@ -66,7 +83,8 @@ func (h *Headless) refresh(ctx context.Context, session *cache.Session) error {
 		if len(events) == 0 {
 			break
 		}
-		if _, err := session.DidModifyFiles(ctx, file.EventsToModifications(events)); err != nil {
+		// Once scanned, changes must reach the session even if the call is cancelled.
+		if _, err := session.DidModifyFiles(context.WithoutCancel(ctx), file.EventsToModifications(events)); err != nil {
 			return err
 		}
 		for _, e := range events {
@@ -76,29 +94,58 @@ func (h *Headless) refresh(ctx context.Context, session *cache.Session) error {
 		}
 	}
 
-	// Load packages in directories that didn't have a (buildable) package.
+	// Record them for loadNewPackages.
 	views := session.Views()
-	files := make(map[*cache.View][]protocol.DocumentURI)
+	h.writtenMu.Lock()
+	defer h.writtenMu.Unlock()
+	maps.DeleteFunc(h.written, func(v *cache.View, _ []protocol.DocumentURI) bool {
+		return !slices.Contains(views, v)
+	})
 	for _, uri := range written {
-		relevant, err := cache.RelevantViews(ctx, session, uri, views)
+		relevant, err := cache.RelevantViews(context.WithoutCancel(ctx), session, uri, views)
 		if err != nil {
 			return err
 		}
 		for _, v := range relevant {
 			if v.Type() == cache.GoModView || v.Type() == cache.GoWorkView {
-				files[v] = append(files[v], uri)
+				h.written[v] = append(h.written[v], uri)
 			}
 		}
 	}
-	for v, uris := range files {
-		snapshot, release, err := v.Snapshot()
-		if err != nil {
-			continue // view is shut down
-		}
-		err = snapshot.LoadNewPackages(ctx, uris)
-		release()
-		if err != nil {
-			event.Error(ctx, "loading new packages", err) // for example, no buildable files
+	return nil
+}
+
+// loadNewPackages loads packages in directories that didn't have a (buildable)
+// package when the snapshot's view was loaded. The go command may be slow, so
+// this doesn't block calls that use other views.
+func (h *Headless) loadNewPackages(ctx context.Context, snapshot *cache.Snapshot) error {
+	view := snapshot.View()
+	h.writtenMu.Lock()
+	uris := h.written[view]
+	h.writtenMu.Unlock()
+	if len(uris) == 0 {
+		return nil
+	}
+
+	if err := snapshot.LoadNewPackages(ctx, uris); ctx.Err() != nil {
+		return ctx.Err() // the next call will retry
+	} else if err != nil {
+		event.Error(ctx, "loading new packages", err) // for example, no buildable files
+	}
+
+	// If the session changed in the meantime, the current snapshot may lack the
+	// packages. In that case, the next call will retry.
+	current, release, err := view.Snapshot()
+	if err != nil {
+		return nil // view is shut down
+	}
+	release()
+	if current == snapshot {
+		h.writtenMu.Lock()
+		defer h.writtenMu.Unlock()
+		// Keep the files if there are more of them now.
+		if now := h.written[view]; len(now) == len(uris) && &now[0] == &uris[0] {
+			delete(h.written, view)
 		}
 	}
 	return nil
@@ -225,12 +272,19 @@ func (h *Headless) addProject(ctx context.Context, session *cache.Session, serve
 	}
 
 	h.scanner.Add(dirs) // before loading, so that no changes are missed
-	if err := server.DidChangeWorkspaceFolders(context.WithoutCancel(ctx), &protocol.DidChangeWorkspaceFoldersParams{
+	if err := server.DidChangeWorkspaceFolders(ctx, &protocol.DidChangeWorkspaceFoldersParams{
 		Event: protocol.WorkspaceFoldersChangeEvent{
 			Added: []protocol.WorkspaceFolder{{URI: string(protocol.URIFromPath(root)), Name: filepath.Base(root)}},
 		},
 	}); err != nil {
 		return "", fmt.Errorf("loading %s: %w", root, err)
+	}
+	if ctx.Err() != nil {
+		// Changes to the session wait for all views to load, so abandon this one.
+		if dir := protocol.URIFromPath(root); session.HasView(dir) {
+			session.RemoveView(ctx, dir)
+		}
+		return "", ctx.Err()
 	}
 	// The server reports a failure to create the view only to the LSP client.
 	uri, err := covering()

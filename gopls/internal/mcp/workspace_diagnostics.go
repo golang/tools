@@ -38,6 +38,12 @@ func (h *handler) workspaceDiagnosticsHandler(ctx context.Context, req *mcp.Call
 		views = append(views, snapshot.View())
 		release()
 	}
+	// Load all projects first, as they may affect the choice of view.
+	for _, file := range params.Files {
+		if _, err := h.selectProject(ctx, protocol.URIFromPath(file).DirPath()); err != nil {
+			return nil, nil, err
+		}
+	}
 	for _, file := range params.Files {
 		fh, snapshot, release, err := h.fileOf(ctx, file)
 		if err != nil {
@@ -64,6 +70,11 @@ func (h *handler) workspaceDiagnosticsHandler(ctx context.Context, req *mcp.Call
 			if err != nil {
 				return nil, nil, err
 			}
+		}
+		// This may not be the snapshot for which the packages were loaded above.
+		if err := h.loadNewPackages(ctx, snapshot); err != nil {
+			release()
+			return nil, nil, err
 		}
 		err = h.writeDiagnostics(ctx, &b, snapshot, files[view])
 		release()
