@@ -1,0 +1,44 @@
+Regression test for #84374: refactor.inline.variable should not be
+offered on the variable of a type switch, as its initializer v.(type)
+is not a valid expression elsewhere.
+
+-- go.mod --
+module example.com/a
+go 1.18
+
+-- a/a.go --
+package a
+
+func F(v any) {
+	switch x := v.(type) {
+	case int:
+		println(x) //@codeaction("x", "refactor.inline.variable", err="0 CodeActions of kind refactor.inline.variable")
+	default:
+		_ = x //@codeaction("x", "refactor.inline.variable", err="0 CodeActions of kind refactor.inline.variable")
+	}
+}
+
+// The init statement of a type switch is an ordinary assignment.
+func G(v any) {
+	switch y := v; y.(type) { //@codeaction(re`; (y)`, "refactor.inline.variable", result=init)
+	case int:
+	}
+}
+-- @init/a/a.go --
+package a
+
+func F(v any) {
+	switch x := v.(type) {
+	case int:
+		println(x) //@codeaction("x", "refactor.inline.variable", err="0 CodeActions of kind refactor.inline.variable")
+	default:
+		_ = x //@codeaction("x", "refactor.inline.variable", err="0 CodeActions of kind refactor.inline.variable")
+	}
+}
+
+// The init statement of a type switch is an ordinary assignment.
+func G(v any) {
+	switch y := v; v.(type) { //@codeaction(re`; (y)`, "refactor.inline.variable", result=init)
+	case int:
+	}
+}
