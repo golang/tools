@@ -1590,3 +1590,45 @@ func main() { Target() }
 		}
 	})
 }
+
+func TestGoWorkReplaceChange(t *testing.T) {
+	// Test that a change to a replace directive in go.work causes a reload,
+	// even though the set of workspace modules is unchanged.
+	const files = `
+-- go.work --
+go 1.18
+
+use ./m
+
+replace example.com/d => ./d1
+-- m/go.mod --
+module example.com/m
+go 1.18
+
+require example.com/d v0.0.0
+-- m/m.go --
+package m
+
+import "example.com/d"
+
+var _ = d.X
+-- d1/go.mod --
+module example.com/d
+go 1.18
+-- d1/d.go --
+package d
+
+const X = 1
+-- d2/go.mod --
+module example.com/d
+go 1.18
+-- d2/d.go --
+package d
+`
+	Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("m/m.go")
+		env.AfterChange(NoDiagnostics(ForFile("m/m.go")))
+		env.WriteWorkspaceFile("go.work", "go 1.18\n\nuse ./m\n\nreplace example.com/d => ./d2\n")
+		env.AfterChange(Diagnostics(env.AtRegexp("m/m.go", "X"), WithMessage("undefined: d.X")))
+	})
+}

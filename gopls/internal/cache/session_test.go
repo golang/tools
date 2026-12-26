@@ -793,6 +793,65 @@ func TestMetadataForFileTestVariants(t *testing.T) {
 	})
 }
 
+// TestGoWorkChange_Loads verifies that a change to go.work on disk loads the
+// workspace once, whether or not the change causes the view to be replaced.
+func TestGoWorkChange_Loads(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+	t.Setenv("GOWORK", "")
+
+	dir := writeFiles(t, map[string]string{
+		"go.work":  "go 1.18\nuse ./a\n",
+		"a/go.mod": "module example.com/a\ngo 1.18\n",
+		"a/a.go":   "package a\n",
+		"b/go.mod": "module example.com/b\ngo 1.18\n",
+		"b/b.go":   "package b\n",
+	})
+	uri := protocol.URIFromPath(dir)
+	goWork := protocol.URIFromPath(filepath.Join(dir, "go.work"))
+
+	ctx := t.Context()
+	session := NewSession(ctx, New(nil))
+	defer session.Shutdown(ctx)
+	opts := settings.DefaultOptions()
+	env, err := FetchGoEnv(ctx, uri, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, snapshot, release, err := session.NewView(ctx, &Folder{Dir: uri, Options: opts, Env: *env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.AwaitInitialized(ctx)
+	release()
+
+	for _, test := range []struct{ name, content string }{
+		{"new module", "go 1.18\nuse ./a\nuse ./b\n"},
+		{"new replace", "go 1.18\nuse ./a\nuse ./b\nreplace example.com/c => ./c\n"},
+	} {
+		if err := os.WriteFile(goWork.Path(), []byte(test.content), 0666); err != nil {
+			t.Fatal(err)
+		}
+		before := atomic.LoadUint64(&loadID)
+		if _, err := session.DidModifyFiles(ctx, []file.Modification{{
+			URI:    goWork,
+			Action: file.Change,
+			OnDisk: true,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, release, err := session.SnapshotOf(ctx, goWork)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot.AwaitInitialized(ctx)
+		release()
+		if loads := atomic.LoadUint64(&loadID) - before; loads != 1 {
+			t.Errorf("%s: got %d loads, want 1", test.name, loads)
+		}
+	}
+}
+
 // TestReloadWorkspaceSerialization checks that concurrent calls to
 // awaitLoaded on a snapshot with invalidated packages serialize via
 // View.reloadSema and execute only a single package load (golang/go#81408).
