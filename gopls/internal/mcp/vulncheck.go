@@ -13,6 +13,7 @@ import (
 	"sort"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/vulncheck/scan"
 	"golang.org/x/tools/internal/collection/set"
 )
@@ -35,15 +36,28 @@ type VulncheckResultOutput struct {
 
 func (h *handler) vulncheckHandler(ctx context.Context, req *mcp.CallToolRequest, params *vulncheckParams) (*mcp.CallToolResult, *VulncheckResultOutput, error) {
 	countGoVulncheckMCP.Inc()
-	snapshot, release, err := h.snapshot()
+	// Resolve the project once, as concurrent calls may select another.
+	var project protocol.DocumentURI
+	if uri := h.recent.Load(); uri != nil {
+		project = *uri
+	}
+	dir := params.Dir
+	if dir != "" {
+		dir = parseDirURI(dir).Path()
+		var err error
+		project, err = h.selectProject(ctx, dir)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	snapshot, release, err := h.snapshotOf(ctx, project)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer release()
 
-	dir := params.Dir
-	if dir == "" && len(h.session.Views()) > 0 {
-		dir = h.session.Views()[0].Root().Path()
+	if dir == "" {
+		dir = snapshot.View().Root().Path()
 	}
 
 	pattern := params.Pattern

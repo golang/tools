@@ -4,7 +4,7 @@ These instructions describe how to efficiently work in the Go programming langua
 
 ## Detecting a Go workspace
 
-At the start of every session, you MUST use the `go_workspace` tool to learn about the Go workspace. The rest of these instructions apply whenever that tool indicates that the user is in a Go workspace.
+At the start of every session, you MUST use the `go_workspace` tool to learn about the Go workspace. The rest of these instructions apply whenever that tool indicates that the user is in a Go workspace. If the Go code is in a subdirectory, set the `dir` parameter to that directory: `go_workspace({"dir":"/path/to/module"})`
 
 ## Go programming workflows
 

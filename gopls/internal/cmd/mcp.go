@@ -11,11 +11,8 @@ import (
 	"io"
 	"log"
 	"os"
-	"sync"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/tools/gopls/internal/cache"
-	"golang.org/x/tools/gopls/internal/filewatcher"
 	internalmcp "golang.org/x/tools/gopls/internal/mcp"
 	"golang.org/x/tools/gopls/internal/protocol"
 )
@@ -71,6 +68,12 @@ func (m *headlessMCP) Run(ctx context.Context, args ...string) error {
 		defer f.Close()
 	}
 
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	headless := internalmcp.NewHeadless(dir)
+
 	// Start a new in-process gopls session and create a fake client
 	// to connect to it.
 	cli, sess, err := m.app.connect(ctx)
@@ -79,136 +82,9 @@ func (m *headlessMCP) Run(ctx context.Context, args ...string) error {
 	}
 	defer cli.terminate(ctx)
 
-	var (
-		queueMu  sync.Mutex
-		queue    []protocol.FileEvent
-		nonempty = make(chan struct{}) // receivable when len(queue) > 0
-		stop     = make(chan struct{}) // closed when Run returns
-	)
-	defer close(stop)
-
-	// This goroutine forwards file change events to the LSP server.
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			case <-nonempty:
-				queueMu.Lock()
-				q := queue
-				queue = nil
-				queueMu.Unlock()
-
-				if len(q) > 0 {
-					if err := cli.server.DidChangeWatchedFiles(ctx, &protocol.DidChangeWatchedFilesParams{
-						Changes: q,
-					}); err != nil {
-						log.Printf("failed to notify changed files: %v", err)
-					}
-				}
-
-			}
-		}
-	}()
-
-	errHandler := func(err error) {
-		log.Printf("watch error: %v", err)
-	}
-
-	// TODO(hxjiang): enable file watcher based on the gopls setting.
-	w, err := filewatcher.New("fsnotify", nil, func(events []protocol.FileEvent) {
-		if len(events) == 0 {
-			return
-		}
-
-		// Since there is no promise [protocol.Server.DidChangeWatchedFiles]
-		// will return immediately, we should buffer the captured events and
-		// sent them whenever available in a separate go routine.
-		queueMu.Lock()
-		queue = append(queue, events...)
-		queueMu.Unlock()
-
-		select {
-		case nonempty <- struct{}{}:
-		default:
-		}
-	}, errHandler)
-	if err != nil {
-		return err
-	}
-	defer w.Close()
-
-	// TODO(hxjiang): in LSP's use case, the file watcher should watch for LSP
-	// initial param workspace root.
-
-	// TODO(hxjiang): refactor the queue pattern into a helper function to avoid
-	// repetition.
-	var (
-		watchStop          = make(chan struct{}) // closed to broadcast "stop" event
-		watchQueueNonempty = make(chan struct{}) // each send indicates "nonempty"
-		watchQueueMu       sync.Mutex
-		watchQueue         []string
-	)
-	// The watchStop event occurs when this function returns,
-	// for any reason (cancellation or completion).
-	defer close(watchStop)
-
-	// TODO(hxjiang): memorize the roots and stop watching when the previously
-	// watched roots are removed.
-	// TODO(hxjiang): implement [filewatcher.Watcher]'s method StopWatchDir.
-
-	// watchRoots is the callback triggered when the MCP client reports workspace
-	// roots. We do not call w.WatchDir directly from this callback, but spawn a
-	// goroutine for it because WatchDir performs OS-level filesystem operations
-	// which can be slow. Blocking this callback would block the MCP server's
-	// JSON-RPC message loop and stall the entireconnection.
-	watchRoots := func(res *mcp.ListRootsResult, err error) {
-		if err != nil {
-			errHandler(err)
-			return
-		}
-		watchQueueMu.Lock()
-		for _, r := range res.Roots {
-			uri, err := protocol.ParseDocumentURI(r.URI)
-			if err != nil {
-				// Discard invalid URIs.
-				// Unlike LSP, MCP does not check URI validity during unmarshaling.
-				// Fixes go.dev/issue/74652, crash of May 18 2026.
-				log.Printf("mcp.ListRootsResult[*].Roots[*].URI contains invalid URI: %v", err)
-				continue
-			}
-			watchQueue = append(watchQueue, uri.Path())
-		}
-		watchQueueMu.Unlock()
-
-		select {
-		case watchQueueNonempty <- struct{}{}:
-		default:
-		}
-	}
-	go func() {
-		for {
-			select {
-			case <-watchStop:
-				return
-			case <-watchQueueNonempty:
-				watchQueueMu.Lock()
-				queue := watchQueue
-				watchQueue = nil
-				watchQueueMu.Unlock()
-
-				for _, dir := range queue {
-					if err := w.WatchDir(dir); err != nil {
-						errHandler(err)
-					}
-				}
-			}
-		}
-	}()
-
 	if m.Address != "" {
 		countHeadlessMCPSSE.Inc()
-		return internalmcp.Serve(ctx, m.Address, &staticSessions{sess, cli.server}, false, watchRoots)
+		return internalmcp.Serve(ctx, m.Address, &staticSessions{sess, cli.server}, false, headless)
 	} else {
 		countHeadlessMCPStdIO.Inc()
 		var rpcLog io.Writer
@@ -216,7 +92,7 @@ func (m *headlessMCP) Run(ctx context.Context, args ...string) error {
 			rpcLog = log.Writer() // possibly redirected by -logfile above
 		}
 		log.Printf("Listening for MCP messages on stdin...")
-		return internalmcp.StartStdIO(ctx, sess, cli.server, rpcLog, watchRoots)
+		return internalmcp.StartStdIO(ctx, sess, cli.server, rpcLog, headless)
 	}
 }
 

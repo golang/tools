@@ -13,8 +13,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/tools/gopls/internal/cache"
@@ -33,6 +36,12 @@ var Instructions string
 type handler struct {
 	session   *cache.Session
 	lspServer protocol.Server
+	headless  *Headless // nil if the session has an LSP client
+
+	// recent is the go.mod or go.work file of the project most recently named by
+	// a tool parameter. It is only set in headless mode, in which the initial
+	// view may not contain Go code. (A URI outlives changes to the set of views.)
+	recent atomic.Pointer[protocol.DocumentURI]
 }
 
 // Sessions is the interface used to access gopls sessions.
@@ -48,11 +57,9 @@ type Sessions interface {
 // caller is responsible for closing. The server runs until the context is
 // canceled.
 //
-// The rootsHandler callback is invoked immediately after initialization and
-// subsequently whenever the MCP client signals a change to the workspace roots.
-// It is passed the list roots result returned by the MCP client, or an error
-// if the roots could not be retrieved. rootsHandler may be called concurrently.
-func Serve(ctx context.Context, address string, sessions Sessions, isDaemon bool, rootsHandler func(*mcp.ListRootsResult, error)) error {
+// If the sessions have no LSP client, headless keeps them up to date;
+// otherwise it is nil.
+func Serve(ctx context.Context, address string, sessions Sessions, isDaemon bool, headless *Headless) error {
 	if strings.HasPrefix(address, ":") {
 		return fmt.Errorf("address %s implicitly binds all network interfaces; please use an explicit host such as 0.0.0.0 (all interfaces) or localhost (safer)", address)
 	}
@@ -74,7 +81,7 @@ func Serve(ctx context.Context, address string, sessions Sessions, isDaemon bool
 	}
 
 	svr := http.Server{
-		Handler: HTTPHandler(sessions, isDaemon, rootsHandler),
+		Handler: HTTPHandler(sessions, isDaemon, headless),
 		BaseContext: func(net.Listener) context.Context {
 			return ctx
 		},
@@ -89,8 +96,8 @@ func Serve(ctx context.Context, address string, sessions Sessions, isDaemon bool
 }
 
 // StartStdIO starts an MCP server over stdio.
-func StartStdIO(ctx context.Context, session *cache.Session, server protocol.Server, rpcLog io.Writer, rootsHandler func(*mcp.ListRootsResult, error)) error {
-	s := NewServer(session, server, rootsHandler)
+func StartStdIO(ctx context.Context, session *cache.Session, server protocol.Server, rpcLog io.Writer, headless *Headless) error {
+	s := NewServer(session, server, headless)
 	if rpcLog != nil {
 		return s.Run(ctx, &mcp.LoggingTransport{
 			Transport: &mcp.StdioTransport{},
@@ -102,7 +109,7 @@ func StartStdIO(ctx context.Context, session *cache.Session, server protocol.Ser
 
 }
 
-func HTTPHandler(sessions Sessions, isDaemon bool, rootsHandler func(*mcp.ListRootsResult, error)) http.Handler {
+func HTTPHandler(sessions Sessions, isDaemon bool, headless *Headless) http.Handler {
 	var (
 		mu          sync.Mutex                         // lock for mcpHandlers.
 		mcpHandlers = make(map[string]*mcp.SSEHandler) // map from lsp session ids to MCP sse handlers.
@@ -120,7 +127,7 @@ func HTTPHandler(sessions Sessions, isDaemon bool, rootsHandler func(*mcp.ListRo
 			if !ok {
 				if s, svr := sessions.Session(sessionID); s != nil {
 					handler = mcp.NewSSEHandler(func(request *http.Request) *mcp.Server {
-						return NewServer(s, svr, rootsHandler)
+						return NewServer(s, svr, headless)
 					}, nil)
 					mcpHandlers[sessionID] = handler
 				}
@@ -143,7 +150,7 @@ func HTTPHandler(sessions Sessions, isDaemon bool, rootsHandler func(*mcp.ListRo
 			if !ok {
 				s, svr := sessions.FirstSession()
 				handler = mcp.NewSSEHandler(func(request *http.Request) *mcp.Server {
-					return NewServer(s, svr, rootsHandler)
+					return NewServer(s, svr, headless)
 				}, nil)
 				mcpHandlers[s.ID()] = handler
 			}
@@ -167,34 +174,25 @@ func HTTPHandler(sessions Sessions, isDaemon bool, rootsHandler func(*mcp.ListRo
 	return mux
 }
 
-func NewServer(session *cache.Session, lspServer protocol.Server, rootsHandler func(*mcp.ListRootsResult, error)) *mcp.Server {
-	h := handler{
+func NewServer(session *cache.Session, lspServer protocol.Server, headless *Headless) *mcp.Server {
+	h := &handler{
 		session:   session,
 		lspServer: lspServer,
+		headless:  headless,
 	}
-	opts := &mcp.ServerOptions{}
-	if rootsHandler != nil {
-		// TODO(hxjiang): deprecate roots following upstream SEP 2577.
-		// https://modelcontextprotocol.io/seps/2577-deprecate-roots-sampling-and-logging
-		queryRoots := func(ctx context.Context, session *mcp.ServerSession) {
-			if session == nil {
-				return
+	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "gopls", Version: "v1.0.0"}, nil)
+	if headless != nil {
+		mcpServer.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == "tools/call" {
+					if err := headless.refresh(ctx, session); err != nil {
+						return nil, err
+					}
+				}
+				return next(ctx, method, req)
 			}
-			iparams := session.InitializeParams()
-			if iparams == nil || iparams.Capabilities == nil || iparams.Capabilities.RootsV2 == nil {
-				return
-			}
-			roots, err := session.ListRoots(ctx, &mcp.ListRootsParams{})
-			rootsHandler(roots, err)
-		}
-		opts.InitializedHandler = func(ctx context.Context, req *mcp.InitializedRequest) {
-			queryRoots(ctx, req.Session)
-		}
-		opts.RootsListChangedHandler = func(ctx context.Context, req *mcp.RootsListChangedRequest) {
-			queryRoots(ctx, req.Session)
-		}
+		})
 	}
-	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "gopls", Version: "v1.0.0"}, opts)
 
 	defaultTools := []string{
 		"go_workspace",
@@ -247,7 +245,7 @@ func NewServer(session *cache.Session, lspServer protocol.Server, rootsHandler f
 	return mcpServer
 }
 
-func addToolByName(mcpServer *mcp.Server, h handler, name string) {
+func addToolByName(mcpServer *mcp.Server, h *handler, name string) {
 	switch name {
 	case "go_context":
 		mcp.AddTool(mcpServer, &mcp.Tool{
@@ -359,12 +357,49 @@ does the same for a symbol in the imported package "lib".
 }
 
 // snapshot returns the best default snapshot to use for workspace queries.
-func (h *handler) snapshot() (*cache.Snapshot, func(), error) {
+func (h *handler) snapshot(ctx context.Context) (*cache.Snapshot, func(), error) {
+	var project protocol.DocumentURI
+	if uri := h.recent.Load(); uri != nil {
+		project = *uri
+	}
+	return h.snapshotOf(ctx, project)
+}
+
+// snapshotOf returns the best snapshot for the project identified by a go.mod
+// or go.work file, or if that is "", a default one.
+func (h *handler) snapshotOf(ctx context.Context, project protocol.DocumentURI) (*cache.Snapshot, func(), error) {
+	if project != "" {
+		snapshot, release, err := h.session.SnapshotOf(ctx, project)
+		if err != nil {
+			return nil, nil, err
+		}
+		// SnapshotOf falls back to an arbitrary view. Don't silently use it.
+		if v := snapshot.View(); v.Type() != cache.GoPackagesDriverView && v.GoWork() != project && !slices.Contains(v.ModFiles(), project) {
+			release()
+			return nil, nil, fmt.Errorf("%s is no longer loaded; call a tool with a file or directory in the project to work on", project.Path())
+		}
+		return snapshot, release, nil
+	}
 	views := h.session.Views()
 	if len(views) == 0 {
 		return nil, nil, fmt.Errorf("No active builds.")
 	}
 	return views[0].Snapshot()
+}
+
+// selectProject records that a tool parameter named dir (or a file in it).
+// In headless mode, it loads the module or workspace containing dir, and makes
+// it the default for later calls that don't name a file. It returns the
+// project's go.mod or go.work file, or "" if there is none.
+func (h *handler) selectProject(ctx context.Context, dir string) (protocol.DocumentURI, error) {
+	if h.headless == nil {
+		return "", nil
+	}
+	uri, err := h.headless.addProject(ctx, h.session, h.lspServer, dir)
+	if err == nil && uri != "" {
+		h.recent.Store(&uri)
+	}
+	return uri, err
 }
 
 // fileOf is like [cache.Session.FileOf], but does a sanity check for file
@@ -375,6 +410,13 @@ func (h *handler) snapshot() (*cache.Snapshot, func(), error) {
 // watching, as it misses things like files being added to a package.
 func (h *handler) fileOf(ctx context.Context, filePath string) (file.Handle, *cache.Snapshot, func(), error) {
 	uri := protocol.URIFromPath(filePath)
+	project, err := h.selectProject(ctx, uri.DirPath())
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if project != "" {
+		uri = respell(uri, project.Dir())
+	}
 	fh, snapshot, release, err := h.session.FileOf(ctx, uri)
 	if err != nil {
 		return nil, nil, nil, err
@@ -396,10 +438,38 @@ func (h *handler) fileOf(ctx context.Context, filePath string) (file.Handle, *ca
 
 	// We detect changed files: process them before getting the snapshot.
 	mods := file.EventsToModifications(fileEvents)
-	if _, err := h.session.DidModifyFiles(ctx, mods); err != nil {
+	if h.headless != nil {
+		err = h.headless.modify(ctx, h.session, mods)
+	} else {
+		_, err = h.session.DidModifyFiles(ctx, mods)
+	}
+	if err != nil {
 		return nil, nil, nil, err
 	}
 	return h.session.FileOf(ctx, uri)
+}
+
+// respell returns uri in terms of dir if it is below the same directory by
+// another name, for example because of a symbolic link. Views compare names.
+func respell(uri, dir protocol.DocumentURI) protocol.DocumentURI {
+	if dir.Encloses(uri) {
+		return uri
+	}
+	info, err := os.Stat(dir.Path())
+	if err != nil {
+		return uri
+	}
+	path := uri.Path()
+	for d := filepath.Dir(path); ; d = filepath.Dir(d) {
+		if info2, err := os.Stat(d); err == nil && os.SameFile(info, info2) {
+			if rel, err := filepath.Rel(d, path); err == nil {
+				return protocol.URIFromPath(filepath.Join(dir.Path(), rel))
+			}
+		}
+		if d == filepath.Dir(d) {
+			return uri
+		}
+	}
 }
 
 // checkForFileChanges checks for file changes in the transitive closure of

@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -29,10 +28,6 @@ import (
 
 func TestMCPCommandStdio(t *testing.T) {
 	// Test that the headless MCP subcommand works, and recognizes file changes.
-	if !supportsFsnotify(runtime.GOOS) {
-		// See golang/go#74580
-		t.Skipf("skipping on %s; fsnotify is not supported", runtime.GOOS)
-	}
 	testenv.NeedsExec(t) // stdio transport uses execve(2)
 	tree := writeTree(t, `
 -- go.mod --
@@ -107,12 +102,228 @@ const B = 2
 	}
 }
 
+func TestMCPCommandNestedModules(t *testing.T) {
+	// Test that a headless MCP server started above several modules analyzes
+	// each file in its own module, and notices changes there (golang/go#76291).
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	tree := writeTree(t, `
+-- one/go.mod --
+module example.com/one
+go 1.18
+
+-- one/a.go --
+package one
+
+import "example.com/one/sub"
+
+var _ = sub.One
+
+-- one/sub/sub.go --
+package sub
+
+const One = 1
+
+-- two/go.mod --
+module example.com/two
+go 1.18
+
+-- two/a.go --
+package two
+
+import "example.com/two/sub"
+
+var _ = sub.Two
+
+-- two/sub/sub.go --
+package sub
+
+const Two = 2
+`)
+	call := startMCP(t, tree)
+	one, two := filepath.Join(tree, "one", "a.go"), filepath.Join(tree, "two", "a.go")
+
+	call("go_workspace", nil, "not a Go workspace")
+	call("go_file_context", map[string]any{"file": one}, `"example.com/one"`)
+	call("go_diagnostics", map[string]any{"files": []string{one}}, "No diagnostics")
+	call("go_diagnostics", map[string]any{"files": []string{one, two}}, "No diagnostics")
+	call("go_file_context", map[string]any{"file": filepath.Join("two", "a.go")}, `"example.com/two"`) // relative
+
+	// Another name for the directory of a loaded module.
+	if link := filepath.Join(tree, "link"); os.Symlink(filepath.Join(tree, "one"), link) == nil {
+		call("go_diagnostics", map[string]any{"files": []string{filepath.Join(link, "a.go")}}, "No diagnostics")
+	}
+	call("go_workspace", map[string]any{"dir": filepath.Join(tree, "two", "sub")}, "(module example.com/two)")
+
+	// Requests that don't name a file use the most recently used module.
+	writeFile(t, filepath.Join(tree, "two", "new.go"), "package two\n\nvar _ = undefinedInTwo\n")
+	call("go_diagnostics", nil, "undefinedInTwo")
+	call("go_package_api", map[string]any{"packagePaths": []string{"example.com/two/sub"}}, "Two")
+
+	// Changes outside the most recently used module are noticed too.
+	writeFile(t, filepath.Join(tree, "one", "sub", "sub.go"), "package sub\n")
+	call("go_diagnostics", map[string]any{"files": []string{one}}, "undefined: sub.One")
+}
+
+func TestMCPCommandNewModule(t *testing.T) {
+	// Test that a module created after the server started is recognized.
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	tree := t.TempDir()
+	call := startMCP(t, tree)
+
+	file := filepath.Join(tree, "a.go")
+	writeFile(t, filepath.Join(tree, "go.mod"), "module example.com/new\n\ngo 1.18\n")
+	writeFile(t, file, "package a\n\nvar _ = undefinedName\n")
+	call("go_workspace", nil, "(module example.com/new)")
+	call("go_diagnostics", map[string]any{"files": []string{file}}, "undefinedName")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(tree, "b.go"), "package a\n")
+	call("go_diagnostics", nil, "No diagnostics")
+}
+
+func TestMCPCommandGoWork(t *testing.T) {
+	// Test that a headless MCP server tracks changes to the set of modules in a
+	// workspace, including modules outside the directory of the go.work file.
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	tree := writeTree(t, `
+-- work/go.work --
+go 1.18
+
+use ./a
+
+-- work/a/go.mod --
+module example.com/a
+go 1.18
+
+-- work/a/a.go --
+package a
+
+-- b/go.mod --
+module example.com/b
+go 1.18
+
+-- b/b.go --
+package b
+`)
+	call := startMCP(t, tree)
+
+	// The go.work directory itself is not in a module.
+	work := filepath.Join(tree, "work")
+	call("go_workspace", map[string]any{"dir": work}, "(module example.com/a)")
+	writeFile(t, filepath.Join(work, "a", "new.go"), "package a\n\nvar _ = undefinedInA\n")
+	call("go_diagnostics", nil, "undefinedInA")
+
+	// Changing go.work replaces the view, which remains the default.
+	writeFile(t, filepath.Join(work, "go.work"), "go 1.18\n\nuse (\n\t./a\n\t../b\n)\n")
+	call("go_workspace", map[string]any{"dir": filepath.Join(tree, "b")}, "(module example.com/a)")
+	call("go_diagnostics", nil, "undefinedInA")
+	writeFile(t, filepath.Join(tree, "b", "b.go"), "package b\n\nvar _ = undefinedInB\n")
+	call("go_diagnostics", nil, "undefinedInB")
+
+	// If the current project is removed, don't silently use another.
+	writeFile(t, filepath.Join(work, "go.work"), "go 1.18\n\nuse ./a\n")
+	call("go_diagnostics", nil, "no longer loaded")
+	call("go_workspace", map[string]any{"dir": work}, "(module example.com/a)")
+	call("go_diagnostics", nil, "undefinedInA")
+}
+
+func TestMCPCommandNewPackage(t *testing.T) {
+	// Test that packages and nested modules created after a module was loaded
+	// are recognized.
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	tree := writeTree(t, `
+-- go.mod --
+module example.com/outer
+go 1.18
+
+-- a.go --
+package a
+`)
+	call := startMCP(t, tree)
+	call("go_diagnostics", nil, "No diagnostics")
+
+	for _, dir := range []string{"p", "nested"} {
+		if err := os.Mkdir(filepath.Join(tree, dir), 0777); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(tree, "p", "p.go"), "package p\n\nvar _ = undefinedInP\n")
+	call("go_diagnostics", nil, "undefinedInP")
+
+	nested := filepath.Join(tree, "nested", "n.go")
+	writeFile(t, filepath.Join(tree, "nested", "go.mod"), "module example.com/nested\n\ngo 1.18\n")
+	writeFile(t, nested, "package nested\n\nvar _ = undefinedInNested\n")
+	call("go_file_context", map[string]any{"file": nested}, `"example.com/nested"`)
+	call("go_diagnostics", nil, "undefinedInNested")
+
+	// A nested workspace takes precedence over the enclosing module.
+	for _, dir := range []string{"ws", "ws/m"} {
+		if err := os.Mkdir(filepath.Join(tree, dir), 0777); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(tree, "ws", "go.work"), "go 1.18\n\nuse ./m\n")
+	writeFile(t, filepath.Join(tree, "ws", "m", "go.mod"), "module example.com/m\n\ngo 1.18\n")
+	writeFile(t, filepath.Join(tree, "ws", "m", "m.go"), "package m\n\nvar _ = undefinedInM\n")
+	call("go_workspace", map[string]any{"dir": filepath.Join(tree, "ws")}, "(module example.com/m)")
+	call("go_diagnostics", nil, "undefinedInM")
+
+	// A file that becomes buildable is noticed too.
+	if err := os.Mkdir(filepath.Join(tree, "ws", "m", "q"), 0777); err != nil {
+		t.Fatal(err)
+	}
+	q := filepath.Join(tree, "ws", "m", "q", "q.go")
+	writeFile(t, q, "//go:build ignore\n\npackage q\n")
+	call("go_diagnostics", nil, "undefinedInM")
+	writeFile(t, q, "package q\n\nvar _ = undefinedInQ\n")
+	call("go_diagnostics", nil, "undefinedInQ")
+}
+
+// startMCP starts a headless MCP server over stdio in dir. It returns a
+// function that calls a tool and checks that its result contains want.
+func startMCP(t *testing.T, dir string) func(tool string, args map[string]any, want string) {
+	t.Helper()
+
+	goplsCmd := exec.Command(os.Args[0], "mcp")
+	goplsCmd.Env = append(os.Environ(), "ENTRYPOINT=goplsMain")
+	goplsCmd.Dir = dir
+	goplsCmd.Stderr = t.Output()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "v0.0.1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.CommandTransport{Command: goplsCmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := session.Close(); err != nil {
+			t.Logf("closing MCP connection: %v", err) // see TestMCPCommandStdio
+		}
+	})
+	return func(tool string, args map[string]any, want string) {
+		t.Helper()
+		if args == nil {
+			args = map[string]any{}
+		}
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resultText(t, res); !strings.Contains(got, want) {
+			t.Errorf("CallTool(%s, %v) = %v, want containing %q", tool, args, got, want)
+		}
+	}
+}
+
+func writeFile(t *testing.T, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(name, []byte(content), 0666); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMCPCommandLogging(t *testing.T) {
 	// Test that logging flags for headless MCP subcommand work as intended.
-	if !supportsFsnotify(runtime.GOOS) {
-		// See golang/go#74580
-		t.Skipf("skipping on %s; fsnotify is not supported", runtime.GOOS)
-	}
 	testenv.NeedsExec(t) // stdio transport uses execve(2)
 
 	tests := []struct {
@@ -181,10 +392,6 @@ package p
 }
 
 func TestMCPCommandHTTP(t *testing.T) {
-	if !supportsFsnotify(runtime.GOOS) {
-		// See golang/go#74580
-		t.Skipf("skipping on %s; fsnotify is not supported", runtime.GOOS)
-	}
 	testenv.NeedsExec(t)
 	tree := writeTree(t, `
 -- go.mod --
@@ -287,10 +494,6 @@ func MyFun() {}
 }
 
 func TestMCPVulncheckCommand(t *testing.T) {
-	if !supportsFsnotify(runtime.GOOS) {
-		// See golang/go#74580
-		t.Skipf("skipping on %s; fsnotify is not supported", runtime.GOOS)
-	}
 	testenv.NeedsTool(t, "go")
 	const proxyData = `
 -- example.com/vulnmod@v1.0.0/go.mod --
@@ -422,9 +625,4 @@ func resultText(t *testing.T, res *mcp.CallToolResult) string {
 		}
 	}
 	return buf.String()
-}
-
-// supportsFsnotify returns true if fsnotify supports the os.
-func supportsFsnotify(os string) bool {
-	return os == "darwin" || os == "linux" || os == "windows"
 }

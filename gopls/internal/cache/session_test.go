@@ -1015,3 +1015,47 @@ func TestMetadataForPath(t *testing.T) {
 		t.Errorf("got %d metadata packages for example.com/later, want 1 (no test variant)", len(mps))
 	}
 }
+
+func TestNewViewResetsAssociations(t *testing.T) {
+	// Test that a file resolved before its module had a view is associated with
+	// the new view, not with an existing view that merely imports its package.
+	testenv.NeedsTool(t, "go")
+	dir := writeFiles(t, map[string]string{
+		"a/go.mod": "module example.com/a\ngo 1.18\nrequire example.com/b v0.0.0\nreplace example.com/b => ../b\n",
+		"a/a.go":   "package a\n\nimport _ \"example.com/b\"\n",
+		"b/go.mod": "module example.com/b\ngo 1.18\n",
+		"b/b.go":   "package b\n",
+	})
+	ctx := t.Context()
+	session := NewSession(ctx, New(nil))
+	defer session.Shutdown(context.Background())
+
+	newView := func(name string) *View {
+		uri := protocol.URIFromPath(filepath.Join(dir, name))
+		opts := settings.DefaultOptions()
+		env, err := FetchGoEnv(ctx, uri, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, _, release, err := session.NewView(ctx, &Folder{Dir: uri, Name: name, Options: opts, Env: *env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+		return view
+	}
+	file := protocol.URIFromPath(filepath.Join(dir, "b", "b.go"))
+	check := func(want *View) {
+		t.Helper()
+		snapshot, release, err := session.SnapshotOf(ctx, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if got := snapshot.View(); got != want {
+			t.Errorf("SnapshotOf(b.go) is in view of %s, want %s", got.Folder().Dir, want.Folder().Dir)
+		}
+	}
+	check(newView("a"))
+	check(newView("b"))
+}

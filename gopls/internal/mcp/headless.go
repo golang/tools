@@ -1,0 +1,289 @@
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"golang.org/x/mod/modfile"
+	"golang.org/x/tools/gopls/internal/cache"
+	"golang.org/x/tools/gopls/internal/file"
+	"golang.org/x/tools/gopls/internal/filewatcher"
+	"golang.org/x/tools/gopls/internal/protocol"
+	"golang.org/x/tools/internal/event"
+)
+
+// Headless maintains a gopls session that has no LSP client, and so is not
+// told which folders are in use or which files have changed.
+//
+// Instead of watching the file system, it checks for changes at the start of
+// each tool call. Watching is costly: on kqueue-based systems it holds a file
+// descriptor for every file (golang/go#76291).
+type Headless struct {
+	mu      sync.Mutex // serializes changes to the session
+	scanner filewatcher.Scanner
+}
+
+// NewHeadless returns a Headless for a session that will be created in dir.
+//
+// It must be called before the session is created, so that no file changes
+// are missed while the session loads.
+func NewHeadless(dir string) *Headless {
+	h := new(Headless)
+	switch mod, work := findModFiles(dir, os.Getenv("GOWORK") == ""); {
+	case work != "":
+		h.scanner.Add(workspaceDirs(work))
+	case mod != "":
+		h.scanner.Add(map[string]bool{filepath.Dir(mod): true})
+	default:
+		h.scanner.Add(map[string]bool{dir: false})
+	}
+	return h
+}
+
+// refresh informs the session of file changes since the previous refresh.
+func (h *Headless) refresh(ctx context.Context, session *cache.Session) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	// Once scanned, changes must reach the session even if the call is cancelled.
+	ctx = context.WithoutCancel(ctx)
+
+	// A change to a go.mod or go.work file may add directories to the workspace,
+	// so repeat until there are no changes. The limit is arbitrary: it avoids
+	// looping while another process is writing files.
+	var written []protocol.DocumentURI // Go files
+	for range 3 {
+		events := h.scanner.Scan(viewDirs(session.Views()))
+		if len(events) == 0 {
+			break
+		}
+		if _, err := session.DidModifyFiles(ctx, file.EventsToModifications(events)); err != nil {
+			return err
+		}
+		for _, e := range events {
+			if e.Type != protocol.Deleted && strings.HasSuffix(string(e.URI), ".go") {
+				written = append(written, e.URI)
+			}
+		}
+	}
+
+	// Load packages in directories that didn't have a (buildable) package.
+	views := session.Views()
+	files := make(map[*cache.View][]protocol.DocumentURI)
+	for _, uri := range written {
+		relevant, err := cache.RelevantViews(ctx, session, uri, views)
+		if err != nil {
+			return err
+		}
+		for _, v := range relevant {
+			if v.Type() == cache.GoModView || v.Type() == cache.GoWorkView {
+				files[v] = append(files[v], uri)
+			}
+		}
+	}
+	for v, uris := range files {
+		snapshot, release, err := v.Snapshot()
+		if err != nil {
+			continue // view is shut down
+		}
+		err = snapshot.LoadNewPackages(ctx, uris)
+		release()
+		if err != nil {
+			event.Error(ctx, "loading new packages", err) // for example, no buildable files
+		}
+	}
+	return nil
+}
+
+// modify informs the session of file changes that were found by other means.
+func (h *Headless) modify(ctx context.Context, session *cache.Session, mods []file.Modification) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, err := session.DidModifyFiles(ctx, mods)
+	return err
+}
+
+// viewDirs returns the directories to scan for changes that affect the views,
+// in the form expected by [filewatcher.Scanner].
+func viewDirs(views []*cache.View) map[string]bool {
+	dirs := make(map[string]bool)
+	for _, v := range views {
+		switch v.Type() {
+		case cache.GoModView, cache.GoWorkView:
+			for _, mod := range v.ModFiles() {
+				dirs[mod.DirPath()] = true
+			}
+			if work := v.GoWork(); work != "" {
+				// Include modules that don't exist yet.
+				for dir, recursive := range workspaceDirs(work.Path()) {
+					dirs[dir] = dirs[dir] || recursive
+				}
+			}
+		case cache.AdHocView:
+			// Don't descend from a directory that is not in a module: it could be $HOME.
+			if root := v.Root().Path(); !dirs[root] {
+				dirs[root] = false
+			}
+		default:
+			dirs[v.Root().Path()] = true
+		}
+	}
+	return dirs
+}
+
+// addProject ensures that the session has a view of the module or workspace
+// containing dir. It returns the go.mod or go.work file that identifies it, or
+// "" if dir is not in a module, or is in a dependency of an existing view.
+//
+// This is the analogue of opening a file in an editor, which causes gopls to
+// load the file's module even if it is not at the root of a workspace folder.
+//
+// TODO(golang/go#78668): a module that is excluded from an enclosing go.work
+// file does not get its own view, because views are defined by folders.
+func (h *Headless) addProject(ctx context.Context, session *cache.Session, server protocol.Server, dir string) (protocol.DocumentURI, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	views := session.Views()
+	env := cache.GoEnv{ExplicitGOWORK: os.Getenv("GOWORK")}
+	if len(views) > 0 { // false if the initial directory failed to load
+		env = views[0].Folder().Env
+	}
+	mod, work := findModFiles(dir, env.ExplicitGOWORK == "")
+	if mod == "" && work == "" {
+		return "", nil
+	}
+
+	// covering returns the first of mod and work that belongs to a view, or "".
+	covering := func() (protocol.DocumentURI, error) {
+		for _, name := range []string{mod, work} {
+			if name == "" {
+				continue
+			}
+			uri := protocol.URIFromPath(name)
+			relevant, err := cache.RelevantViews(ctx, session, uri, session.Views())
+			if err != nil {
+				return "", err
+			}
+			if slices.ContainsFunc(relevant, func(v *cache.View) bool {
+				switch v.Type() {
+				case cache.GoPackagesDriverView:
+					return true
+				case cache.GoModView:
+					return name == mod // may be relevant to a go.work file only by location
+				case cache.GoWorkView:
+					return name == mod || v.GoWork() == uri
+				}
+				return false // GOPATH and ad-hoc views don't know about modules
+			}) {
+				return uri, nil
+			}
+		}
+		return "", nil
+	}
+	if uri, err := covering(); uri != "" || err != nil {
+		return uri, err
+	}
+
+	// Dependencies belong to the views that import them.
+	for _, lib := range []string{env.GOMODCACHE, env.GOROOT} {
+		if lib != "" && protocol.URIFromPath(lib).Encloses(protocol.URIFromPath(dir)) {
+			return "", nil
+		}
+	}
+
+	root := filepath.Dir(mod)
+	dirs := map[string]bool{root: true}
+	if work != "" {
+		root = filepath.Dir(work)
+		dirs = workspaceDirs(work)
+	}
+	// The session has at most one folder per directory, however it is spelled.
+	if info, err := os.Stat(root); err == nil {
+		for _, v := range views {
+			if info2, err := os.Stat(v.Folder().Dir.Path()); err == nil && os.SameFile(info, info2) {
+				if v.Type() == cache.GoWorkView {
+					return v.GoWork(), nil
+				}
+				for _, mod := range v.ModFiles() {
+					if mod.Dir() == v.Root() {
+						return mod, nil
+					}
+				}
+				return "", nil
+			}
+		}
+	}
+
+	h.scanner.Add(dirs) // before loading, so that no changes are missed
+	if err := server.DidChangeWorkspaceFolders(context.WithoutCancel(ctx), &protocol.DidChangeWorkspaceFoldersParams{
+		Event: protocol.WorkspaceFoldersChangeEvent{
+			Added: []protocol.WorkspaceFolder{{URI: string(protocol.URIFromPath(root)), Name: filepath.Base(root)}},
+		},
+	}); err != nil {
+		return "", fmt.Errorf("loading %s: %w", root, err)
+	}
+	// The server reports a failure to create the view only to the LSP client.
+	uri, err := covering()
+	if err == nil && uri == "" && len(session.Views()) == len(views) {
+		err = fmt.Errorf("failed to load %s", root)
+	}
+	return uri, err
+}
+
+// findModFiles returns the go.mod and (if useWork is set) go.work files that
+// apply to dir, or "" for each that does not exist. A go.mod file above the
+// go.work file does not apply.
+func findModFiles(dir string, useWork bool) (mod, work string) {
+	find := func(name string) string {
+		for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+			file := filepath.Join(d, name)
+			if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() {
+				return file
+			}
+			if d == filepath.Dir(d) {
+				return ""
+			}
+		}
+	}
+	if useWork {
+		work = find("go.work")
+	}
+	mod = find("go.mod")
+	if len(filepath.Dir(mod)) < len(filepath.Dir(work)) && work != "" {
+		mod = ""
+	}
+	return mod, work
+}
+
+// workspaceDirs returns the directories to scan for changes that affect the
+// workspace defined by the go.work file: see [viewDirs].
+func workspaceDirs(work string) map[string]bool {
+	root := filepath.Dir(work)
+	dirs := map[string]bool{root: false, filepath.Join(root, "vendor"): true}
+	data, err := os.ReadFile(work)
+	if err != nil {
+		return dirs
+	}
+	f, err := modfile.ParseWork(work, data, nil)
+	if err != nil {
+		return dirs // the view has no modules either
+	}
+	for _, use := range f.Use {
+		dir := filepath.FromSlash(use.Path)
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(root, dir)
+		}
+		dirs[filepath.Clean(dir)] = true
+	}
+	return dirs
+}
