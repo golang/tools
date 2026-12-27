@@ -7,13 +7,16 @@ package cache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/tools/gopls/internal/file"
@@ -865,6 +868,132 @@ func TestReloadWorkspaceSerialization(t *testing.T) {
 
 	if loads := atomic.LoadUint64(&loadID) - before; loads != 1 {
 		t.Errorf("concurrent awaitLoaded executed %d package loads, want 1", loads)
+	}
+}
+
+// TestDidModifyFiles_SlowReload verifies that DidModifyFiles doesn't wait for the
+// go command to reload packages after a change to a go.mod file. This may take a
+// long time, for example because it needs the network, and would block the entire
+// session.
+func TestDidModifyFiles_SlowReload(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+	t.Setenv("GOWORK", "")
+
+	dir := writeFiles(t, map[string]string{
+		"a/go.mod":      "module example.com/a\ngo 1.18\n",
+		"a/a.go":        "package a\n",
+		"other/go.mod":  "module example.com/other\ngo 1.18\n",
+		"other/file.go": "package other\n",
+	})
+
+	// Install a go command that blocks when it loads packages if the file
+	// "slow" exists.
+	goCmd, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	slow := filepath.Join(bin, "slow")
+	script := fmt.Sprintf(`#!/bin/sh
+case "$*" in */...*) [ -e '%s' ] && exec sleep 60;; esac
+exec '%s' "$@"
+`, slow, goCmd)
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command(filepath.Join(bin, "go"), "version").Run(); err != nil {
+		t.Skipf("can't run shell scripts: %v", err)
+	}
+	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+
+	ctx := t.Context()
+	session := NewSession(ctx, New(nil))
+	defer session.Shutdown(ctx)
+	for _, name := range []string{"a", "other"} {
+		uri := protocol.URIFromPath(filepath.Join(dir, name))
+		opts := settings.DefaultOptions()
+		env, err := FetchGoEnv(ctx, uri, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, snapshot, release, err := session.NewView(ctx, &Folder{Dir: uri, Name: name, Options: opts, Env: *env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot.AwaitInitialized(ctx)
+		release()
+	}
+
+	if err := os.WriteFile(slow, nil, 0666); err != nil {
+		t.Fatal(err)
+	}
+	modify := func(name, content string) {
+		t.Helper()
+		filename := filepath.Join(dir, name)
+		if err := os.WriteFile(filename, []byte(content), 0666); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := session.DidModifyFiles(ctx, []file.Modification{{
+				URI:    protocol.URIFromPath(filename),
+				Action: file.Change,
+				OnDisk: true,
+			}})
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("DidModifyFiles(%s) is blocked", name)
+		}
+	}
+
+	// A change to go.mod requires a reload, which is not needed by a later change.
+	modify("a/go.mod", "module example.com/new\ngo 1.18\n")
+	modify("other/file.go", "package other // changed\n")
+
+	// The new state is loaded when it is needed.
+	if err := os.Remove(slow); err != nil {
+		t.Fatal(err)
+	}
+	aURI := protocol.URIFromPath(filepath.Join(dir, "a/a.go"))
+	snapshot, release, err := session.SnapshotOf(ctx, aURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	before := atomic.LoadUint64(&loadID)
+	if md, err := snapshot.MetadataForFile(ctx, aURI, true); err != nil || len(md) != 1 || md[0].PkgPath != "example.com/new" {
+		t.Errorf("MetadataForFile = %v, %v, want example.com/new", md, err)
+	}
+	// The workspace must be loaded first: a load of the file alone doesn't use
+	// the network, and the workspace load doesn't replace its result.
+	snapshot.AwaitInitialized(ctx)
+	if loads := atomic.LoadUint64(&loadID) - before; loads != 1 {
+		t.Errorf("got %d loads, want 1", loads)
+	}
+}
+
+// TestInitialize_Cancelled verifies that a first load that was cancelled before
+// it started, because the view was shut down, unblocks AwaitInitialized.
+func TestInitialize_Cancelled(t *testing.T) {
+	view := &View{
+		initialWorkspaceLoad: make(chan struct{}),
+		initializationSema:   make(chan struct{}, 1),
+	}
+	view.initializationSema <- struct{}{} // ensure that initialize observes the cancellation
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	(&Snapshot{view: view}).initialize(ctx, true)
+	select {
+	case <-view.initialWorkspaceLoad:
+	default:
+		t.Error("initialWorkspaceLoad is not closed")
 	}
 }
 

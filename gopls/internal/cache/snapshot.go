@@ -786,6 +786,14 @@ func (s *Snapshot) MetadataForFile(ctx context.Context, uri protocol.DocumentURI
 		}
 	}
 
+	// If the workspace must be reloaded, for example after a change to a go.mod
+	// file, do it first. The load below doesn't use the network, so it may record
+	// missing imports, and the workspace load wouldn't replace its result.
+	s.AwaitInitialized(ctx)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
 	s.mu.Lock()
 
 	// Start with the set of package associations derived from the last load.

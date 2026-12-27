@@ -57,7 +57,10 @@ func References(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, p
 	includeDecl := params.Context.IncludeDeclaration
 	// A. find the IDs of all packages in the module that was required
 	ids := make(set.Set[metadata.PackageID])
-	g := snapshot.MetadataGraph()
+	g, err := snapshot.LoadMetadataGraph(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for _, pkg := range g.Packages {
 		if pkg.Module != nil && pkg.Module.Path == modpath {
 			ids.Insert(pkg.ID)

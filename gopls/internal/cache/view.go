@@ -619,6 +619,11 @@ func (v *View) Snapshot() (*Snapshot, func(), error) {
 // holds the error resulting from initialization, if any, and s.metadata holds
 // the resulting metadata graph.
 func (s *Snapshot) initialize(ctx context.Context, firstAttempt bool) {
+	// Unblock AwaitInitialized even if ctx is already cancelled.
+	if firstAttempt {
+		defer close(s.view.initialWorkspaceLoad)
+	}
+
 	// Acquire initializationSema, which is
 	// (in effect) a mutex with a timeout.
 	select {
@@ -638,12 +643,6 @@ func (s *Snapshot) initialize(ctx context.Context, firstAttempt bool) {
 	if initialized {
 		return
 	}
-
-	defer func() {
-		if firstAttempt {
-			close(s.view.initialWorkspaceLoad)
-		}
-	}()
 
 	// TODO(rFindley): we should only locate template files on the first attempt,
 	// or guard it via a different mechanism.
@@ -806,10 +805,14 @@ func (s *Session) invalidateViewLocked(ctx context.Context, v *View, changed Sta
 	// operating on stale data.
 	prevSnapshot.cancel()
 
-	// Do not clone a snapshot until its view has finished initializing.
+	// Do not clone a snapshot until its view has finished its initial workspace
+	// load.
 	//
-	// TODO(rfindley): shouldn't we do this before canceling?
-	prevSnapshot.AwaitInitialized(ctx)
+	// If the snapshot was since marked as uninitialized, for example because of
+	// a change to a go.mod file, don't initialize it here: the clone will also be
+	// uninitialized, and will be loaded when it is needed. Doing it here would
+	// block the session (we hold viewMu), as the go command may be slow.
+	<-v.initialWorkspaceLoad
 
 	var needsDiagnosis bool
 	s.snapshotWG.Add(1)
