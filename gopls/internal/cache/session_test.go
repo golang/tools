@@ -980,7 +980,8 @@ exec '%s' "$@"
 }
 
 // TestInitialize_Cancelled verifies that a first load that was cancelled before
-// it started, because the view was shut down, unblocks AwaitInitialized.
+// it started, because the view was shut down, unblocks AwaitInitialized, which
+// must not start another load.
 func TestInitialize_Cancelled(t *testing.T) {
 	view := &View{
 		initialWorkspaceLoad: make(chan struct{}),
@@ -989,11 +990,15 @@ func TestInitialize_Cancelled(t *testing.T) {
 	view.initializationSema <- struct{}{} // ensure that initialize observes the cancellation
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	(&Snapshot{view: view}).initialize(ctx, true)
+	snapshot := &Snapshot{view: view}
+	snapshot.initialize(ctx, true)
 	select {
 	case <-view.initialWorkspaceLoad:
 	default:
 		t.Error("initialWorkspaceLoad is not closed")
+	}
+	if !snapshot.initialized || snapshot.initialErr == nil {
+		t.Errorf("initialized = %t, initialErr = %v, want true and an error", snapshot.initialized, snapshot.initialErr)
 	}
 }
 

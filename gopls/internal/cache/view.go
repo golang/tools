@@ -619,9 +619,18 @@ func (v *View) Snapshot() (*Snapshot, func(), error) {
 // holds the error resulting from initialization, if any, and s.metadata holds
 // the resulting metadata graph.
 func (s *Snapshot) initialize(ctx context.Context, firstAttempt bool) {
-	// Unblock AwaitInitialized even if ctx is already cancelled.
 	if firstAttempt {
-		defer close(s.view.initialWorkspaceLoad)
+		defer func() {
+			// If ctx was cancelled before the load, the view was shut down. Record
+			// this, so that AwaitInitialized doesn't start another load.
+			s.mu.Lock()
+			if err := ctx.Err(); err != nil && !s.initialized {
+				s.initialized = true
+				s.initialErr = &InitializationError{MainError: err}
+			}
+			s.mu.Unlock()
+			close(s.view.initialWorkspaceLoad)
+		}()
 	}
 
 	// Acquire initializationSema, which is
