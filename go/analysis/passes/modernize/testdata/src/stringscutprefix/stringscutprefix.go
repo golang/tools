@@ -84,6 +84,25 @@ func _() {
 		a := strings.TrimPrefix(s1, pre) // noop, as IfStmt.Init is present
 		_ = a
 	}
+	if strings.HasPrefix(s, "0") {
+		for strings.HasPrefix(s, "0") {
+			s = strings.TrimPrefix(s, "0") // noop, first statement is a loop (#84365)
+		}
+	}
+	var b bool
+	if strings.HasPrefix(s, "0") {
+		if b {
+			s = "0" + s
+			s = strings.TrimPrefix(s, "0") // noop, first statement is a compound statement (#84365)
+		}
+	}
+	if strings.HasPrefix(s, "0") {
+		f := func() string {
+			s = "0" + s
+			return strings.TrimPrefix(s, "0") // noop, inside a function literal
+		}
+		_ = f
+	}
 }
 
 // test basic unsupported case for CutSuffix

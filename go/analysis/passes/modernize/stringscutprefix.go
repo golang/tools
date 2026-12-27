@@ -86,9 +86,26 @@ func stringscutprefix(pass *analysis.Pass) (any, error) {
 				isPrefix := strings.HasSuffix(obj.Name(), "Prefix")
 
 				// Replace the first occurrence of strings.TrimPrefix(s, pre) in the first statement only,
-				// but not later statements in case s or pre are modified by intervening logic (ditto Suffix).
+				// and only when that statement is a simple statement (not a loop, nested block, if, switch,
+				// select, etc.) and the call is not inside a function literal, in case s or pre are modified
+				// by intervening logic (ditto Suffix).
+				switch ifStmt.Body.List[0].(type) {
+				case *ast.AssignStmt, *ast.DeclStmt, *ast.ExprStmt, *ast.ReturnStmt, *ast.SendStmt, *ast.IncDecStmt:
+				default:
+					continue
+				}
 				firstStmt := curIfStmt.Child(ifStmt.Body).Child(ifStmt.Body.List[0])
-				for call1 := range cursorutil.PreorderFor[*ast.CallExpr](firstStmt) {
+				for call1, curCall1 := range cursorutil.PreorderFor[*ast.CallExpr](firstStmt) {
+					inFuncLit := false
+					for c := curCall1.Parent(); c != firstStmt; c = c.Parent() {
+						if _, ok := c.Node().(*ast.FuncLit); ok {
+							inFuncLit = true
+							break
+						}
+					}
+					if inFuncLit {
+						continue
+					}
 					if len(call1.Args) != 2 {
 						continue
 					}
