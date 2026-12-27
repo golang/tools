@@ -524,9 +524,13 @@ func (s *Session) Views() []*View {
 // selectViewDefs constructs the best set of views covering the provided workspace
 // folders and open files.
 //
+// If a folder is invalid, the result includes the definitions of its existing
+// views, if any. If it has none, selectViewDefs fails.
+//
 // This implements the zero-config algorithm of golang/go#57979.
-func selectViewDefs(ctx context.Context, fs file.Source, folders []*Folder, openFiles []protocol.DocumentURI) ([]*viewDefinition, error) {
+func selectViewDefs(ctx context.Context, fs file.Source, folders []*Folder, openFiles []protocol.DocumentURI, views []*View) ([]*viewDefinition, error) {
 	var defs []*viewDefinition
+	invalid := make(set.Set[*Folder]) // folders for which we keep views
 
 	// First, compute a default view for each workspace folder.
 	// TODO(golang/go#57979): technically, this is path dependent, since
@@ -535,7 +539,19 @@ func selectViewDefs(ctx context.Context, fs file.Source, folders []*Folder, open
 	for _, folder := range folders {
 		def, err := defineView(ctx, fs, folder, nil)
 		if err != nil {
-			return nil, err
+			// e.g. the folder was deleted. Keep its views, if any, so that we can
+			// update the views of other folders.
+			for _, v := range views {
+				if v.folder == folder {
+					defs = append(defs, v.viewDefinition)
+					invalid.Insert(folder)
+				}
+			}
+			if !invalid.Contains(folder) {
+				return nil, err
+			}
+			event.Error(ctx, "keeping views of workspace folder", err)
+			continue
 		}
 		defs = append(defs, def)
 	}
@@ -571,7 +587,7 @@ func selectViewDefs(ctx context.Context, fs file.Source, folders []*Folder, open
 checkFiles:
 	for _, uri := range openFiles {
 		folder := folderForFile(uri)
-		if folder == nil || !folder.Options.ZeroConfig {
+		if folder == nil || !folder.Options.ZeroConfig || invalid.Contains(folder) {
 			continue // only guess views for open files
 		}
 		fh, err := fs.ReadFile(ctx, uri)
@@ -891,7 +907,7 @@ func (s *Session) DidModifyFiles(ctx context.Context, modifications []file.Modif
 		// synchronously to change processing? Can we assume that the env did not
 		// change, and derive go.work using a combination of the configured
 		// GOWORK value and filesystem?
-		defs, err := selectViewDefs(ctx, s, folders, openFiles)
+		defs, err := selectViewDefs(ctx, s, folders, openFiles, s.views)
 		if err != nil {
 			// Catastrophic failure, equivalent to a failure of session
 			// initialization and therefore should almost never happen. One
