@@ -439,7 +439,13 @@ func (b *builder) unop(u *ssa.UnOp) {
 		b.addInFlowAliasEdges(b.nodeFromVal(u), b.nodeFromVal(u.X))
 	case token.ARROW:
 		t := typeparams.CoreType(u.X.Type()).(*types.Chan).Elem()
-		b.addInFlowAliasEdges(b.nodeFromVal(u), channelElem{typ: t})
+		if !u.CommaOk {
+			b.addInFlowAliasEdges(b.nodeFromVal(u), channelElem{typ: t})
+		} else {
+			// u is a <t, bool> tuple register, so the flow is into u[0].
+			i := indexedLocal{val: u, typ: t, index: 0}
+			b.addInFlowAliasEdges(i, channelElem{typ: t})
+		}
 	default:
 		// There is no interesting type flow otherwise.
 	}
