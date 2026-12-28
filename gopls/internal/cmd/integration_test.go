@@ -1825,12 +1825,30 @@ import "example.com/a"
 
 var _ = a.Foo()
 `
-	// missing argument (destination file)
+	// missing argument (destination file) and -pos validation errors
 	{
 		tree := writeTree(t, archive)
 		res := gopls(t, tree, "move_decl", "example.com/a.Foo")
 		res.checkExit(false)
-		res.checkStderr(regexp.QuoteMeta(`move_decl expects at least 2 arguments (move target(s), destination file)`))
+		res.checkStderr(regexp.QuoteMeta(`move_decl expects at least 2 arguments (move target(s), destination file), or 1 argument (destination file) with -pos`))
+	}
+	{
+		tree := writeTree(t, archive)
+		res := gopls(t, tree, "move_decl", "-pos=a/a.go", "a/b.go")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(`-pos without a target symbol requires line:col or #offset coordinates`))
+	}
+	{
+		tree := writeTree(t, archive)
+		res := gopls(t, tree, "move_decl", "-pos=a/a.go:7:6-9", "a/b.go")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(`-pos without a target symbol must be a single point, not a range`))
+	}
+	{
+		tree := writeTree(t, archive)
+		res := gopls(t, tree, "move_decl", "-pkg=example.com/a", "-pos=a/a.go:7:6", "a/b.go")
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(`cannot use -pkg with -pos`))
 	}
 	// resolve target error
 	{
@@ -1838,6 +1856,25 @@ var _ = a.Foo()
 		res := gopls(t, tree, "move_decl", "example.com/b.Foo", "b/b.go")
 		res.checkExit(false)
 		res.checkStderr("package not found: example.com/b")
+	}
+	// same-package move to an existing file, with -pos flag and no target argument
+	{
+		tree := writeTree(t, archive)
+		res := gopls(t, tree, "move_decl", "-pos=a/a.go:7:6", "a/b.go")
+		res.checkExit(true)
+		checkContent(t, filepath.Join(tree, "a/a.go"), `package a
+
+func Foo() int { return helper() }
+
+func helper() int { return 1 }
+
+`)
+		checkContent(t, filepath.Join(tree, "a/b.go"), `package a
+
+func useBar() int { return Bar() }
+
+func Bar() int { return 2 }
+`)
 	}
 	// same-package move to an existing file, with -pkg flag
 	{
