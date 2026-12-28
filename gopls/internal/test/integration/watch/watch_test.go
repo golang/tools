@@ -5,6 +5,7 @@
 package watch
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -258,6 +259,54 @@ func _() {
 			NoDiagnostics(ForFile("a/a.go")),
 		)
 	})
+}
+
+// Replace a directory by a file of the same name that defines a new symbol, in
+// the parent directory's package (golang/go#84152).
+func TestFileReplacingDirectory(t *testing.T) {
+	const files = `
+-- go.mod --
+module mod.com
+
+go 1.21
+-- a/a.go --
+package a
+
+func _() {
+	hello()
+}
+-- a/gen.go/m.go --
+package gen
+
+var _ = missing
+`
+	for _, open := range []bool{false, true} {
+		t.Run(fmt.Sprintf("open=%t", open), func(t *testing.T) {
+			Run(t, files, func(t *testing.T, env *Env) {
+				env.OnceMet(
+					InitialWorkspaceLoad,
+					Diagnostics(env.AtRegexp("a/a.go", "hello")),
+					Diagnostics(env.AtRegexp("a/gen.go/m.go", "missing")),
+				)
+				gen := env.Sandbox.Workdir.AbsPath("a/gen.go")
+				if err := os.RemoveAll(gen); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(gen, []byte("package a; func hello() {}"), 0666); err != nil {
+					t.Fatal(err)
+				}
+				if open {
+					env.OpenFile("a/gen.go") // before any watched-file event
+				} else {
+					env.CheckForFileChanges() // reports both changes at once
+				}
+				env.AfterChange(
+					NoDiagnostics(ForFile("a/a.go")),
+					NoDiagnostics(ForFile("a/gen.go/m.go")),
+				)
+			})
+		})
+	}
 }
 
 // Add a new method to an interface and implement it.

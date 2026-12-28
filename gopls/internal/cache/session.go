@@ -968,7 +968,9 @@ func (s *Session) DidModifyFiles(ctx context.Context, modifications []file.Modif
 
 // ExpandModificationsToDirectories returns the set of changes with the
 // directory changes removed and expanded to include all of the files in
-// the directory.
+// the directory. If a directory has been replaced by a regular file, the
+// change to the file is kept and the files the directory held are reported
+// as deleted on disk.
 func (s *Session) ExpandModificationsToDirectories(ctx context.Context, changes []file.Modification) []file.Modification {
 	var snapshots []*Snapshot
 	s.viewMu.Lock()
@@ -998,12 +1000,22 @@ func (s *Session) ExpandModificationsToDirectories(ctx context.Context, changes 
 		if len(expanded) == 0 {
 			result = append(result, c)
 		} else {
+			action, onDisk := c.Action, c.OnDisk
+			if fi, err := os.Stat(c.URI.Path()); err == nil && fi.Mode().IsRegular() {
+				// The directory was replaced by a regular file since the
+				// snapshots were taken: keep the change to the file, and
+				// report the files the directory held as deleted on disk.
+				// Anything else is still expanded as a directory.
+				result = append(result, c)
+				expanded.Delete(c.URI)
+				action, onDisk = file.Delete, true
+			}
 			for uri := range expanded {
 				result = append(result, file.Modification{
 					URI:        uri,
-					Action:     c.Action,
+					Action:     action,
 					LanguageID: "",
-					OnDisk:     c.OnDisk,
+					OnDisk:     onDisk,
 					// changes to directories cannot include text or versions
 				})
 			}
