@@ -115,6 +115,7 @@ type loadScope interface {
 type (
 	fileLoadScope            protocol.DocumentURI // load packages containing a file (including command-line-arguments)
 	packageLoadScope         string               // load a specific package (the value is its PackageID)
+	dirLoadScope             string               // load the packages in an absolute directory
 	externalPackageLoadScope PackagePath          // load an external (stdlib/dep) package by path, without tests
 	moduleLoadScope          struct {
 		dir        string // dir containing the go.mod file
@@ -126,6 +127,7 @@ type (
 // Implement the loadScope interface.
 func (fileLoadScope) aScope()            {}
 func (packageLoadScope) aScope()         {}
+func (dirLoadScope) aScope()             {}
 func (externalPackageLoadScope) aScope() {}
 func (moduleLoadScope) aScope()          {}
 func (viewLoadScope) aScope()            {}

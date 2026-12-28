@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/settings"
 )
@@ -171,6 +172,29 @@ func TestIgnoreFilter(t *testing.T) {
 		f := newIgnoreFilter(test.dirs)
 		if got := f.ignored(test.path); got != test.want {
 			t.Errorf("newIgnoreFilter(%q).ignore(%q) = %t, want %t", test.dirs, test.path, got, test.want)
+		}
+	}
+}
+
+// TestIgnoredByDirective checks the ignore directives of a go.mod file
+// against what go list ./... omits (golang/go#83278).
+func TestIgnoredByDirective(t *testing.T) {
+	tests := []struct {
+		ignore, dir string
+		want        bool
+	}{
+		{"gen", "x/gen/p", true},    // at any depth, and below
+		{"gen", "generator", false}, // whole elements only
+		{"./gen", "gen", true},      // at the module root only
+		{"./gen", "x/gen/p", false},
+		{"./a/", "a/b", true},
+		{"a/b", "a/b/p", true},
+		{".", "p", true}, // the module root
+	}
+	for _, test := range tests {
+		ignores := []*modfile.Ignore{{Path: "unrelated"}, {Path: test.ignore}}
+		if got := ignoredByDirective(ignores, filepath.FromSlash(test.dir)); got != test.want {
+			t.Errorf("ignoredByDirective(%q, %q) = %t, want %t", test.ignore, test.dir, got, test.want)
 		}
 	}
 }
