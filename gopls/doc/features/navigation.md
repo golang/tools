@@ -337,4 +337,4 @@ Caveats:
 Client support:
 - **VS Code**: `Show Type Hierarchy` menu item opens [Type hierarchy view](https://code.visualstudio.com/docs/java/java-editing#_type-hierarchy) (note: docs refer to Java but the idea is the same for Go).
 - **Emacs + eglot**: Support added in March 2025. Use `M-x eglot-show-call-hierarchy`.
-- **CLI**: not yet supported.
+- **CLI**: `gopls super-types [super-types-flags] [<target>]` and `gopls sub-types [sub-types-flags] [<target>]`

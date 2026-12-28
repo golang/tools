@@ -2277,6 +2277,179 @@ func Caller2() {
 	}
 }
 
+// TestTypeHierarchy tests the 'super-types' and 'sub-types' subcommands (typehierarchy.go).
+func TestTypeHierarchy(t *testing.T) {
+	t.Parallel()
+
+	tree := writeTree(t, `
+-- go.mod --
+module example.com
+go 1.18
+
+-- a/a.go --
+package a
+
+type I interface {
+	M()
+}
+
+type J interface {
+	I
+	N()
+}
+
+type T int
+
+func (T) M() {}
+
+func (T) Error() string { return "" }
+
+type Empty struct{}
+
+-- b/b.go --
+package b
+
+type U int
+
+func (U) M() {}
+`)
+
+	// Argument, flag, and non-type validation errors.
+	for _, tc := range []struct {
+		args    []string
+		wantErr string
+	}{
+		{[]string{"sub-types"}, `sub-types expects 1 argument (target), or 0 arguments with -pos`},
+		{[]string{"super-types"}, `super-types expects 1 argument (target), or 0 arguments with -pos`},
+		{[]string{"sub-types", "example.com/a.I", "extra"}, `sub-types expects 1 argument (target), or 0 arguments with -pos`},
+		{[]string{"super-types", "-pos=a/a.go:3:6", "I", "extra"}, `super-types with -pos expects 0 or 1 argument (target)`},
+		{[]string{"sub-types", "-pos=a/a.go"}, `-pos without a target symbol requires line:col or #offset coordinates`},
+		{[]string{"sub-types", "-pos=a/a.go:3:6-7"}, `-pos without a target symbol must be a single point, not a range`},
+		{[]string{"sub-types", "-pkg=example.com/a", "-pos=a/a.go:3:6", "I"}, `cannot use -pkg with -pos`},
+		{[]string{"sub-types", "-context=-1", "example.com/a.I"}, `-context must not be negative`},
+		{[]string{"super-types", "-limit=-1", "example.com/a.T"}, `-limit must not be negative`},
+		{[]string{"sub-types", "example.com/a.I.M"}, `not a type name`},
+	} {
+		res := gopls(t, tree, tc.args...)
+		res.checkExit(false)
+		res.checkStderr(regexp.QuoteMeta(tc.wantErr))
+	}
+
+	// Subtypes via -pos across packages (both interface and concrete kinds).
+	{
+		res := gopls(t, tree, "sub-types", "-pos=a/a.go:3:6")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain(
+			`a\.go:7:6-7 implemented-by example\.com/a\.J \(interface\)`,
+			`a\.go:12:6-7 implemented-by example\.com/a\.T \(concrete\)`,
+			`b\.go:3:6-7 implemented-by example\.com/b\.U \(concrete\)`,
+		)
+	}
+	// Subtypes with -context and -limit (plain text and -json).
+	{
+		res := gopls(t, tree, "sub-types", "-context=1", "-limit=1", "example.com/a.I")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain(
+			`a\.go:7:6-7 implemented-by example\.com/a\.J \(interface\)`,
+			regexp.QuoteMeta("\t7: type J interface {"),
+			``,
+			regexp.QuoteMeta("(showing 1 of 3 subtypes)"),
+		)
+	}
+	{
+		res := gopls(t, tree, "sub-types", "-json", "-context=1", "-limit=1", "example.com/a.I")
+		res.checkExit(true)
+		var got cmd.TypeHierarchyJSON
+		if res.toJSON(&got) {
+			if len(got.Types) != 1 || got.Total != 3 {
+				t.Fatalf("got %d types, total %d; want 1, 3: %+v", len(got.Types), got.Total, got)
+			}
+			item := got.Types[0]
+			if !strings.HasSuffix(filepath.ToSlash(fmt.Sprint(item.Location)), "a.go:7:6-7") ||
+				item.Name != "example.com/a.J" || item.Kind != "interface" ||
+				item.Relation != "implemented-by" || item.Context != "type J interface {" {
+				t.Errorf("unexpected Types[0]: %+v", item)
+			}
+		}
+	}
+
+	// Supertypes of an interface with -pkg and via -pos.
+	{
+		res := gopls(t, tree, "super-types", "-pkg=example.com/a", "J")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain(
+			`a\.go:3:6-7 implements example\.com/a\.I \(interface\)`,
+		)
+	}
+	{
+		res := gopls(t, tree, "super-types", "-pos=a/a.go:7:6")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain(
+			`a\.go:3:6-7 implements example\.com/a\.I \(interface\)`,
+		)
+	}
+	// Supertypes of a concrete type in -json (includes builtin error, omits context).
+	{
+		res := gopls(t, tree, "super-types", "-json", "example.com/a.T")
+		res.checkExit(true)
+		if strings.Contains(res.stdout, `"context"`) {
+			t.Errorf("unexpected context field in JSON output: %s", res.stdout)
+		}
+		var got cmd.TypeHierarchyJSON
+		if res.toJSON(&got) {
+			var foundI, foundErr bool
+			for _, item := range got.Types {
+				if item.Relation != "implements" || item.Kind != "interface" {
+					t.Errorf("unexpected relation/kind: %+v", item)
+				}
+				switch item.Name {
+				case "example.com/a.I":
+					foundI = strings.HasSuffix(filepath.ToSlash(fmt.Sprint(item.Location)), "a.go:3:6-7")
+				case "error":
+					foundErr = strings.Contains(filepath.ToSlash(fmt.Sprint(item.Location)), "builtin.go:")
+				}
+			}
+			if !foundI || !foundErr {
+				t.Errorf("want example.com/a.I and builtin error in %+v", got.Types)
+			}
+		}
+	}
+	// Supertypes with -limit prints truncation summary.
+	{
+		res := gopls(t, tree, "super-types", "-limit=1", "example.com/a.T")
+		res.checkExit(true)
+		res.checkStdout(`\(showing 1 of \d+ supertypes\)`)
+	}
+
+	// Empty results (plain text and non-nil empty JSON array for both subcommands).
+	{
+		res := gopls(t, tree, "sub-types", "example.com/a.T")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain("no subtypes found")
+	}
+	{
+		res := gopls(t, tree, "super-types", "example.com/a.Empty")
+		res.checkExit(true)
+		res.checkStdoutExactLinesContain("no supertypes found")
+	}
+	{
+		res := gopls(t, tree, "sub-types", "-json", "example.com/a.T")
+		res.checkExit(true)
+		var got cmd.TypeHierarchyJSON
+		if res.toJSON(&got) && (got.Types == nil || len(got.Types) != 0 || got.Total != 0) {
+			t.Errorf("got %+v, want empty non-nil slice and total 0", got)
+		}
+	}
+	{
+		res := gopls(t, tree, "super-types", "-json", "example.com/a.Empty")
+		res.checkExit(true)
+		var got cmd.TypeHierarchyJSON
+		if res.toJSON(&got) && (got.Types == nil || len(got.Types) != 0 || got.Total != 0) {
+			t.Errorf("got %+v, want empty non-nil slice and total 0", got)
+		}
+	}
+}
+
 // TestWorkspaceSymbol tests the 'workspace_symbol' subcommand (workspace_symbol.go).
 func TestWorkspaceSymbol(t *testing.T) {
 	t.Parallel()

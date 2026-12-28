@@ -364,8 +364,9 @@ func (app *application) featureCommands() []command {
 		&semanticToken{app: app},
 		&signature{app: app},
 		&stats{app: app},
+		&subTypes{TypeHierarchyFlags: TypeHierarchyFlags{app: app}},
+		&superTypes{TypeHierarchyFlags: TypeHierarchyFlags{app: app}},
 		&symbols{app: app},
-
 		&workspaceSymbol{app: app},
 	}
 }
