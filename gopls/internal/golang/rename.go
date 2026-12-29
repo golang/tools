@@ -399,7 +399,8 @@ func checkRenamable(obj types.Object, node ast.Node) error {
 // editsToDocChanges converts a map of uris to arrays of text edits to a list of document changes.
 func editsToDocChanges(ctx context.Context, snapshot *cache.Snapshot, edits map[protocol.DocumentURI][]protocol.TextEdit) ([]protocol.DocumentChange, error) {
 	var changes []protocol.DocumentChange
-	for uri, e := range edits {
+	for _, uri := range slices.Sorted(maps.Keys(edits)) {
+		e := edits[uri]
 		fh, err := snapshot.ReadFile(ctx, uri)
 		if err != nil {
 			return nil, err
