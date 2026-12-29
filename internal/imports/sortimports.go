@@ -230,8 +230,8 @@ func sortSpecs(localPrefix string, tokFile *token.File, f *ast.File, d *ast.GenD
 		slices.Sort(removedLines)
 		removedLines = slices.Compact(removedLines)
 		// Merge in descending order so earlier line numbers stay valid.
-		for i := len(removedLines) - 1; i >= 0; i-- {
-			if l := removedLines[i]; l > 0 && l < tokFile.LineCount() && !occupied[l] {
+		for _, l := range slices.Backward(removedLines) {
+			if l > 0 && l < tokFile.LineCount() && !occupied[l] {
 				tokFile.MergeLine(l) // has side effects!
 			}
 		}
