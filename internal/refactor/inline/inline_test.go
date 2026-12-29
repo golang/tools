@@ -828,6 +828,7 @@ func TestSubstitution(t *testing.T) {
 		{
 			// This case is only effective while the b in f(b, a) and
 			// the b in g(a, b) are at the same offset in their files.
+			// See golang/go#84359.
 			"Argument has same position as a parameter reference.",
 			`func f(a, b int) int { return g(a, b) }; func g(a, b int) int { return a - b }`,
 			`func test(a, b int) int { return f(b, a) }`,

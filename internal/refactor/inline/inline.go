@@ -599,44 +599,47 @@ func (st *state) inlineCall() (*inlineCallResult, error) {
 		return nil, err // "can't happen"
 	}
 
-	// Index the callee's identifiers by position before any replacement.
-	// Caller syntax spliced into the tree retains positions from another
-	// FileSet, so later searches by position would be ambiguous.
-	type calleeID struct {
-		id     *ast.Ident
-		parent ast.Node
-	}
-	calleeIDs := make(map[token.Pos]calleeID)
-	ast.PreorderStack(calleeDecl, nil, func(n ast.Node, stack []ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok {
-			calleeIDs[id.Pos()] = calleeID{id, last(stack)}
-		}
-		return true
-	})
-
 	// replaceCalleeID replaces an identifier in the callee. See [replacer] for
 	// more detailed semantics.
-	replaceCalleeID := func(offset int, repl ast.Expr, unpackVariadic bool) {
-		ref, ok := calleeIDs[calleeDecl.Pos()+token.Pos(offset)]
-		if !ok {
-			panic(fmt.Sprintf("callee identifier at offset %d not found in %s",
-				offset, debugFormatNode(calleeFset, calleeDecl)))
+	var replaceCalleeID replacer
+	{
+		// Index the callee's identifiers by position before any replacement.
+		// Caller syntax spliced into the tree retains positions from another
+		// FileSet, so later searches by position would be ambiguous.
+		type calleeID struct {
+			id     *ast.Ident
+			parent ast.Node
 		}
-		id, parent := ref.id, ref.parent
-		logf("- replace id %q @ #%d to %q", id.Name, offset, debugFormatNode(calleeFset, repl))
-		// Replace f([]T{a, b, c}...) with f(a, b, c).
-		if lit, ok := repl.(*ast.CompositeLit); ok && unpackVariadic {
-			if call, ok := parent.(*ast.CallExpr); ok &&
-				call.Ellipsis.IsValid() &&
-				id == last(call.Args) {
-
-				call.Args = append(call.Args[:len(call.Args)-1], lit.Elts...)
-				call.Ellipsis = token.NoPos
-				return
+		calleeIDs := make(map[token.Pos]calleeID)
+		ast.PreorderStack(calleeDecl, nil, func(n ast.Node, stack []ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				calleeIDs[id.Pos()] = calleeID{id, last(stack)}
 			}
+			return true
+		})
+
+		replaceCalleeID = func(offset int, repl ast.Expr, unpackVariadic bool) {
+			ref, ok := calleeIDs[calleeDecl.Pos()+token.Pos(offset)]
+			if !ok {
+				panic(fmt.Sprintf("callee identifier at offset %d not found in %s",
+					offset, debugFormatNode(calleeFset, calleeDecl)))
+			}
+			id, parent := ref.id, ref.parent
+			logf("- replace id %q @ #%d to %q", id.Name, offset, debugFormatNode(calleeFset, repl))
+			// Replace f([]T{a, b, c}...) with f(a, b, c).
+			if lit, ok := repl.(*ast.CompositeLit); ok && unpackVariadic {
+				if call, ok := parent.(*ast.CallExpr); ok &&
+					call.Ellipsis.IsValid() &&
+					id == last(call.Args) {
+
+					call.Args = append(call.Args[:len(call.Args)-1], lit.Elts...)
+					call.Ellipsis = token.NoPos
+					return
+				}
+			}
+			repl = internalastutil.MaybeParenthesize(parent, id, repl)
+			replaceNode(calleeDecl, id, repl)
 		}
-		repl = internalastutil.MaybeParenthesize(parent, id, repl)
-		replaceNode(calleeDecl, id, repl)
 	}
 
 	// Generate replacements for each free identifier.
