@@ -444,7 +444,11 @@ func (h *handler) selectProject(ctx context.Context, dir string) (protocol.Docum
 // of the file's narrowest package.
 //
 // This helps avoid stale packages, but is not a substitute for real file
-// watching, as it misses things like files being added to a package.
+// watching, as it misses things like files being added to a package. In
+// headless mode, [Headless.refresh] finds those at the start of each tool call.
+//
+// In headless mode, fileOf also loads the module or workspace containing the
+// file, and any new packages, if they aren't loaded yet.
 func (h *handler) fileOf(ctx context.Context, filePath string) (file.Handle, *cache.Snapshot, func(), error) {
 	uri := protocol.URIFromPath(filePath)
 	project, err := h.selectProject(ctx, uri.DirPath())
