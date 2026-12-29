@@ -37,7 +37,8 @@ type Scanner struct {
 //
 // The keys of dirs are absolute paths. The values indicate whether to include
 // subdirectories, except those that are unlikely to contain relevant Go files
-// (see [skipDir]).
+// (see [skipDir]). A key may also be the path of a file that need not exist, to
+// scan only that file.
 func (s *Scanner) Add(dirs map[string]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -88,6 +89,10 @@ func readState(dirs map[string]bool) fileState {
 	visited := make(map[string]bool) // directories whose subtree was visited
 	for dir, recursive := range dirs {
 		dir = filepath.Clean(dir)
+		if info, err := os.Stat(dir); err == nil && info.Mode().IsRegular() {
+			files[dir] = fileInfo{ModTime: info.ModTime().UnixNano(), Size: info.Size()}
+			continue
+		}
 		// The trailing separator causes WalkDir to follow dir if it is a symlink.
 		root := strings.TrimSuffix(dir, string(filepath.Separator)) + string(filepath.Separator)
 

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"golang.org/x/tools/gopls/internal/filewatcher"
@@ -91,6 +92,31 @@ func TestScanner(t *testing.T) {
 
 	// Files that leave the scope of the scan are not reported as deleted.
 	check(false, nil)
+}
+
+func TestScannerFile(t *testing.T) {
+	dir := t.TempDir()
+	work := filepath.Join(dir, "go.work")
+	var s filewatcher.Scanner
+	check := func(want ...protocol.FileEvent) {
+		t.Helper()
+		if got := s.Scan(map[string]bool{work: false}); !slices.Equal(got, want) {
+			t.Errorf("Scan = %v, want %v", got, want)
+		}
+	}
+	check() // doesn't exist
+	for _, name := range []string{work, filepath.Join(dir, "a.go")} {
+		if err := os.WriteFile(name, nil, 0666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uri := protocol.URIFromPath(work)
+	check(protocol.FileEvent{URI: uri, Type: protocol.Created})
+	check()
+	if err := os.Remove(work); err != nil {
+		t.Fatal(err)
+	}
+	check(protocol.FileEvent{URI: uri, Type: protocol.Deleted})
 }
 
 func TestScannerSymlink(t *testing.T) {

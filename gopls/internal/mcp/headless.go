@@ -47,11 +47,11 @@ type Headless struct {
 // are missed while the session loads.
 func NewHeadless(dir string) *Headless {
 	h := &Headless{written: make(map[*cache.View][]protocol.DocumentURI)}
-	switch mod, work := findModFiles(dir, os.Getenv("GOWORK") == ""); {
+	switch mod, work := findModFiles(dir, findsGoWork(os.Getenv("GOWORK"))); {
 	case work != "":
 		h.scanner.Add(workspaceDirs(work))
 	case mod != "":
-		h.scanner.Add(map[string]bool{filepath.Dir(mod): true})
+		h.scanner.Add(moduleDirs(mod))
 	default:
 		h.scanner.Add(map[string]bool{dir: false})
 	}
@@ -94,7 +94,20 @@ func (h *Headless) refresh(ctx context.Context, session *cache.Session) error {
 		}
 	}
 
-	// Record them for loadNewPackages.
+	// A new go.work file may cause the views of several folders to become views
+	// of the same workspace. Keep the first. (An explicit GOWORK applies to all
+	// folders, even if they are not in the workspace.)
+	works := make(map[protocol.DocumentURI]bool)
+	for _, v := range session.Views() {
+		if v.Type() == cache.GoWorkView && findsGoWork(v.Folder().Env.ExplicitGOWORK) {
+			if works[v.GoWork()] {
+				session.RemoveView(ctx, v.Folder().Dir)
+			}
+			works[v.GoWork()] = true
+		}
+	}
+
+	// Record the Go files for loadNewPackages.
 	views := session.Views()
 	h.writtenMu.Lock()
 	defer h.writtenMu.Unlock()
@@ -159,15 +172,26 @@ func (h *Headless) modify(ctx context.Context, session *cache.Session, mods []fi
 	return err
 }
 
-// viewDirs returns the directories to scan for changes that affect the views,
-// in the form expected by [filewatcher.Scanner].
+// viewDirs returns the directories (and go.work files) to scan for changes that
+// affect the views, in the form expected by [filewatcher.Scanner].
 func viewDirs(views []*cache.View) map[string]bool {
 	dirs := make(map[string]bool)
 	for _, v := range views {
 		switch v.Type() {
 		case cache.GoModView, cache.GoWorkView:
 			for _, mod := range v.ModFiles() {
-				dirs[mod.DirPath()] = true
+				maps.Copy(dirs, moduleDirs(mod.Path()))
+			}
+			if findsGoWork(v.Folder().Env.ExplicitGOWORK) {
+				// A new go.work file in a parent directory would change the view.
+				for d := v.Folder().Dir.Path(); ; d = filepath.Dir(d) {
+					if work := filepath.Join(d, "go.work"); !dirs[work] {
+						dirs[work] = false
+					}
+					if d == filepath.Dir(d) {
+						break
+					}
+				}
 			}
 			if work := v.GoWork(); work != "" {
 				// Include modules that don't exist yet.
@@ -205,7 +229,7 @@ func (h *Headless) addProject(ctx context.Context, session *cache.Session, serve
 	if len(views) > 0 { // false if the initial directory failed to load
 		env = views[0].Folder().Env
 	}
-	mod, work := findModFiles(dir, env.ExplicitGOWORK == "")
+	mod, work := findModFiles(dir, findsGoWork(env.ExplicitGOWORK))
 	if mod == "" && work == "" {
 		return "", nil
 	}
@@ -241,6 +265,18 @@ func (h *Headless) addProject(ctx context.Context, session *cache.Session, serve
 		return uri, err
 	}
 
+	// The files may belong to a view by another name, for example because of a
+	// symbolic link.
+	for _, name := range []string{mod, work} {
+		for _, v := range views {
+			for _, uri := range append(v.ModFiles(), v.GoWork()) {
+				if name != "" && uri != "" && sameFile(name, uri.Path()) {
+					return uri, nil
+				}
+			}
+		}
+	}
+
 	// Dependencies belong to the views that import them.
 	for _, lib := range []string{env.GOMODCACHE, env.GOROOT} {
 		if lib != "" && protocol.URIFromPath(lib).Encloses(protocol.URIFromPath(dir)) {
@@ -248,26 +284,18 @@ func (h *Headless) addProject(ctx context.Context, session *cache.Session, serve
 		}
 	}
 
-	root := filepath.Dir(mod)
-	dirs := map[string]bool{root: true}
+	root, dirs := filepath.Dir(mod), moduleDirs(mod)
 	if work != "" {
 		root = filepath.Dir(work)
 		dirs = workspaceDirs(work)
 	}
 	// The session has at most one folder per directory, however it is spelled.
-	if info, err := os.Stat(root); err == nil {
-		for _, v := range views {
-			if info2, err := os.Stat(v.Folder().Dir.Path()); err == nil && os.SameFile(info, info2) {
-				if v.Type() == cache.GoWorkView {
-					return v.GoWork(), nil
-				}
-				for _, mod := range v.ModFiles() {
-					if mod.Dir() == v.Root() {
-						return mod, nil
-					}
-				}
-				return "", nil
+	for _, v := range views {
+		if sameFile(root, v.Folder().Dir.Path()) {
+			if v.Type() == cache.GoWorkView {
+				return v.GoWork(), nil
 			}
+			return "", nil
 		}
 	}
 
@@ -292,6 +320,22 @@ func (h *Headless) addProject(ctx context.Context, session *cache.Session, serve
 		err = fmt.Errorf("failed to load %s", root)
 	}
 	return uri, err
+}
+
+// sameFile reports whether x and y exist and are the same file or directory.
+func sameFile(x, y string) bool {
+	xinfo, err := os.Stat(x)
+	if err != nil {
+		return false
+	}
+	yinfo, err := os.Stat(y)
+	return err == nil && os.SameFile(xinfo, yinfo)
+}
+
+// findsGoWork reports whether the go command looks for a go.work file in parent
+// directories, given the value of the GOWORK environment variable.
+func findsGoWork(gowork string) bool {
+	return gowork == "" || gowork == "auto"
 }
 
 // findModFiles returns the go.mod and (if useWork is set) go.work files that
@@ -319,6 +363,37 @@ func findModFiles(dir string, useWork bool) (mod, work string) {
 	return mod, work
 }
 
+// moduleDirs returns the directories to scan for changes that affect the main
+// module defined by the go.mod file: see [viewDirs].
+func moduleDirs(mod string) map[string]bool {
+	root := filepath.Dir(mod)
+	dirs := map[string]bool{root: true}
+	if data, err := os.ReadFile(mod); err == nil {
+		if f, err := modfile.Parse(mod, data, nil); err == nil {
+			addReplaced(dirs, root, f.Replace)
+		}
+	}
+	return dirs
+}
+
+// addReplaced adds to dirs the replacement directories in a file in root.
+func addReplaced(dirs map[string]bool, root string, replace []*modfile.Replace) {
+	for _, r := range replace {
+		if r.New.Version == "" { // a directory
+			dirs[absPath(root, r.New.Path)] = true
+		}
+	}
+}
+
+// absPath returns the absolute form of a path in a go.mod or go.work file in root.
+func absPath(root, path string) string {
+	path = filepath.FromSlash(path)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+	return filepath.Clean(path)
+}
+
 // workspaceDirs returns the directories to scan for changes that affect the
 // workspace defined by the go.work file: see [viewDirs].
 func workspaceDirs(work string) map[string]bool {
@@ -333,11 +408,8 @@ func workspaceDirs(work string) map[string]bool {
 		return dirs // the view has no modules either
 	}
 	for _, use := range f.Use {
-		dir := filepath.FromSlash(use.Path)
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(root, dir)
-		}
-		dirs[filepath.Clean(dir)] = true
+		maps.Copy(dirs, moduleDirs(filepath.Join(absPath(root, use.Path), "go.mod")))
 	}
+	addReplaced(dirs, root, f.Replace)
 	return dirs
 }

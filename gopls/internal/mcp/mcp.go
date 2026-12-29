@@ -416,10 +416,27 @@ func (h *handler) selectProject(ctx context.Context, dir string) (protocol.Docum
 		return "", nil
 	}
 	uri, err := h.headless.addProject(ctx, h.session, h.lspServer, dir)
-	if err == nil && uri != "" {
-		h.recent.Store(&uri)
+	if err != nil {
+		return "", err
 	}
-	return uri, err
+	if uri != "" {
+		h.recent.Store(&uri)
+	} else if views := h.session.Views(); len(views) > 0 && views[0].Type() == cache.AdHocView && sameFile(dir, views[0].Root().Path()) {
+		// The default view is not in a module. If it has Go code, return to it.
+		snapshot, release, err := views[0].Snapshot()
+		if err != nil {
+			return "", nil // view is shut down
+		}
+		defer release()
+		pkgs, err := snapshot.WorkspaceMetadata(ctx)
+		if err != nil {
+			return "", err
+		}
+		if len(pkgs) > 0 {
+			h.recent.Store(nil)
+		}
+	}
+	return uri, nil
 }
 
 // fileOf is like [cache.Session.FileOf], but does a sanity check for file

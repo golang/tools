@@ -60,6 +60,11 @@ func (h *handler) workspaceHandler(ctx context.Context, req *mcp.CallToolRequest
 		}
 		if len(matched) > 0 {
 			views = matched
+		} else if h.headless != nil {
+			// Don't describe other projects, unless dir is in a dependency of one.
+			if mod, work := findModFiles(targetURI.Path(), true); mod == "" && work == "" {
+				views = nil
+			}
 		}
 	}
 	for _, v := range views {

@@ -241,6 +241,165 @@ package b
 	call("go_workspace", map[string]any{"dir": work}, "(module example.com/b)")
 }
 
+func TestMCPCommandNewGoWork(t *testing.T) {
+	// Test that a go.work file created above loaded modules is noticed.
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	const files = `
+-- repo/a/go.mod --
+module example.com/a
+go 1.18
+-- repo/a/a.go --
+package a
+-- repo/b/go.mod --
+module example.com/b
+go 1.18
+-- repo/b/b.go --
+package b
+
+const X = 1
+`
+	for _, start := range []string{".", "repo/a"} {
+		t.Run(start, func(t *testing.T) {
+			tree := writeTree(t, files)
+			call := startMCP(t, filepath.Join(tree, start))
+			a, b := filepath.Join(tree, "repo", "a", "a.go"), filepath.Join(tree, "repo", "b", "b.go")
+			call("go_diagnostics", map[string]any{"files": []string{a, b}}, "No diagnostics")
+
+			work := filepath.Join(tree, "repo", "go.work")
+			writeFile(t, work, "go 1.18\n\nuse (\n\t./a\n\t./b\n)\n")
+			writeFile(t, a, "package a\n\nimport \"example.com/b\"\n\nvar _ = b.X\n")
+			call("go_diagnostics", map[string]any{"files": []string{a}}, "No diagnostics")
+			got := call("go_workspace", map[string]any{"dir": filepath.Dir(work)}, "(module example.com/b)")
+			if n := strings.Count(got, "is in the go workspace defined by"); n != 1 {
+				t.Errorf("go_workspace described %d workspaces, want 1:\n%s", n, got)
+			}
+
+			if err := os.Remove(work); err != nil {
+				t.Fatal(err)
+			}
+			call("go_diagnostics", map[string]any{"files": []string{a}}, "could not import example.com/b")
+			call("go_file_context", map[string]any{"file": b}, `"example.com/b"`)
+		})
+	}
+}
+
+func TestMCPCommandReplace(t *testing.T) {
+	// Test that changes to a replacement module outside the main modules are
+	// noticed, whether go.mod or go.work replaces it.
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	const files = `
+-- mod/go.mod --
+module example.com/mod
+go 1.18
+require example.com/lib v0.0.0
+replace example.com/lib => ../lib
+-- mod/a.go --
+package mod
+
+import "example.com/lib"
+
+var _ = lib.X
+-- work/go.work --
+go 1.18
+use ./m
+replace example.com/lib => ../lib
+-- work/m/go.mod --
+module example.com/m
+go 1.18
+require example.com/lib v0.0.0
+-- work/m/m.go --
+package m
+
+import "example.com/lib"
+
+var _ = lib.X
+-- lib/go.mod --
+module example.com/lib
+go 1.18
+-- lib/lib.go --
+package lib
+
+const X = 1
+`
+	for _, start := range []string{"mod", "work"} {
+		t.Run(start, func(t *testing.T) {
+			tree := writeTree(t, files)
+			call := startMCP(t, filepath.Join(tree, start))
+			call("go_diagnostics", nil, "No diagnostics")
+			writeFile(t, filepath.Join(tree, "lib", "lib.go"), "package lib\n")
+			call("go_diagnostics", nil, "undefined: lib.X")
+			writeFile(t, filepath.Join(tree, "lib", "new.go"), "package lib\n\nconst X = 1\n")
+			call("go_diagnostics", nil, "No diagnostics")
+		})
+	}
+}
+
+func TestMCPCommandSymlink(t *testing.T) {
+	// Test that a module that is in a workspace, but not below the directory of
+	// its go.work file, is recognized by another name.
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	tree := writeTree(t, `
+-- work/go.work --
+go 1.18
+
+use (
+	./a
+	../b
+)
+-- work/a/go.mod --
+module example.com/a
+go 1.18
+-- work/a/a.go --
+package a
+-- b/go.mod --
+module example.com/b
+go 1.18
+-- b/b.go --
+package b
+
+import _ "example.com/a"
+`)
+	link := filepath.Join(tree, "link")
+	if err := os.Symlink(filepath.Join(tree, "b"), link); err != nil {
+		t.Skip(err)
+	}
+	call := startMCP(t, filepath.Join(tree, "work"))
+	call("go_diagnostics", map[string]any{"files": []string{filepath.Join(link, "b.go")}}, "No diagnostics")
+}
+
+func TestMCPCommandNotInModule(t *testing.T) {
+	// Test calls that name a directory that is not in a module.
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	tree := writeTree(t, `
+-- adhoc/x.go --
+package x
+
+var _ = undefinedInAdHoc
+-- plain/README --
+-- a/go.mod --
+module example.com/a
+go 1.18
+-- a/a.go --
+package a
+
+var _ = undefinedInModule
+`)
+	adhoc := filepath.Join(tree, "adhoc")
+	call := startMCP(t, adhoc)
+	call("go_diagnostics", nil, "undefinedInAdHoc")
+	call("go_workspace", map[string]any{"dir": filepath.Join(tree, "a")}, "(module example.com/a)")
+	call("go_diagnostics", nil, "undefinedInModule")
+
+	// A directory without Go code isn't described as another project,
+	// and doesn't affect the default.
+	call("go_workspace", map[string]any{"dir": filepath.Join(tree, "plain")}, "not a Go workspace")
+	call("go_diagnostics", nil, "undefinedInModule")
+
+	// The initial directory becomes the default again.
+	call("go_workspace", map[string]any{"dir": adhoc}, "ad-hoc Go package")
+	call("go_diagnostics", nil, "undefinedInAdHoc")
+}
+
 func TestMCPCommandFileOrder(t *testing.T) {
 	// Test that go_diagnostics loads the projects of all files before it chooses
 	// a view for each: here, b is in a workspace that is found only through a.
@@ -419,10 +578,10 @@ go 1.18
 
 // startMCP starts a headless MCP server over stdio in dir. It returns a
 // function that calls a tool and checks that its result contains want.
-func startMCP(t *testing.T, dir string) func(tool string, args map[string]any, want string) {
+func startMCP(t *testing.T, dir string) func(tool string, args map[string]any, want string) string {
 	t.Helper()
 	session := connectMCP(t, dir)
-	return func(tool string, args map[string]any, want string) {
+	return func(tool string, args map[string]any, want string) string {
 		t.Helper()
 		if args == nil {
 			args = map[string]any{}
@@ -431,9 +590,11 @@ func startMCP(t *testing.T, dir string) func(tool string, args map[string]any, w
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := resultText(t, res); !strings.Contains(got, want) {
+		got := resultText(t, res)
+		if !strings.Contains(got, want) {
 			t.Errorf("CallTool(%s, %v) = %v, want containing %q", tool, args, got, want)
 		}
+		return got
 	}
 }
 
