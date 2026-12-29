@@ -1447,7 +1447,8 @@ func (s *Snapshot) awaitLoaded(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// AwaitInitialized waits until the snapshot's view is initialized.
+// AwaitInitialized waits until the snapshot is initialized, initializing it if
+// necessary, or until ctx is cancelled.
 func (s *Snapshot) AwaitInitialized(ctx context.Context) {
 	select {
 	case <-ctx.Done():

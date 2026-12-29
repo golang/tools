@@ -135,8 +135,9 @@ type View struct {
 	snapshot   *Snapshot // latest snapshot; nil after shutdown has been called
 
 	// initialWorkspaceLoad is closed when the first workspace initialization has
-	// completed. If we failed to load, we only retry if the go.mod file changes,
-	// to avoid too many go/packages calls.
+	// completed, or was cancelled because the view was shut down. If we failed to
+	// load, we only retry if the go.mod file changes, to avoid too many
+	// go/packages calls.
 	initialWorkspaceLoad chan struct{}
 
 	// initializationSema is used limit concurrent initialization of snapshots in
