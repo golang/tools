@@ -29,6 +29,115 @@ type targetSpec struct {
 	query string
 }
 
+// String returns the query string (omitting pkg/pos scoping), or the formatted
+// position when query is empty.
+func (s targetSpec) String() string {
+	if s.query != "" {
+		return s.query
+	}
+	return fmt.Sprint(s.pos)
+}
+
+// parseTargetArgs validates a single optional leading <target> argument
+// (optional when -pos is set) followed by len(extra) trailing positional
+// arguments, and returns the parsed targetSpec and trailing args.
+//
+// extra names the trailing arguments for usage error messages, e.g.
+//
+//	spec, _, err := r.parseTargetArgs(r.Name(), args)              // references
+//	spec, rest, err := r.parseTargetArgs(r.Name(), args, "new name") // rename
+func (f TargetQueryFlags) parseTargetArgs(cmdName string, args []string, extra ...string) (targetSpec, []string, error) {
+	specs, rest, err := f.parseTargets(cmdName, args, false, extra)
+	if err != nil {
+		return targetSpec{}, nil, err
+	}
+	return specs[0], rest, nil
+}
+
+// parseMultiTargetArgs validates one or more leading <target> arguments (zero
+// or more when -pos is set) followed by len(extra) trailing positional
+// arguments, and returns the parsed targetSpecs and trailing args.
+//
+// extra names the trailing arguments for usage error messages, e.g.
+//
+//	specs, rest, err := m.parseMultiTargetArgs(m.Name(), args, "destination file")
+func (f TargetQueryFlags) parseMultiTargetArgs(cmdName string, args []string, extra ...string) ([]targetSpec, []string, error) {
+	return f.parseTargets(cmdName, args, true, extra)
+}
+
+func (f TargetQueryFlags) parseTargets(cmdName string, args []string, multi bool, extra []string) ([]targetSpec, []string, error) {
+	n := len(extra)
+	tooFew := len(args) < n || (len(args) == n && !f.Pos.IsValid())
+	tooMany := !multi && len(args) > n+1
+	if tooFew || tooMany {
+		return nil, nil, targetArgCountError(cmdName, f.Pos.IsValid(), multi, extra)
+	}
+
+	targetArgs, rest := args[:len(args)-n], args[len(args)-n:]
+	if len(targetArgs) == 0 {
+		// f.Pos.IsValid() is guaranteed here by the tooFew check above.
+		targetArgs = []string{""}
+	}
+	if len(targetArgs) > 1 && f.Pos.IsPoint() {
+		if f.Pkg != "" {
+			return nil, nil, commandLineErrorf("cannot use -pkg with -pos")
+		}
+		return nil, nil, commandLineErrorf("-pos with multiple target arguments cannot be a single point; specify a file or range")
+	}
+	specs := make([]targetSpec, 0, len(targetArgs))
+	for _, arg := range targetArgs {
+		spec, err := f.parseTarget(arg)
+		if err != nil {
+			return nil, nil, err
+		}
+		specs = append(specs, spec)
+	}
+	return specs, rest, nil
+}
+
+func targetArgCountError(cmdName string, hasPos, multi bool, extra []string) error {
+	targetLabel := "target"
+	if multi {
+		targetLabel = "target(s)"
+	}
+	names := make([]string, 0, len(extra)+1)
+	names = append(names, targetLabel)
+	names = append(names, extra...)
+	argWord := func(n int) string {
+		if n == 1 {
+			return "argument"
+		}
+		return "arguments"
+	}
+
+	if hasPos {
+		if len(extra) == 0 {
+			if multi {
+				panic("unreachable: multi with -pos and no extra args cannot fail arg-count check")
+			}
+			return commandLineErrorf("%s with -pos expects 0 or 1 argument (target)", cmdName)
+		}
+		if multi {
+			return commandLineErrorf("%s with -pos expects at least %d %s (%s)",
+				cmdName, len(extra), argWord(len(extra)), strings.Join(extra, ", "))
+		}
+		return commandLineErrorf("%s with -pos expects %d %s (%s) or %d arguments (%s)",
+			cmdName, len(extra), argWord(len(extra)), strings.Join(extra, ", "),
+			len(names), strings.Join(names, ", "))
+	}
+
+	prefix := "expects"
+	if multi {
+		prefix = "expects at least"
+	}
+	if len(extra) == 0 {
+		return commandLineErrorf("%s %s 1 argument (%s), or 0 arguments with -pos", cmdName, prefix, targetLabel)
+	}
+	return commandLineErrorf("%s %s %d arguments (%s), or %d %s (%s) with -pos",
+		cmdName, prefix, len(names), strings.Join(names, ", "),
+		len(extra), argWord(len(extra)), strings.Join(extra, ", "))
+}
+
 // parseTarget validates the target flags in f together with an optional
 // positional <target> argument (empty when omitted).
 //

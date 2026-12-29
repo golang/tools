@@ -54,21 +54,7 @@ inspect-flags:
 	printFlagDefaults(f)
 }
 func (i *inspect) Run(ctx context.Context, args ...string) error {
-	var targetArg string
-	switch len(args) {
-	case 0:
-		if !i.Pos.IsValid() {
-			return commandLineErrorf("inspect expects 1 argument (target), or 0 arguments with -pos")
-		}
-	case 1:
-		targetArg = args[0]
-	default:
-		if i.Pos.IsValid() {
-			return commandLineErrorf("inspect with -pos expects 0 or 1 argument (target)")
-		}
-		return commandLineErrorf("inspect expects 1 argument (target), or 0 arguments with -pos")
-	}
-	spec, err := i.parseTarget(targetArg)
+	spec, _, err := i.parseTargetArgs(i.Name(), args)
 	if err != nil {
 		return err
 	}

@@ -110,21 +110,7 @@ func (c *outgoingCalls) Run(ctx context.Context, args ...string) error {
 }
 
 func (c *CallFlags) runCalls(ctx context.Context, name string, dir callDirection, args []string) error {
-	var targetArg string
-	switch len(args) {
-	case 0:
-		if !c.Pos.IsValid() {
-			return commandLineErrorf("%s expects 1 argument (target), or 0 arguments with -pos", name)
-		}
-	case 1:
-		targetArg = args[0]
-	default:
-		if c.Pos.IsValid() {
-			return commandLineErrorf("%s with -pos expects 0 or 1 argument (target)", name)
-		}
-		return commandLineErrorf("%s expects 1 argument (target), or 0 arguments with -pos", name)
-	}
-	spec, err := c.parseTarget(targetArg)
+	spec, _, err := c.parseTargetArgs(name, args)
 	if err != nil {
 		return err
 	}
@@ -153,10 +139,7 @@ func (c *CallFlags) runCalls(ctx context.Context, name string, dir callDirection
 		return err
 	}
 	if len(callItems) == 0 {
-		if spec.query != "" {
-			return fmt.Errorf("function declaration not found for %q", spec.query)
-		}
-		return fmt.Errorf("function declaration not found at %v", spec.pos)
+		return fmt.Errorf("function declaration not found for %s", spec)
 	}
 
 	type rawCall struct {

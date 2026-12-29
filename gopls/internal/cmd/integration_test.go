@@ -1830,7 +1830,7 @@ var _ = a.Foo()
 		tree := writeTree(t, archive)
 		res := gopls(t, tree, "move_decl", "example.com/a.Foo")
 		res.checkExit(false)
-		res.checkStderr(regexp.QuoteMeta(`move_decl expects at least 2 arguments (move target(s), destination file), or 1 argument (destination file) with -pos`))
+		res.checkStderr(regexp.QuoteMeta(`move_decl expects at least 2 arguments (target(s), destination file), or 1 argument (destination file) with -pos`))
 	}
 	{
 		tree := writeTree(t, archive)

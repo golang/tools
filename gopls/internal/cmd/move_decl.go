@@ -49,27 +49,11 @@ move_decl-flags:
 
 // Run moves the target declarations, updating the file(s) in place.
 func (m *moveDecl) Run(ctx context.Context, args ...string) error {
-	if len(args) == 0 || (len(args) == 1 && !m.Pos.IsValid()) {
-		return commandLineErrorf("move_decl expects at least 2 arguments (move target(s), destination file), or 1 argument (destination file) with -pos")
+	specs, rest, err := m.parseMultiTargetArgs(m.Name(), args, "destination file")
+	if err != nil {
+		return err
 	}
-	targetArgs, destArg := args[:len(args)-1], args[len(args)-1]
-	var specs []targetSpec
-	if len(targetArgs) == 0 {
-		spec, err := m.parseTarget("")
-		if err != nil {
-			return err
-		}
-		specs = []targetSpec{spec}
-	} else {
-		specs = make([]targetSpec, 0, len(targetArgs))
-		for _, query := range targetArgs {
-			spec, err := m.parseTarget(query)
-			if err != nil {
-				return err
-			}
-			specs = append(specs, spec)
-		}
-	}
+	destArg := rest[0]
 	m.app.editFlags = &EditFlags{Write: true}
 
 	cli, _, err := m.app.connect(ctx)
@@ -88,11 +72,7 @@ func (m *moveDecl) Run(ctx context.Context, args ...string) error {
 			return err
 		}
 		locs = append(locs, loc)
-		if spec.query != "" {
-			names = append(names, spec.query)
-		} else {
-			names = append(names, fmt.Sprint(spec.pos))
-		}
+		names = append(names, spec.String())
 	}
 	dest, err := filepath.Abs(destArg)
 	if err != nil {

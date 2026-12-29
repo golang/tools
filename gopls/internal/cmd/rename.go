@@ -84,26 +84,11 @@ rename-flags:
 // - if -l is specified, prints the names of edited files; or
 // - if -d is specified (or none of -w, -d, -l, -json is set), prints unified diffs of the changes.
 func (r *rename) Run(ctx context.Context, args ...string) error {
-	var targetArg, newName string
-	switch len(args) {
-	case 1:
-		if !r.Pos.IsValid() {
-			return commandLineErrorf("rename expects 2 arguments (target, new name), or 1 argument (new name) with -pos")
-		}
-		newName = args[0]
-	case 2:
-		targetArg, newName = args[0], args[1]
-	default:
-		if r.Pos.IsValid() {
-			return commandLineErrorf("rename with -pos expects 1 argument (new name) or 2 arguments (target, new name)")
-		}
-		return commandLineErrorf("rename expects 2 arguments (target, new name), or 1 argument (new name) with -pos")
-	}
-
-	spec, err := r.parseTarget(targetArg)
+	spec, rest, err := r.parseTargetArgs(r.Name(), args, "new name")
 	if err != nil {
 		return err
 	}
+	newName := rest[0]
 
 	editFlags := r.EditFlags
 	if !r.JSON && !editFlags.Write && !editFlags.Diff && !editFlags.List {

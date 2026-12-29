@@ -53,21 +53,7 @@ references-flags:
 }
 
 func (r *references) Run(ctx context.Context, args ...string) error {
-	var targetArg string
-	switch len(args) {
-	case 0:
-		if !r.Pos.IsValid() {
-			return commandLineErrorf("references expects 1 argument (target), or 0 arguments with -pos")
-		}
-	case 1:
-		targetArg = args[0]
-	default:
-		if r.Pos.IsValid() {
-			return commandLineErrorf("references with -pos expects 0 or 1 argument (target)")
-		}
-		return commandLineErrorf("references expects 1 argument (target), or 0 arguments with -pos")
-	}
-	spec, err := r.parseTarget(targetArg)
+	spec, _, err := r.parseTargetArgs(r.Name(), args)
 	if err != nil {
 		return err
 	}
