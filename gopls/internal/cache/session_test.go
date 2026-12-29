@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/gopls/internal/file"
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/settings"
@@ -1013,5 +1014,66 @@ func TestMetadataForPath(t *testing.T) {
 	}
 	if mps := snapshot.MetadataGraph().ForPackagePath["example.com/later"]; len(mps) != 1 {
 		t.Errorf("got %d metadata packages for example.com/later, want 1 (no test variant)", len(mps))
+	}
+}
+
+// TestAnalyzeReusesTypeCheckedPackage checks that analysisNode.run uses the
+// package that TypeCheck stored, and adds no file to its FileSet.
+func TestAnalyzeReusesTypeCheckedPackage(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+
+	files := map[string]string{
+		"go.mod": "module example.com/a\ngo 1.18\n",
+		"a.go":   "package a\n",
+	}
+	dir := writeFiles(t, files)
+	dirURI, aURI := protocol.URIFromPath(dir), protocol.URIFromPath(filepath.Join(dir, "a.go"))
+
+	ctx := t.Context()
+	session := NewSession(ctx, New(nil))
+	defer session.Shutdown(ctx)
+
+	// Only the packages of open files are stored.
+	open := file.Modification{URI: aURI, Action: file.Open, Version: 1, Text: []byte(files["a.go"]), LanguageID: "go"}
+	if _, err := session.DidModifyFiles(ctx, []file.Modification{open}); err != nil {
+		t.Fatal(err)
+	}
+	opts := settings.DefaultOptions()
+	env, err := FetchGoEnv(ctx, dirURI, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, snapshot, release, err := session.NewView(ctx, &Folder{Dir: dirURI, Name: "a", Options: opts, Env: *env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	snapshot.AwaitInitialized(ctx)
+	pkgs, err := snapshot.TypeCheck(ctx, "example.com/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Like cgocall, the analyzer adds a file to the FileSet and reports in it.
+	analyzer := &analysis.Analyzer{Name: "a", Run: func(pass *analysis.Pass) (any, error) {
+		pos := pass.Fset.AddFile(aURI.Path(), -1, len(files["a.go"])).Pos(len("package "))
+		reused, added := pass.Pkg == pkgs[0].Types(), pkgs[0].FileSet().File(pos) != nil
+		if !reused || added {
+			t.Errorf("stored package: reused = %t, file added = %t; want true, false", reused, added)
+		}
+		pass.Reportf(pos, "a")
+		return nil, nil
+	}}
+	ph, _ := snapshot.packages.Get("example.com/a")
+	summary, err := (&analysisNode{
+		batch: newTypeCheckBatch(snapshot.view.parseCache, false), ph: ph,
+		analyzers: []*analysis.Analyzer{analyzer}, stableNames: map[*analysis.Analyzer]string{analyzer: "a"},
+	}).run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diags := summary.Actions["a"].Diagnostics; len(diags) != 1 || diags[0].Location.Range.Start.Character != 8 {
+		t.Errorf("got diagnostics %v, want one at 0:8", diags)
 	}
 }
