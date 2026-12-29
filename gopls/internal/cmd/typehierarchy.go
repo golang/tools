@@ -124,21 +124,7 @@ func (t *subTypes) Run(ctx context.Context, args ...string) error {
 }
 
 func (t *TypeHierarchyFlags) runTypeHierarchy(ctx context.Context, name string, dir typeHierarchyDirection, args []string) error {
-	var targetArg string
-	switch len(args) {
-	case 0:
-		if !t.Pos.IsValid() {
-			return commandLineErrorf("%s expects 1 argument (target), or 0 arguments with -pos", name)
-		}
-	case 1:
-		targetArg = args[0]
-	default:
-		if t.Pos.IsValid() {
-			return commandLineErrorf("%s with -pos expects 0 or 1 argument (target)", name)
-		}
-		return commandLineErrorf("%s expects 1 argument (target), or 0 arguments with -pos", name)
-	}
-	spec, err := t.parseTarget(targetArg)
+	spec, _, err := t.parseTargetArgs(name, args)
 	if err != nil {
 		return err
 	}
@@ -168,10 +154,7 @@ func (t *TypeHierarchyFlags) runTypeHierarchy(ctx context.Context, name string, 
 		return err
 	}
 	if len(items) == 0 {
-		if spec.query != "" {
-			return fmt.Errorf("type declaration not found for %q", spec.query)
-		}
-		return fmt.Errorf("type declaration not found at %v", spec.pos)
+		return fmt.Errorf("type declaration not found for %s", spec)
 	}
 
 	var (
