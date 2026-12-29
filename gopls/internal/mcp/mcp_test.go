@@ -8,14 +8,20 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/tools/gopls/internal/cache"
+	"golang.org/x/tools/gopls/internal/file"
 	internalmcp "golang.org/x/tools/gopls/internal/mcp"
 	"golang.org/x/tools/gopls/internal/protocol"
+	"golang.org/x/tools/gopls/internal/settings"
 	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/testenv"
 )
 
 type emptySessions struct {
@@ -155,5 +161,74 @@ func TestClientRootChange(t *testing.T) {
 		t.Fatalf("Server handler error after root change: %v", err)
 	case <-time.After(20 * time.Second):
 		t.Fatal("Timeout waiting for updated roots.")
+	}
+}
+
+// TestDiagnosticsAfterModChange verifies that go_diagnostics without files loads
+// the workspace if necessary, instead of reporting that there are no diagnostics.
+func TestDiagnosticsAfterModChange(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+	t.Setenv("GOWORK", "")
+
+	dir := t.TempDir()
+	write := func(name, content string) protocol.DocumentURI {
+		t.Helper()
+		filename := filepath.Join(dir, name)
+		if err := os.WriteFile(filename, []byte(content), 0666); err != nil {
+			t.Fatal(err)
+		}
+		return protocol.URIFromPath(filename)
+	}
+	write("go.mod", "module example.com/a\ngo 1.18\n")
+	write("a.go", "package a\n\nvar _ = undefinedName\n")
+
+	ctx := t.Context()
+	session := cache.NewSession(ctx, cache.New(nil))
+	defer session.Shutdown(ctx)
+	uri := protocol.URIFromPath(dir)
+	opts := settings.DefaultOptions()
+	env, err := cache.FetchGoEnv(ctx, uri, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, snapshot, release, err := session.NewView(ctx, &cache.Folder{Dir: uri, Options: opts, Env: *env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.AwaitInitialized(ctx)
+	release()
+
+	// Neither change loads the packages.
+	for _, uri := range []protocol.DocumentURI{
+		write("go.mod", "module example.com/b\ngo 1.18\n"),
+		write("a.go", "package a\n\nvar _ = undefinedName // changed\n"),
+	} {
+		if _, err := session.DidModifyFiles(ctx, []file.Modification{{URI: uri, Action: file.Change, OnDisk: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	serverSession, err := internalmcp.NewServer(session, nil, nil).Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverSession.Close()
+	clientSession, err := mcp.NewClient(&mcp.Implementation{Name: "test-client"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientSession.Close()
+
+	res, err := clientSession.CallTool(ctx, &mcp.CallToolParams{Name: "go_diagnostics", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Content) != 1 {
+		t.Fatalf("go_diagnostics returned %d content items, want 1", len(res.Content))
+	}
+	if text, ok := res.Content[0].(*mcp.TextContent); !ok || !strings.Contains(text.Text, "undefinedName") {
+		t.Errorf("go_diagnostics = %v, want a diagnostic about undefinedName", res.Content[0])
 	}
 }

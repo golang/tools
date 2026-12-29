@@ -979,6 +979,64 @@ exec '%s' "$@"
 	}
 }
 
+// TestClone_UnfinishedReload verifies that a clone of a snapshot whose reload
+// has published metadata, but isn't finished, doesn't keep that metadata. The
+// files that it refers to may not be recorded in the snapshot yet, so the clone
+// can't tell whether they have changed.
+func TestClone_UnfinishedReload(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+	t.Setenv("GOWORK", "")
+
+	dir := writeFiles(t, map[string]string{
+		"go.mod": "module example.com/a\ngo 1.18\n",
+		"a.go":   "package a\n",
+		"b.go":   "package a\n",
+	})
+	ctx := t.Context()
+	session := NewSession(ctx, New(nil))
+	defer session.Shutdown(ctx)
+	uri := protocol.URIFromPath(dir)
+	opts := settings.DefaultOptions()
+	env, err := FetchGoEnv(ctx, uri, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, snapshot, release, err := session.NewView(ctx, &Folder{Dir: uri, Options: opts, Env: *env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.AwaitInitialized(ctx)
+
+	// Simulate a reload that has published metadata, but hasn't read b.go.
+	b := protocol.URIFromPath(filepath.Join(dir, "b.go"))
+	snapshot.mu.Lock()
+	snapshot.initialized = false
+	snapshot.files.delete(b)
+	snapshot.mu.Unlock()
+	release()
+
+	if err := os.Remove(b.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.DidModifyFiles(ctx, []file.Modification{{URI: b, Action: file.Delete, OnDisk: true}}); err != nil {
+		t.Fatal(err)
+	}
+	a := protocol.URIFromPath(filepath.Join(dir, "a.go"))
+	snapshot, release, err = session.SnapshotOf(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	mps, err := snapshot.MetadataForFile(ctx, a, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mps) != 1 || !slices.Equal(mps[0].CompiledGoFiles, []protocol.DocumentURI{a}) {
+		t.Errorf("MetadataForFile(a.go) = %v, want one package with only a.go", mps)
+	}
+}
+
 // TestInitialize_Cancelled verifies that a first load that was cancelled before
 // it started, because the view was shut down, unblocks AwaitInitialized, which
 // must not start another load.

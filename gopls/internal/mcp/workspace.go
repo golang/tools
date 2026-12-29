@@ -56,6 +56,13 @@ func (h *handler) workspaceHandler(ctx context.Context, req *mcp.CallToolRequest
 		}
 		defer release()
 
+		if v.Type() == cache.AdHocView || v.Type() == cache.GoPackagesDriverView {
+			// The number of packages matters below.
+			snapshot.AwaitInitialized(ctx)
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+		}
 		pkgs := snapshot.WorkspacePackages()
 
 		// Special case: check if it's likely that this isn't actually a Go workspace.

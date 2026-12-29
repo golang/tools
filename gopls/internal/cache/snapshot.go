@@ -1952,7 +1952,11 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 	directIDs := map[PackageID]bool{}
 
 	// Invalidate all package metadata if the workspace module has changed.
-	if reinit {
+	//
+	// Do the same if s is uninitialized: if a request is loading it, s may have
+	// metadata for files that aren't in s.files yet, so we wouldn't detect
+	// changes to them below, and a load doesn't replace existing metadata.
+	if reinit || !s.initialized {
 		for k := range s.meta.Packages {
 			// TODO(rfindley): this seems brittle; can we just start over?
 			directIDs[k] = true
