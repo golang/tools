@@ -524,8 +524,9 @@ func (s *Session) Views() []*View {
 // selectViewDefs constructs the best set of views covering the provided workspace
 // folders and open files.
 //
-// If a folder is invalid, the result includes the definitions of its existing
-// views, if any. If it has none, selectViewDefs fails.
+// The views argument holds the existing views, if any. If a folder is invalid,
+// the result includes the definitions of its existing views. If it has none,
+// selectViewDefs fails.
 //
 // This implements the zero-config algorithm of golang/go#57979.
 func selectViewDefs(ctx context.Context, fs file.Source, folders []*Folder, openFiles []protocol.DocumentURI, views []*View) ([]*viewDefinition, error) {
