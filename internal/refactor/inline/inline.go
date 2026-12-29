@@ -601,24 +601,45 @@ func (st *state) inlineCall() (*inlineCallResult, error) {
 
 	// replaceCalleeID replaces an identifier in the callee. See [replacer] for
 	// more detailed semantics.
-	replaceCalleeID := func(offset int, repl ast.Expr, unpackVariadic bool) {
-		path, id := findIdent(calleeDecl, calleeDecl.Pos()+token.Pos(offset))
-		logf("- replace id %q @ #%d to %q", id.Name, offset, debugFormatNode(calleeFset, repl))
-		// Replace f([]T{a, b, c}...) with f(a, b, c).
-		if lit, ok := repl.(*ast.CompositeLit); ok && unpackVariadic && len(path) > 0 {
-			if call, ok := last(path).(*ast.CallExpr); ok &&
-				call.Ellipsis.IsValid() &&
-				id == last(call.Args) {
-
-				call.Args = append(call.Args[:len(call.Args)-1], lit.Elts...)
-				call.Ellipsis = token.NoPos
-				return
+	var replaceCalleeID replacer
+	{
+		// Index the callee's identifiers by position before any replacement.
+		// Caller syntax spliced into the tree retains positions from another
+		// FileSet, so later searches by position would be ambiguous.
+		type calleeID struct {
+			id     *ast.Ident
+			parent ast.Node
+		}
+		calleeIDs := make(map[token.Pos]calleeID)
+		ast.PreorderStack(calleeDecl, nil, func(n ast.Node, stack []ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				calleeIDs[id.Pos()] = calleeID{id, last(stack)}
 			}
+			return true
+		})
+
+		replaceCalleeID = func(offset int, repl ast.Expr, unpackVariadic bool) {
+			ref, ok := calleeIDs[calleeDecl.Pos()+token.Pos(offset)]
+			if !ok {
+				panic(fmt.Sprintf("callee identifier at offset %d not found in %s",
+					offset, debugFormatNode(calleeFset, calleeDecl)))
+			}
+			id, parent := ref.id, ref.parent
+			logf("- replace id %q @ #%d to %q", id.Name, offset, debugFormatNode(calleeFset, repl))
+			// Replace f([]T{a, b, c}...) with f(a, b, c).
+			if lit, ok := repl.(*ast.CompositeLit); ok && unpackVariadic {
+				if call, ok := parent.(*ast.CallExpr); ok &&
+					call.Ellipsis.IsValid() &&
+					id == last(call.Args) {
+
+					call.Args = append(call.Args[:len(call.Args)-1], lit.Elts...)
+					call.Ellipsis = token.NoPos
+					return
+				}
+			}
+			repl = internalastutil.MaybeParenthesize(parent, id, repl)
+			replaceNode(calleeDecl, id, repl)
 		}
-		if len(path) > 0 {
-			repl = internalastutil.MaybeParenthesize(last(path), id, repl)
-		}
-		replaceNode(calleeDecl, id, repl)
 	}
 
 	// Generate replacements for each free identifier.
@@ -3302,40 +3323,6 @@ func clearPositions(root ast.Node) {
 		}
 		return true
 	})
-}
-
-// findIdent finds the Ident beneath root that has the given pos.
-// It returns the path to the ident (excluding the ident), and the ident
-// itself, where the path is the sequence of ast.Nodes encountered in a
-// depth-first search to find ident.
-func findIdent(root ast.Node, pos token.Pos) ([]ast.Node, *ast.Ident) {
-	// TODO(adonovan): opt: skip subtrees that don't contain pos.
-	var (
-		path  []ast.Node
-		found *ast.Ident
-	)
-	ast.Inspect(root, func(n ast.Node) bool {
-		if found != nil {
-			return false
-		}
-		if n == nil {
-			path = path[:len(path)-1]
-			return false
-		}
-		if id, ok := n.(*ast.Ident); ok {
-			if id.Pos() == pos {
-				found = id
-				return true
-			}
-		}
-		path = append(path, n)
-		return true
-	})
-	if found == nil {
-		panic(fmt.Sprintf("findIdent %d not found in %s",
-			pos, debugFormatNode(token.NewFileSet(), root)))
-	}
-	return path, found
 }
 
 func prepend[T any](elem T, slice ...T) []T {
