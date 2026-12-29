@@ -77,9 +77,9 @@ type GoEnv struct {
 
 	// OS environment variables (notably not go env).
 
-	// ExplicitGOWORK is the GOWORK value set explicitly in the environment. This
-	// may differ from `go env GOWORK` when the GOWORK value is implicit from the
-	// working directory.
+	// ExplicitGOWORK is the GOWORK value set explicitly in the environment, or
+	// "" if it is unset or "auto". This may differ from `go env GOWORK` when the
+	// GOWORK value is implicit from the working directory.
 	ExplicitGOWORK string
 
 	// EffectiveGOPACKAGESDRIVER is the effective go/packages driver binary that
