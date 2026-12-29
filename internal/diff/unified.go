@@ -233,17 +233,15 @@ func (u unified) String() string {
 		fmt.Fprint(b, "@@")
 		if fromCount > 1 {
 			fmt.Fprintf(b, " -%d,%d", hunk.fromLine, fromCount)
-		} else if hunk.fromLine == 1 && fromCount == 0 {
-			// Match odd GNU diff -u behavior adding to empty file.
-			fmt.Fprintf(b, " -0,0")
+		} else if fromCount == 0 {
+			fmt.Fprintf(b, " -%d,0", hunk.fromLine-1)
 		} else {
 			fmt.Fprintf(b, " -%d", hunk.fromLine)
 		}
 		if toCount > 1 {
 			fmt.Fprintf(b, " +%d,%d", hunk.toLine, toCount)
-		} else if hunk.toLine == 1 && toCount == 0 {
-			// Match odd GNU diff -u behavior adding to empty file.
-			fmt.Fprintf(b, " +0,0")
+		} else if toCount == 0 {
+			fmt.Fprintf(b, " +%d,0", hunk.toLine-1)
 		} else {
 			fmt.Fprintf(b, " +%d", hunk.toLine)
 		}
@@ -283,6 +281,9 @@ func ApplyUnified(udiffs, bef string) (string, error) {
 			if err != nil {
 				return "", fmt.Errorf("missing line number in %q", l)
 			}
+			if m[2] == "0" {
+				fromLine++
+			}
 			// before is a slice, so0-based; fromLine is 1-based
 			for ; left < fromLine-1; left++ {
 				got = append(got, before[left])
@@ -311,4 +312,4 @@ func ApplyUnified(udiffs, bef string) (string, error) {
 }
 
 // The first number in the @@ lines is the line number in the 'before' data
-var atregexp = regexp.MustCompile(`@@ -(\d+).* @@`)
+var atregexp = regexp.MustCompile(`@@ -(\d+)(?:,(\d+))?.* @@`)
