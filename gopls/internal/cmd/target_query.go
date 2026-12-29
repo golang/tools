@@ -7,7 +7,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
 	"golang.org/x/tools/gopls/internal/protocol"
@@ -93,15 +92,11 @@ func (s targetSpec) resolveLocation(ctx context.Context, cli *cli) (protocol.Loc
 		return file.spanLocation(s.pos)
 	}
 
-	root, err := os.Getwd() // resolve relative to the user's current dir
-	if err != nil {
-		return protocol.Location{}, fmt.Errorf("finding workdir: %v", err)
-	}
 	flags := TargetQueryFlags{
 		Pkg: s.pkg,
 		Pos: locationFlag{s.pos},
 	}
-	t, err := resolveSingleTarget(ctx, cli, flags, root, s.query)
+	t, err := resolveSingleTarget(ctx, cli, flags, cli.wd, s.query)
 	if err != nil {
 		return protocol.Location{}, err
 	}
