@@ -44,7 +44,8 @@ var (
 	tagsFlag = flag.String("tags", "", "comma-separated list of extra build tags (see: go help buildconstraint)")
 
 	filterFlag    = flag.String("filter", "<module>", "report only packages matching this regular expression (default: module of first package)")
-	generatedFlag = flag.Bool("generated", false, "include dead functions in generated Go files")
+	declsFlag     = flag.Bool("decls", false, "also report uninstantiated types and unreferenced fields and constants")
+	generatedFlag = flag.Bool("generated", false, "include dead declarations in generated Go files")
 	whyLiveFlag   = flag.String("whylive", "", "show a path from main to the named function")
 	formatFlag    = flag.String("f", "", "format output records using template")
 	jsonFlag      = flag.Bool("json", false, "output JSON records")
@@ -165,17 +166,11 @@ func main() {
 		roots = append(roots, main.Func("init"), main.Func("main"))
 	}
 
-	// Gather all source-level functions,
-	// as the user interface is expressed in terms of them.
-	//
-	// We ignore synthetic wrappers, and nested functions. Literal
-	// functions passed as arguments to other functions are of
-	// course address-taken and there exists a dynamic call of
-	// that signature, so when they are unreachable, it is
-	// invariably because the parent is unreachable.
+	// Gather declared functions and methods for the unreachable function
+	// report. The -decls analysis also visits reachable function literals.
 	var (
 		sourceFuncs    []*ssa.Function
-		generated      = make(map[string]bool)
+		generated      = make(map[*token.File]bool)
 		interfaceTypes = make(map[*types.Package][]*types.Interface)
 	)
 	packages.Visit(initial, nil, func(p *packages.Package) {
@@ -200,42 +195,33 @@ func main() {
 			}
 
 			if ast.IsGenerated(file) {
-				generated[p.Fset.File(file.Pos()).Name()] = true
+				generated[p.Fset.File(file.Pos())] = true
 			}
 		}
 	})
 
-	// Build function bodies only now: nothing below uses the
-	// syntax or type information of initial, so it can be
-	// freed as each package is built. Everything after this
-	// point works from the SSA program and its file set alone.
-	initial, pkgs = nil, nil // aid GC
+	// Let the garbage collector reclaim type-checked syntax as each
+	// package is built unless we need it for the declaration analysis.
+	if !*declsFlag || *whyLiveFlag != "" {
+		initial = nil
+	}
 	prog.Build()
-
-	// -- types.Info is now unused and may be reclaimed by GC --
 
 	fset := prog.Fset
 	prog = nil
 
-	// Compute the reachabilty from main.
+	// Compute reachability from main.
 	// (Build a call graph only for -whylive.)
 	res := rta.Analyze(roots, *whyLiveFlag != "")
 
-	// Subtle: the -test flag causes us to analyze test variants
-	// such as "package p as compiled for p.test" or even "for q.test".
-	// This leads to multiple distinct ssa.Function instances that
-	// represent the same source declaration, and it is essentially
-	// impossible to discover this from the SSA representation
-	// (since it has lost the connection to go/packages.Package.ID).
-	//
-	// So, we de-duplicate such variants by position:
-	// if any one of them is live, we consider all of them live.
-	// (We use Position not Pos to avoid assuming that files common
-	// to packages "p" and "p [p.test]" were parsed only once.)
+	// With -test, a declaration may belong to several package variants.
+	// Treat it as reachable if any variant is reachable. Compare physical
+	// positions across parses: //line may give distinct functions the same
+	// reported position.
 	reachablePosn := make(map[token.Position]bool)
 	for fn := range res.Reachable {
 		if fn.Pos().IsValid() || fn.Name() == "init" {
-			reachablePosn[fset.Position(fn.Pos())] = true
+			reachablePosn[fset.PositionFor(fn.Pos(), false)] = true
 		}
 	}
 
@@ -267,7 +253,7 @@ func main() {
 
 		// Opt: remove the unreachable ones.
 		for fn := range targets {
-			if !reachablePosn[fset.Position(fn.Pos())] {
+			if !reachablePosn[fset.PositionFor(fn.Pos(), false)] {
 				delete(targets, fn)
 			}
 		}
@@ -306,78 +292,73 @@ func main() {
 		return
 	}
 
-	// Group unreachable functions by package path.
-	byPkgPath := make(map[string]map[*ssa.Function]bool)
-	for _, fn := range sourceFuncs {
-		posn := fset.Position(fn.Pos())
-
-		if !reachablePosn[posn] {
-			reachablePosn[posn] = true // suppress dups with same pos
-
-			pkgpath := fn.Pkg.Pkg.Path()
-			m, ok := byPkgPath[pkgpath]
-			if !ok {
-				m = make(map[*ssa.Function]bool)
-				byPkgPath[pkgpath] = m
+	// Group results by package path, combining test variants.
+	reports := make(map[string]*jsonPackage)
+	report := func(pkg *types.Package) *jsonPackage {
+		p := reports[pkg.Path()]
+		if p == nil {
+			p = &jsonPackage{
+				Name:  pkg.Name(),
+				Path:  pkg.Path(),
+				Funcs: []jsonFunction{}, // encode as [] when there are no dead functions
 			}
-			m[fn] = true
+			reports[pkg.Path()] = p
 		}
+		return p
 	}
-
-	// Build array of jsonPackage objects.
-	var packages []any
-	for _, pkgpath := range slices.Sorted(maps.Keys(byPkgPath)) {
-		if !filter.MatchString(pkgpath) {
-			continue
-		}
-
-		m := byPkgPath[pkgpath]
-
-		// Print functions that appear within the same file in
-		// declaration order. This tends to keep related
-		// methods such as (T).Marshal and (*T).Unmarshal
-		// together better than sorting.
-		fns := slices.Collect(maps.Keys(m))
-		slices.SortFunc(fns, func(x, y *ssa.Function) int {
-			return comparePos(fset, x.Pos(), y.Pos())
-		})
-
-		var functions []jsonFunction
-		for _, fn := range fns {
-			posn := fset.Position(fn.Pos())
-
-			// Without -generated, skip functions declared in
-			// generated Go files.
-			// (Functions called by them may still be reported.)
-			gen := generated[posn.Filename]
+	if *declsFlag {
+		for _, d := range deadDeclarations(initial, res, filter) {
+			pos := d.obj.Pos()
+			gen := generated[fset.File(pos)]
 			if gen && !*generatedFlag {
 				continue
 			}
-
-			// Marker methods should not be reported
-			marker := isMarkerMethod(fn, interfaceTypes[fn.Pkg.Pkg])
-			if marker {
-				continue
-			}
-
-			functions = append(functions, jsonFunction{
-				Name:      prettyName(fn, false),
-				Position:  toJSONPosition(posn),
+			p := report(d.obj.Pkg())
+			p.Decls = append(p.Decls, jsonDecl{
+				Name:      d.name,
+				Kind:      d.kind,
+				Position:  toJSONPosition(fset.Position(pos)),
 				Generated: gen,
-				Marker:    marker,
-			})
-		}
-		if len(functions) > 0 {
-			packages = append(packages, jsonPackage{
-				Name:  fns[0].Pkg.Pkg.Name(),
-				Path:  pkgpath,
-				Funcs: functions,
 			})
 		}
 	}
 
-	// Default line-oriented format: "a/b/c.go:1:2: unreachable func: T.f"
-	format := `{{range .Funcs}}{{printf "%s: unreachable func: %s\n" .Position .Name}}{{end}}`
+	// Keep related functions in source order within each package.
+	dead := sourceFuncs[:0]
+	for _, fn := range sourceFuncs {
+		pos := fset.PositionFor(fn.Pos(), false)
+		if !reachablePosn[pos] && filter.MatchString(fn.Pkg.Pkg.Path()) {
+			reachablePosn[pos] = true // suppress duplicates across test variants
+			dead = append(dead, fn)
+		}
+	}
+	slices.SortFunc(dead, func(x, y *ssa.Function) int {
+		return comparePos(fset, x.Pos(), y.Pos())
+	})
+	for _, fn := range dead {
+		gen := generated[fset.File(fn.Pos())]
+		if gen && !*generatedFlag {
+			continue
+		}
+		pkg := fn.Pkg.Pkg
+		if isMarkerMethod(fn, interfaceTypes[pkg]) {
+			continue
+		}
+		p := report(pkg)
+		p.Funcs = append(p.Funcs, jsonFunction{
+			Name:      prettyName(fn, false),
+			Position:  toJSONPosition(fset.Position(fn.Pos())),
+			Generated: gen,
+		})
+	}
+
+	var packages []any
+	for _, path := range slices.Sorted(maps.Keys(reports)) {
+		packages = append(packages, *reports[path])
+	}
+
+	format := `{{range .Funcs}}{{printf "%s: unreachable func: %s\n" .Position .Name}}{{end}}` +
+		`{{range .Decls}}{{printf "%s: %s: %s\n" .Position .Kind .Name}}{{end}}`
 	if *formatFlag != "" {
 		format = *formatFlag
 	}
@@ -566,8 +547,8 @@ func isStaticCall(edge *callgraph.Edge) bool {
 	return edge.Site != nil && edge.Site.Common().StaticCallee() != nil
 }
 
-// comparePos compares two positions by (file, line, column).
-// When used on function declarations, it's a total order.
+// comparePos orders positions by displayed file, line, and column.
+// Physical positions break ties caused by //line directives.
 func comparePos(fset *token.FileSet, x, y token.Pos) int {
 	// (We can't use Pos values directly since files are
 	// parsed concurrently and don't have a stable Pos numbering.)
@@ -579,7 +560,15 @@ func comparePos(fset *token.FileSet, x, y token.Pos) int {
 	if d := cmp.Compare(xposn.Line, yposn.Line); d != 0 {
 		return d
 	}
-	return cmp.Compare(xposn.Column, yposn.Column)
+	if d := cmp.Compare(xposn.Column, yposn.Column); d != 0 {
+		return d
+	}
+	xposn = fset.PositionFor(x, false)
+	yposn = fset.PositionFor(y, false)
+	if d := strings.Compare(xposn.Filename, yposn.Filename); d != 0 {
+		return d
+	}
+	return cmp.Compare(xposn.Offset, yposn.Offset)
 }
 
 var cwd, _ = os.Getwd()
@@ -652,10 +641,20 @@ type jsonFunction struct {
 
 func (f jsonFunction) String() string { return f.Name }
 
+type jsonDecl struct {
+	Name      string       // declared name or Type.Field
+	Kind      string       // diagnostic category
+	Position  jsonPosition // file/line/column of declaration
+	Generated bool         // declaration is in a generated .go file
+}
+
+func (d jsonDecl) String() string { return d.Name }
+
 type jsonPackage struct {
 	Name  string         // declared name
 	Path  string         // full import path
-	Funcs []jsonFunction // non-empty list of package's dead functions
+	Funcs []jsonFunction // list of dead functions
+	Decls []jsonDecl     `json:",omitempty"`
 }
 
 func (p jsonPackage) String() string { return p.Path }

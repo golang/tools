@@ -1,0 +1,142 @@
+# Only report self-updates when every use flows back to the same field
+# of the same receiver.
+
+ deadcode -decls .
+ want "unreferenced field: Element.indexed"
+ want "unreferenced field: Element.fixed"
+!want "unreferenced field: Element.shifted"
+!want "unreferenced field: Element.other"
+!want "unreferenced field: Element.carried"
+ want "unreferenced field: Item.global"
+ want "unreferenced field: Item.promoted"
+!want "unreferenced field: Item.changed"
+!want "unreferenced field: Holder.Item"
+ want "unreferenced field: Counts.direct"
+ want "unreferenced field: Counts.temp"
+ want "unreferenced field: Counts.nested"
+ want "unreferenced field: Counts.chain"
+ want "unreferenced field: Counts.converted"
+!want "unreferenced field: Counts.branch"
+!want "unreferenced field: Counts.printed"
+!want "unreferenced field: Counts.copied"
+!want "unreferenced field: Counts.escaped"
+ want "unreferenced field: Counts.conditional"
+!want "unreferenced field: Counts.observed"
+!want "unreferenced field: Counts.transferred"
+!want "unreferenced field: Counts.carried"
+!want "unreferenced field: Wrapper.counts"
+
+-- go.mod --
+module example.org
+go 1.23
+
+-- main.go --
+package main
+
+type Count int
+type Counts struct {
+	direct, temp, nested, chain, printed, copied, escaped, branch int
+	conditional, observed, transferred, carried                   int
+	converted                                                     Count
+}
+type Wrapper struct{ counts Counts }
+
+func update(w, other *Wrapper) {
+	var x Counts
+	x.direct = x.direct + 1
+	n := x.temp
+	x.temp = n + 1
+	w.counts.nested = w.counts.nested + 1
+
+	n = w.counts.chain
+	twice := 2 * n
+	w.counts.chain = twice + 1
+
+	n = int(x.converted)
+	x.converted = Count(n + 1)
+
+	n = x.branch
+	x.branch = n + 1
+	if n > 0 {
+		println("positive")
+	}
+
+	n = x.printed
+	x.printed = n + 1
+	println(n)
+
+	other.counts.copied = w.counts.copied + 1
+	observe(&x.escaped)
+}
+
+func observe(p *int) { println(*p) }
+
+func conditional(c, other *Counts, inc bool) {
+	n := c.conditional
+	if inc {
+		n++
+	}
+	c.conditional = n
+
+	n = c.observed
+	if inc {
+		n++
+	}
+	c.observed = n
+	println(n)
+
+	n = c.transferred
+	if inc {
+		n++
+	}
+	other.transferred = n
+}
+
+func shift(cs []*Counts) {
+	var previous int
+	for _, c := range cs {
+		n := c.carried
+		c.carried = previous
+		previous = n
+	}
+}
+
+type Item struct{ global, promoted, changed int }
+type Holder struct{ *Item }
+
+var p = new(Item)
+
+func change() int {
+	p = new(Item)
+	return 1
+}
+
+func reload(h *Holder) {
+	p.global = p.global + 1
+	h.promoted = h.promoted + 1
+	p.changed = change() + p.changed
+}
+
+type Element struct{ indexed, fixed, shifted, other, carried int }
+
+func updateElements(xs, ys []Element) {
+	xs[0].fixed = xs[0].fixed + 1
+	xs[0].shifted = xs[1].shifted + 1
+	xs[0].other = ys[0].other + 1
+	var prev int
+	for i := range xs {
+		xs[i].indexed = xs[i].indexed + 1
+		next := xs[i].carried
+		xs[i].carried = prev
+		prev = next
+	}
+}
+
+func main() {
+	updateElements(make([]Element, 2), make([]Element, 2))
+	reload(&Holder{p})
+	update(new(Wrapper), new(Wrapper))
+	a, b := new(Counts), new(Counts)
+	conditional(a, b, true)
+	shift([]*Counts{a, b})
+}
