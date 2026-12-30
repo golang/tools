@@ -107,6 +107,59 @@ const B = 2
 	}
 }
 
+func TestMCPCommandOtherDir(t *testing.T) {
+	// Test that a headless MCP server analyzes a file in its own module even
+	// if the server was started outside that module (golang/go#84388).
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	tree := writeTree(t, `
+-- m/go.mod --
+module example.com
+go 1.18
+
+-- m/a/a.go --
+package a
+
+func F() {}
+
+-- m/b/b.go --
+package b
+
+import "example.com/a"
+
+func _() { a.F() }
+`)
+
+	goplsCmd := exec.Command(os.Args[0], "mcp")
+	goplsCmd.Env = append(os.Environ(), "ENTRYPOINT=goplsMain")
+	goplsCmd.Dir = tree // not in a module
+	goplsCmd.Stderr = t.Output()
+
+	ctx := t.Context()
+	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "v0.0.1"}, nil)
+	mcpSession, err := client.Connect(ctx, &mcp.CommandTransport{Command: goplsCmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mcpSession.Close()
+
+	for _, test := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"go_symbol_references", map[string]any{"file": filepath.Join(tree, "m", "a", "a.go"), "symbol": "F"}, "b.go"},
+		{"go_diagnostics", map[string]any{"files": []string{filepath.Join(tree, "m", "b", "b.go")}}, "No diagnostics"},
+	} {
+		res, err := mcpSession.CallTool(ctx, &mcp.CallToolParams{Name: test.tool, Arguments: test.args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resultText(t, res); !strings.Contains(got, test.want) {
+			t.Errorf("CallTool(%s, %v) = %q, want containing %q", test.tool, test.args, got, test.want)
+		}
+	}
+}
+
 func TestMCPCommandLogging(t *testing.T) {
 	// Test that logging flags for headless MCP subcommand work as intended.
 	if !supportsFsnotify(runtime.GOOS) {
