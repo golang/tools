@@ -8,7 +8,7 @@ may contain the last reference to a local variable.
 
 -- go.mod --
 module testdata
-go 1.12
+go 1.18
 
 -- a/a0.go --
 package a
@@ -73,7 +73,7 @@ func _() {
 
 type T int
 
-func (T) empty() int {}
+func (T) empty() {}
 
 -- empty3 --
 package a
@@ -84,7 +84,7 @@ func _() {
 
 type T int
 
-func (T) empty() int {}
+func (T) empty() {}
 
 -- a/a4.go --
 package a
@@ -106,15 +106,15 @@ func _() {
 package a
 
 func _() {
-	go empty() //@ inline(re"empty", empty5)
+	go empty5() //@ inline(re"empty5", empty5)
 }
 
-func empty() {}
+func empty5() {}
 -- empty5 --
 package a
 
 func _() {
-	go func() {}() //@ inline(re"empty", empty5)
+	go func() {}() //@ inline(re"empty5", empty5)
 }
 
-func empty() {}
+func empty5() {}
