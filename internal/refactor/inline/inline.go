@@ -799,15 +799,27 @@ func (st *state) inlineCall() (*inlineCallResult, error) {
 	// Note: computation below should be expressed in terms of
 	// the args and params slices, not the raw material.
 
-	// Perform parameter substitution.
-	// May eliminate some elements of params/args.
-	substitute(logf, caller, params, args, callee.Effects, callee.Falcon, replaceCalleeID)
+	curParent := caller.Call.UnparenEnclosing().Parent()
+	// A go or defer statement evaluates its arguments at the call site before
+	// the body runs later, so skip optimizations that move argument evaluation
+	// or drop the call wrapper.
+	//
+	// TODO(hxjiang): re-enable safe optimizations for scheduled calls (e.g.
+	// dropping unused pure args, substituting constants, keeping variadic
+	// signatures, or direct call forwarding).
+	scheduled := is[*ast.GoStmt](curParent.Node()) || is[*ast.DeferStmt](curParent.Node())
+	if !scheduled {
+		substitute(logf, caller, params, args, callee.Effects, callee.Falcon, replaceCalleeID)
+	}
 
 	// Update the callee's signature syntax.
 	updateCalleeParams(calleeDecl, params)
 
 	// Create a var (param = arg; ...) decl for use by some strategies.
-	bindingDecl := createBindingDecl(logf, caller, args, params, calleeDecl, callee.Results)
+	var bindingDecl *bindingDeclInfo
+	if !scheduled {
+		bindingDecl = createBindingDecl(logf, caller, args, params, calleeDecl, callee.Results)
+	}
 
 	var remainingArgs []ast.Expr
 	for _, arg := range args {
@@ -940,12 +952,11 @@ func (st *state) inlineCall() (*inlineCallResult, error) {
 	//   or replaced by a binding decl,
 	// then the call expression can be replaced by the
 	// callee's body expression, suitably substituted.
-	if len(calleeDecl.Body.List) == 1 &&
+	if !scheduled && len(calleeDecl.Body.List) == 1 &&
 		is[*ast.ReturnStmt](calleeDecl.Body.List[0]) &&
 		len(calleeDecl.Body.List[0].(*ast.ReturnStmt).Results) > 0 { // not a bare return
 		results := calleeDecl.Body.List[0].(*ast.ReturnStmt).Results
 
-		curParent := caller.Call.UnparenEnclosing().Parent()
 		parent := curParent.Node()
 
 		// statement context
@@ -1167,7 +1178,6 @@ func (st *state) inlineCall() (*inlineCallResult, error) {
 	//
 	// The body may use defer, arbitrary control flow, and
 	// multiple returns.
-	curParent := caller.Call.UnparenEnclosing().Parent()
 	if ret, ok := curParent.Node().(*ast.ReturnStmt); ok &&
 		len(ret.Results) == 1 &&
 		tailCallSafeReturn(caller, calleeSymbol, callee) &&
