@@ -414,37 +414,56 @@ func (h *handler) fileOf(ctx context.Context, filePath string) (file.Handle, *ca
 // addModule ensures that the session has a view of the main module containing
 // dir, if any. Otherwise, a file in a module that isn't loaded would be
 // analyzed by itself, without the other files of its package and module.
+//
+// It doesn't add a module if the go.work file that applies to it is already
+// loaded but excludes it: that would only load the same workspace again.
 func (h *handler) addModule(ctx context.Context, dir string) error {
-	root := dir
-	for {
-		if info, err := os.Stat(filepath.Join(root, "go.mod")); err == nil && info.Mode().IsRegular() {
-			break
-		}
-		parent := filepath.Dir(root)
-		if parent == root {
-			return nil // not in a module
-		}
-		root = parent
+	if dir == "" {
+		return nil
 	}
-	rootURI := protocol.URIFromPath(root)
-	mod := protocol.URIFromPath(filepath.Join(root, "go.mod"))
+	mod := findUp(dir, "go.mod")
+	if mod == "" {
+		return nil // not in a module
+	}
+	root := mod.Dir()
+	work := findUp(root.Path(), "go.work")
 	for _, v := range h.session.Views() {
-		if v.Type() == cache.GoPackagesDriverView || slices.Contains(v.ModFiles(), mod) {
+		env := v.Folder().Env
+		if v.Type() == cache.GoPackagesDriverView ||
+			v.Folder().Dir == root ||
+			slices.Contains(v.ModFiles(), mod) ||
+			// An explicit GOWORK applies to all modules.
+			v.Type() == cache.GoWorkView && (env.ExplicitGOWORK != "" || v.GoWork() == work) {
 			return nil
 		}
 		// Dependencies belong to the views that import them.
-		env := v.Folder().Env
 		for _, lib := range []string{env.GOMODCACHE, env.GOROOT} {
-			if lib != "" && protocol.URIFromPath(lib).Encloses(rootURI) {
+			if lib != "" && protocol.URIFromPath(lib).Encloses(root) {
 				return nil
 			}
 		}
 	}
 	return h.lspServer.DidChangeWorkspaceFolders(ctx, &protocol.DidChangeWorkspaceFoldersParams{
 		Event: protocol.WorkspaceFoldersChangeEvent{
-			Added: []protocol.WorkspaceFolder{{URI: string(rootURI), Name: filepath.Base(root)}},
+			Added: []protocol.WorkspaceFolder{{URI: string(root), Name: root.Base()}},
 		},
 	})
+}
+
+// findUp returns the URI of the regular file with the given name in dir or its
+// closest parent directory that has one, or "" if there is none.
+func findUp(dir, name string) protocol.DocumentURI {
+	for {
+		file := filepath.Join(dir, name)
+		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() {
+			return protocol.URIFromPath(file)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 // checkForFileChanges checks for file changes in the transitive closure of

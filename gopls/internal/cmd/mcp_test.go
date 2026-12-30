@@ -110,6 +110,10 @@ const B = 2
 func TestMCPCommandOtherDir(t *testing.T) {
 	// Test that a headless MCP server analyzes a file in its own module even
 	// if the server was started outside that module (golang/go#84388).
+	if !supportsFsnotify(runtime.GOOS) {
+		// See golang/go#74580
+		t.Skipf("skipping on %s; fsnotify is not supported", runtime.GOOS)
+	}
 	testenv.NeedsExec(t) // stdio transport uses execve(2)
 	tree := writeTree(t, `
 -- m/go.mod --
@@ -157,6 +161,94 @@ func _() { a.F() }
 		if got := resultText(t, res); !strings.Contains(got, test.want) {
 			t.Errorf("CallTool(%s, %v) = %q, want containing %q", test.tool, test.args, got, test.want)
 		}
+	}
+}
+
+func TestMCPCommandExcludedModule(t *testing.T) {
+	// Test that a tool call for a file in a module that is excluded from the
+	// enclosing go.work file doesn't load the same workspace again, but that a
+	// module with a closer go.work file is still loaded.
+	if !supportsFsnotify(runtime.GOOS) {
+		// See golang/go#74580
+		t.Skipf("skipping on %s; fsnotify is not supported", runtime.GOOS)
+	}
+	testenv.NeedsExec(t) // stdio transport uses execve(2)
+	tree := writeTree(t, `
+-- go.work --
+go 1.18
+use ./in
+
+-- in/go.mod --
+module example.com/in
+go 1.18
+
+-- in/in.go --
+package in
+
+-- out/go.mod --
+module example.com/out
+go 1.18
+
+-- out/out.go --
+package out
+
+-- nested/go.work --
+go 1.18
+use ./m
+
+-- nested/m/go.mod --
+module example.com/m
+go 1.18
+
+-- nested/m/m.go --
+package m
+`)
+
+	for _, test := range []struct {
+		name          string
+		gowork        string // value of GOWORK
+		wantAfterOut  int    // number of workspaces after a call for out.go
+		wantAfterNest int    // number of workspaces after another call for m.go
+	}{
+		{"nearest", "", 1, 2},
+		{"explicit", filepath.Join(tree, "go.work"), 1, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			goplsCmd := exec.Command(os.Args[0], "mcp")
+			goplsCmd.Env = append(os.Environ(), "ENTRYPOINT=goplsMain", "GOWORK="+test.gowork)
+			goplsCmd.Dir = tree
+			goplsCmd.Stderr = t.Output()
+
+			ctx := t.Context()
+			client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "v0.0.1"}, nil)
+			mcpSession, err := client.Connect(ctx, &mcp.CommandTransport{Command: goplsCmd}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mcpSession.Close()
+
+			call := func(tool string, args map[string]any) string {
+				t.Helper()
+				res, err := mcpSession.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.IsError {
+					t.Fatalf("CallTool(%s, %v) failed: %s", tool, args, resultText(t, res))
+				}
+				return resultText(t, res)
+			}
+			check := func(file string, want int) {
+				t.Helper()
+				call("go_diagnostics", map[string]any{"files": []string{file}})
+				summary := call("go_workspace", map[string]any{})
+				if got := strings.Count(summary, "go workspace defined by"); got != want {
+					t.Errorf("after go_diagnostics(%s), got %d workspaces, want %d:\n%s", file, got, want, summary)
+				}
+			}
+			check(filepath.Join(tree, "out", "out.go"), test.wantAfterOut)
+			check(filepath.Join(tree, "nested", "m", "m.go"), test.wantAfterNest)
+		})
 	}
 }
 
