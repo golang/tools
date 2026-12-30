@@ -109,10 +109,16 @@ func TestMap(t *testing.T) {
 
 	// Now: {*string: "*string again", <-chan int: "<-chan int"}
 
-	want1 := "{*string: \"*string again\", <-chan int: \"<-chan int\"}"
-	want2 := "{<-chan int: \"<-chan int\", *string: \"*string again\"}"
+	want1 := "{*string: *string again, <-chan int: <-chan int}"
+	want2 := "{<-chan int: <-chan int, *string: *string again}"
 	if s := tmap.String(); s != want1 && s != want2 {
 		t.Errorf("String(): got %s, want %s", s, want1)
+	}
+
+	var imap typeutil.Map
+	imap.Set(tInt, 42)
+	if s, want := imap.String(), "{int: 42}"; s != want {
+		t.Errorf("String(): got %s, want %s", s, want)
 	}
 
 	want1 = "{*string, <-chan int}"

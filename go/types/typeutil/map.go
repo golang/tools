@@ -158,7 +158,7 @@ func (m *Map) toString(values bool) string {
 		sep = ", "
 		fmt.Fprint(&buf, key)
 		if values {
-			fmt.Fprintf(&buf, ": %q", value)
+			fmt.Fprintf(&buf, ": %v", value)
 		}
 	})
 	fmt.Fprint(&buf, "}")
