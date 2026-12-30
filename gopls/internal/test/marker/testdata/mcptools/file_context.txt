@@ -10,9 +10,15 @@ module example.com
 -- a/main.go --
 package main
 
-import "example.com/a/other"
+import (
+	"example.com/a/other"
+	"example.com/a/p1"
+	"example.com/a/p2"
+	"example.com/a/p3"
+)
 
 func main() { //@mcptool("go_file_context", `{"file": "$WORKDIR/a/main.go"}`, output=content)
+	_, _, _ = p3.X, p2.X, p1.X // not in the order of the output
 	other.Foo()
 	_ = other.Bar
 }
@@ -29,6 +35,21 @@ var Bar int // line comments get dropped
 
 var Baz string // Baz is not referenced
 
+-- a/p1/p1.go --
+package p1
+
+var X int
+
+-- a/p2/p2.go --
+package p2
+
+var X int
+
+-- a/p3/p3.go --
+package p3
+
+var X int
+
 -- @content --
 File `$WORKDIR/a/main.go` is in package "example.com/a".
 Below is a summary of the APIs it uses from other files.
@@ -39,5 +60,20 @@ Referenced declarations from $WORKDIR/a/other/other.go (package "example.com/a/o
 func Foo()
 
 var Bar int
+```
+
+Referenced declarations from $WORKDIR/a/p1/p1.go (package "example.com/a/p1"):
+```go
+var X int
+```
+
+Referenced declarations from $WORKDIR/a/p2/p2.go (package "example.com/a/p2"):
+```go
+var X int
+```
+
+Referenced declarations from $WORKDIR/a/p3/p3.go (package "example.com/a/p3"):
+```go
+var X int
 ```
 

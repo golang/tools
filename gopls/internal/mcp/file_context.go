@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -73,7 +75,8 @@ func (h *handler) fileContextHandler(ctx context.Context, req *mcp.CallToolReque
 	fmt.Fprintf(&result, "File `%s` is in package %q.\n", params.File, pkg.Metadata().PkgPath)
 	fmt.Fprintf(&result, "Below is a summary of the APIs it uses from other files.\n")
 	fmt.Fprintf(&result, "To read the full API of any package, use go_package_api.\n")
-	for uri, decls := range otherFiles {
+	for _, uri := range slices.Sorted(maps.Keys(otherFiles)) {
+		decls := otherFiles[uri]
 		pkgPath := "UNKNOWN"
 		md, err := snapshot.NarrowestMetadataForFile(ctx, uri)
 		if err != nil {
