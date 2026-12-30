@@ -2882,17 +2882,26 @@ func duplicable(info *types.Info, e ast.Expr) bool {
 		fun := info.TypeOf(e.Fun)
 		arg := info.TypeOf(e.Args[0])
 
-		switch fun := fun.Underlying().(type) {
-		case *types.Slice:
+		// Converting to a type parameter (e.g. T(s) where T ~[]byte) is not
+		// duplicable because T may instantiate to []byte or []rune and allocate.
+		if is[*types.TypeParam](types.Unalias(fun)) {
+			return false
+		}
+
+		if slice, ok := fun.Underlying().(*types.Slice); ok {
 			// Do not mark []byte(string) and []rune(string) as duplicable.
-			elem, ok := fun.Elem().Underlying().(*types.Basic)
+			elem, ok := slice.Elem().Underlying().(*types.Basic)
 			if ok && (elem.Kind() == types.Rune || elem.Kind() == types.Byte) {
+				// Converting a type-parameter operand to []byte/[]rune (e.g. []byte(s)
+				// where s has type S ~string) is not duplicable because S may
+				// instantiate to string and allocate.
+				if is[*types.TypeParam](types.Unalias(arg)) {
+					return false
+				}
 				from, ok := arg.Underlying().(*types.Basic)
 				isString := ok && from.Info()&types.IsString != 0
 				return !isString
 			}
-		case *types.TypeParam:
-			return false // be conservative
 		}
 		return true
 

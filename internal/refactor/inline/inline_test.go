@@ -628,6 +628,24 @@ func f1(i int) int { return i + 1 }`,
 				`func _() { f(F(f1))  }`,
 				`func _() { print(F(f1), F(f1)) }`,
 			},
+			{
+				"Conversions to type parameters are not duplicable.",
+				`func f(x any) { print(x, x) }`,
+				`func _[T ~[]byte](s string) { f(T(s)) }`,
+				`func _[T ~[]byte](s string) {
+	var x any = T(s)
+	print(x, x)
+}`,
+			},
+			{
+				"Conversions from string-constrained type parameters to byte slice are not duplicable.",
+				`func f(b []byte) { print(b, b) }`,
+				`func _[S ~string](s S) { f([]byte(s)) }`,
+				`func _[S ~string](s S) {
+	b := []byte(s)
+	print(b, b)
+}`,
+			},
 		})
 	})
 }
