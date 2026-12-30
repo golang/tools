@@ -2866,7 +2866,8 @@ func duplicable(info *types.Info, e ast.Expr) bool {
 		return false
 
 	case *ast.CallExpr:
-		// Treat type conversions as duplicable if they do not observably allocate.
+		// Treat type conversions as duplicable if the operand is duplicable
+		// and the conversion does not observably allocate.
 		// The only cases of observable allocations are
 		// the `[]byte(string)` and `[]rune(string)` conversions.
 		//
@@ -2876,6 +2877,9 @@ func duplicable(info *types.Info, e ast.Expr) bool {
 		// which is observable.
 
 		if !info.Types[e.Fun].IsType() { // check whether e.Fun is a type conversion
+			return false
+		}
+		if !duplicable(info, e.Args[0]) {
 			return false
 		}
 
@@ -2907,9 +2911,21 @@ func duplicable(info *types.Info, e ast.Expr) bool {
 
 	case *ast.SelectorExpr:
 		if seln, ok := info.Selections[e]; ok {
-			// A field or method selection x.f is referentially
-			// transparent if it does not indirect a pointer.
-			return !indirectSelection(seln)
+			switch seln.Kind() {
+			case types.MethodExpr:
+				// A method expression T.f acts like a
+				// reference to a func decl, so it is duplicable.
+				return true
+
+			case types.MethodVal, types.FieldVal:
+				// A field or method selection x.f is duplicable
+				// if x is duplicable and the selection does
+				// not indirect a pointer.
+				return !indirectSelection(seln) && duplicable(info, e.X)
+
+			default:
+				panic(seln)
+			}
 		}
 		// A qualified identifier pkg.Name is referentially transparent.
 		return true
