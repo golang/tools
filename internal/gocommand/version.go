@@ -8,12 +8,17 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"slices"
-	"strings"
+	"strconv"
 )
 
-// GoVersion reports the minor version number of the highest release
-// tag built into the go command on the PATH.
+// goVersionRx matches the language version in the value of GOVERSION,
+// such as "go1.27.5" or "go1.28-devel_79b1dcbf0c".
+var goVersionRx = regexp.MustCompile(`\bgo1\.(\d+)`)
+
+// GoVersion reports the minor version number of the go command that
+// runs in the invocation's directory. If the go command on the PATH
+// switches to another toolchain because of the go or toolchain line in
+// go.{work,mod}, that is the version of the selected toolchain.
 //
 // Note that this may be higher than the version of the go tool used
 // to build this application, and thus the versions of the standard
@@ -22,34 +27,20 @@ import (
 // go used to build the application, or report an error that the
 // application is too old to use the go command on the PATH.
 func GoVersion(ctx context.Context, inv Invocation, r *Runner) (int, error) {
-	inv.Verb = "list"
-	inv.Args = []string{"-e", "-f", `{{context.ReleaseTags}}`, `--`, `unsafe`}
-	inv.BuildFlags = nil // This is not a build command.
-	inv.ModFlag = ""
-	inv.ModFile = ""
-	// Set GO111MODULE=off so that we are immune to errors in go.{work,mod}.
-	// Unfortunately, this breaks the Go 1.21+ toolchain directive and
-	// may affect the set of ReleaseTags; see #68495.
-	inv.Env = append(slices.Clip(inv.Env), "GO111MODULE=off")
+	// Unlike go list, go env doesn't load the main module,
+	// so it is immune to most errors in go.{work,mod}.
+	inv.Verb = "env"
+	inv.Args = []string{"GOVERSION"}
 
-	stdoutBytes, err := r.Run(ctx, inv)
+	stdout, err := r.Run(ctx, inv)
 	if err != nil {
 		return 0, err
 	}
-	stdout := stdoutBytes.String()
-	if len(stdout) < 3 {
-		return 0, fmt.Errorf("bad ReleaseTags output: %q", stdout)
+	m := goVersionRx.FindStringSubmatch(stdout.String())
+	if m == nil {
+		return 0, fmt.Errorf("bad GOVERSION output: %q", stdout)
 	}
-	// Split up "[go1.1 go1.15]" and return highest go1.X value.
-	tags := strings.Fields(stdout[1 : len(stdout)-2])
-	for _, tag := range slices.Backward(tags) {
-		var version int
-		if _, err := fmt.Sscanf(tag, "go1.%d", &version); err != nil {
-			continue
-		}
-		return version, nil
-	}
-	return 0, fmt.Errorf("no parseable ReleaseTags in %v", tags)
+	return strconv.Atoi(m[1])
 }
 
 // GoVersionOutput returns the complete output of the go version command.
