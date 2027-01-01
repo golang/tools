@@ -685,6 +685,19 @@ func BenchmarkInsertProbeSparse_100_10000(b *testing.B) {
 	benchmarkInsertProbeSparse(b, 100, 1000)
 }
 
+func BenchmarkInsertIncreasing(b *testing.B) {
+	for _, n := range []int{10_000, 100_000, 1_000_000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			for b.Loop() {
+				var s intsets.Sparse
+				for x := range n {
+					s.Insert(x)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkUnionDifferenceSparse(b *testing.B) {
 	prng := rand.New(rand.NewSource(0))
 	for b.Loop() {
