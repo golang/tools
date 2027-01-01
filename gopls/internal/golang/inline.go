@@ -214,6 +214,11 @@ func canInlineVariable(info *types.Info, curFile inspector.Cursor, start, end to
 		}
 	case edge.AssignStmt_Lhs:
 		// v := expr
+		if curParent.ParentEdgeKind() == edge.TypeSwitchStmt_Assign {
+			// switch v := expr.(type) { ... }
+			// The operand expr.(type) is valid only here (golang/go#84374).
+			break
+		}
 		stmt := curParent.Node().(*ast.AssignStmt)
 		if len(stmt.Lhs) == len(stmt.Rhs) {
 			return curUse, curParent.ChildAt(edge.AssignStmt_Rhs, index), true
