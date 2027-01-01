@@ -39,14 +39,32 @@ func (h *handler) workspaceHandler(ctx context.Context, req *mcp.CallToolRequest
 	views := h.session.Views()
 	if params.Dir != "" {
 		targetURI := parseDirURI(params.Dir)
+		project, err := h.selectProject(ctx, targetURI.Path())
+		if err != nil {
+			return nil, nil, err
+		}
 		var matched []*cache.View
-		for _, v := range views {
-			if v.Root().Encloses(targetURI) || targetURI.Encloses(v.Root()) {
+		if project != "" {
+			// The view's root may be elsewhere, if the project is in a workspace.
+			snapshot, release, err := h.session.SnapshotOf(ctx, project)
+			if err != nil {
+				return nil, nil, err
+			}
+			matched = append(matched, snapshot.View())
+			release()
+		}
+		for _, v := range h.session.Views() {
+			if (v.Root().Encloses(targetURI) || targetURI.Encloses(v.Root())) && !slices.Contains(matched, v) {
 				matched = append(matched, v)
 			}
 		}
 		if len(matched) > 0 {
 			views = matched
+		} else if h.headless != nil {
+			// Don't describe other projects, unless dir is in a dependency of one.
+			if mod, work := findModFiles(targetURI.Path(), true); mod == "" && work == "" {
+				views = nil
+			}
 		}
 	}
 	for _, v := range views {
@@ -56,16 +74,15 @@ func (h *handler) workspaceHandler(ctx context.Context, req *mcp.CallToolRequest
 		}
 		defer release()
 
-		pkgs := snapshot.WorkspacePackages()
-
-		// Special case: check if it's likely that this isn't actually a Go workspace.
-		if len(views) == 1 && // only view
-			(v.Type() == cache.AdHocView || v.Type() == cache.GoPackagesDriverView) && // not necessarily Go code
-			pkgs.Len() == 0 { // no packages
-
-			return &mcp.CallToolResult{
-				Content: []mcp.Content{&mcp.TextContent{Text: "This is not a Go workspace. To work on Go code, open a directory inside a Go module."}},
-			}, nil, nil
+		// Special case: skip views that likely aren't actually Go workspaces.
+		if v.Type() == cache.AdHocView || v.Type() == cache.GoPackagesDriverView { // not necessarily Go code
+			pkgs, err := snapshot.WorkspaceMetadata(ctx) // awaits (re)loading
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			if err != nil || len(pkgs) == 0 {
+				continue
+			}
 		}
 
 		dir := v.Root().Path()
@@ -91,11 +108,18 @@ func (h *handler) workspaceHandler(ctx context.Context, req *mcp.CallToolRequest
 		fmt.Fprintln(&summary)
 		const summarizePackages = false
 		if summarizePackages {
-			summaries := packageSummaries(snapshot, pkgs)
+			summaries := packageSummaries(snapshot, snapshot.WorkspacePackages())
 			fmt.Fprintf(&summary, "It contains the following Go packages:\n")
 			fmt.Fprintf(&summary, "\t%s\n", strings.Join(summaries, "\n\t"))
 			fmt.Fprintln(&summary)
 		}
+	}
+	if summary.Len() == 0 {
+		text := "This is not a Go workspace. To work on Go code, open a directory inside a Go module."
+		if h.headless != nil {
+			text = "This is not a Go workspace. To work on Go code, set the dir parameter to a directory inside a Go module."
+		}
+		return textResult(text), nil, nil
 	}
 	return textResult(summary.String()), nil, nil
 }

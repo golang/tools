@@ -37,6 +37,14 @@ gopls mcp
 
 This runs a standalone gopls instance that speaks MCP over stdin/stdout.
 
+The directory in which it starts need not be a Go module. When a tool call
+names a file or directory, gopls loads the module or workspace that contains
+it. Calls that don't, such as `go_search`, may be preceded by a call to
+`go_workspace` with a `dir` parameter to choose the module.
+
+In this mode, gopls doesn't watch the file system. Instead, it checks the
+modules it has loaded for changed files at the start of each tool call.
+
 ## Instructions to the model
 
 This gopls MCP server includes model instructions for its usage, describing

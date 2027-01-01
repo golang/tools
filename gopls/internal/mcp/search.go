@@ -23,6 +23,17 @@ func (h *handler) searchHandler(ctx context.Context, req *mcp.CallToolRequest, p
 	if len(query) == 0 {
 		return nil, nil, fmt.Errorf("empty query")
 	}
+	for _, view := range h.session.Views() { // Symbol searches all views
+		snapshot, release, err := view.Snapshot()
+		if err != nil {
+			continue // view is shut down
+		}
+		err = h.loadNewPackages(ctx, snapshot)
+		release()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	syms, err := h.lspServer.Symbol(ctx, &protocol.WorkspaceSymbolParams{
 		Query: params.Query,
 	})

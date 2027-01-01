@@ -143,17 +143,20 @@ func (s *Session) NewView(ctx context.Context, folder *Folder) (*View, *Snapshot
 	}
 	view, snapshot, release := s.createView(ctx, def)
 	s.views = append(s.views, view)
-	s.viewMap[folder.Dir.Clean()] = view
+	s.viewMap = map[protocol.DocumentURI]*View{ // reset view associations
+		folder.Dir.Clean(): view,
+	}
 	return view, snapshot, release, nil
 }
 
-// HasView checks whether the uri's view exists.
+// HasView reports whether there is a view for the folder uri.
 func (s *Session) HasView(uri protocol.DocumentURI) bool {
 	uri = uri.Clean()
 	s.viewMu.Lock()
 	defer s.viewMu.Unlock()
-	_, ok := s.viewMap[uri]
-	return ok
+	return slices.ContainsFunc(s.views, func(v *View) bool {
+		return v.folder.Dir.Clean() == uri
+	})
 }
 
 // createView creates a new view, with an initial snapshot that retains the

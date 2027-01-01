@@ -14,6 +14,7 @@ import (
 	"go/build"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -762,6 +763,31 @@ func isLoadablePackagePath(pkgPath PackagePath) bool {
 		return false
 	}
 	return true
+}
+
+// LoadNewPackages loads metadata for the packages containing the given Go
+// files, if it is not already known. It is for use when files are created in
+// directories that did not previously contain a package: [Session.DidModifyFiles]
+// causes only known packages to be reloaded.
+func (s *Snapshot) LoadNewPackages(ctx context.Context, files []protocol.DocumentURI) error {
+	if err := s.awaitLoaded(ctx); err != nil {
+		return err
+	}
+	g := s.MetadataGraph()
+	dirs := make(set.Set[string])
+	for _, uri := range files {
+		if len(g.ForFile[uri]) == 0 && !inVendor(uri) && !s.IgnoredFile(uri) {
+			dirs.Insert(uri.DirPath())
+		}
+	}
+	if len(dirs) == 0 {
+		return nil
+	}
+	var scopes []loadScope
+	for _, dir := range slices.Sorted(maps.Keys(dirs)) {
+		scopes = append(scopes, packageLoadScope(dir)) // go list accepts directories too
+	}
+	return s.load(ctx, NoNetwork, scopes...)
 }
 
 // MetadataForFile returns a new slice containing metadata for each
