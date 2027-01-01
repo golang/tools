@@ -43,6 +43,7 @@ import (
 	"golang.org/x/tools/gopls/internal/util/frob"
 	"golang.org/x/tools/gopls/internal/util/persistent"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
+	"golang.org/x/tools/gopls/internal/util/tokeninternal"
 	"golang.org/x/tools/internal/analysis/driverutil"
 	"golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/collection/set"
@@ -76,7 +77,8 @@ import (
    this gopls process, or another gopls process on the same machine, has
    already performed this analysis step, runCached will make a cache hit and
    load the serialized summary of the results. If not, it will have to proceed
-   to run() to parse and type-check the package and then apply a set of
+   to run() to parse and type-check the package (unless its handle holds a
+   type-checked package already) and then apply a set of
    analyzers to it. (The set of analyzers applied to a single package itself
    forms a graph of "actions", and it too is evaluated in parallel postorder;
    these dependency edges within the same package are called "horizontal".)
@@ -448,7 +450,7 @@ func (an *analysisNode) decrefPreds() {
 //
 // Each node's run method is called in parallel postorder. On success,
 // its summary field is populated, either from the cache (hit), or by
-// type-checking and analyzing syntax (miss).
+// type-checking (if necessary) and analyzing syntax (miss).
 type analysisNode struct {
 	parseCache      *parseCache                 // shared parse cache
 	fsource         file.Source                 // Snapshot.ReadFile, for use by Pass.ReadFile
@@ -614,7 +616,7 @@ func (an *analysisNode) cacheKey() file.Hash {
 // Postcondition: on success, the analyzeSummary.Actions
 // key set is {a.Name for a in analyzers}.
 func (an *analysisNode) run(ctx context.Context) (*analyzeSummary, error) {
-	// Type-check the package syntax.
+	// Type-check the package syntax, or reuse the package stored on the handle.
 	pkg, err := an.typeCheck(ctx)
 	if err != nil {
 		return nil, err
@@ -732,8 +734,16 @@ filterErrors:
 		}
 	}
 
+	// Analyzers may add files to the FileSet, so use a clone for an open
+	// package, as its Package may be stored on the handle and reused.
+	fset := ppkg.FileSet()
+	if an.ph.isOpen {
+		fset = tokeninternal.CloneFileSet(fset)
+	}
+
 	return &analysisPackage{
 		pkg:          ppkg,
+		fset:         fset,
 		files:        files,
 		typeErrors:   typeErrors,
 		compiles:     compiles,
@@ -801,9 +811,10 @@ func typesLookup(pkg *types.Package) func(string) *types.Package {
 // syntax trees, used transiently during its type-checking and analysis.
 type analysisPackage struct {
 	pkg          *Package
-	files        []*ast.File   // same as parsed[i].File
-	typeErrors   []types.Error // filtered type checker errors
-	compiles     bool          // package is transitively free of list/parse/type errors
+	fset         *token.FileSet // pkg.FileSet(), or a clone if pkg is open
+	files        []*ast.File    // same as parsed[i].File
+	typeErrors   []types.Error  // filtered type checker errors
+	compiles     bool           // package is transitively free of list/parse/type errors
 	factsDecoder *facts.Decoder
 }
 
@@ -966,7 +977,7 @@ func (act *action) exec(ctx context.Context) (any, *actionSummary, error) {
 
 	pass := &analysis.Pass{
 		Analyzer:     analyzer,
-		Fset:         apkg.pkg.FileSet(),
+		Fset:         apkg.fset,
 		Files:        apkg.files,
 		OtherFiles:   nil, // since gopls doesn't handle non-Go (e.g. asm) files
 		IgnoredFiles: nil, // zero-config gopls should analyze these files in another view
@@ -982,11 +993,11 @@ func (act *action) exec(ctx context.Context) (any, *actionSummary, error) {
 			// ValidateFixes allows a fix.End to be slightly beyond
 			// EOF to avoid spurious assertions when reporting
 			// fixes as the end of truncated files; see #71659.
-			if err := driverutil.ValidateFixes(apkg.pkg.FileSet(), analyzer, d.SuggestedFixes); err != nil {
+			if err := driverutil.ValidateFixes(apkg.fset, analyzer, d.SuggestedFixes); err != nil {
 				bug.Reportf("invalid SuggestedFixes: %v", err)
 				d.SuggestedFixes = nil
 			}
-			diagnostic, err := toGobDiagnostic(apkg.pkg, analyzer, d)
+			diagnostic, err := toGobDiagnostic(apkg, analyzer, d)
 			if err != nil {
 				// Don't bug.Report here: these errors all originate in
 				// posToLocation, and we can more accurately discriminate
@@ -1177,12 +1188,12 @@ type gobTextEdit struct {
 
 // toGobDiagnostic converts an analysis.Diagnosic to a serializable gobDiagnostic,
 // which requires expanding token.Pos positions into protocol.Location form.
-func toGobDiagnostic(pkg *Package, a *analysis.Analyzer, diag analysis.Diagnostic) (gobDiagnostic, error) {
+func toGobDiagnostic(apkg *analysisPackage, a *analysis.Analyzer, diag analysis.Diagnostic) (gobDiagnostic, error) {
 	var fixes []gobSuggestedFix
 	for _, fix := range diag.SuggestedFixes {
 		var gobEdits []gobTextEdit
 		for _, textEdit := range fix.TextEdits {
-			loc, err := diagnosticPosToLocation(pkg, false, textEdit.Pos, textEdit.End)
+			loc, err := diagnosticPosToLocation(apkg, false, textEdit.Pos, textEdit.End)
 			if err != nil {
 				return gobDiagnostic{}, fmt.Errorf("in SuggestedFixes: %w", err)
 			}
@@ -1202,7 +1213,7 @@ func toGobDiagnostic(pkg *Package, a *analysis.Analyzer, diag analysis.Diagnosti
 		// The position of RelatedInformation may be
 		// within another (dependency) package.
 		const allowDeps = true
-		loc, err := diagnosticPosToLocation(pkg, allowDeps, r.Pos, r.End)
+		loc, err := diagnosticPosToLocation(apkg, allowDeps, r.Pos, r.End)
 		if err != nil {
 			return gobDiagnostic{}, fmt.Errorf("in Related: %w", err)
 		}
@@ -1212,7 +1223,7 @@ func toGobDiagnostic(pkg *Package, a *analysis.Analyzer, diag analysis.Diagnosti
 		})
 	}
 
-	loc, err := diagnosticPosToLocation(pkg, false, diag.Pos, diag.End)
+	loc, err := diagnosticPosToLocation(apkg, false, diag.Pos, diag.End)
 	if err != nil {
 		return gobDiagnostic{}, err
 	}
@@ -1242,12 +1253,12 @@ func toGobDiagnostic(pkg *Package, a *analysis.Analyzer, diag analysis.Diagnosti
 
 // diagnosticPosToLocation converts from token.Pos to protocol form, in the
 // context of the specified package and, optionally, its dependencies.
-func diagnosticPosToLocation(pkg *Package, allowDeps bool, start, end token.Pos) (protocol.Location, error) {
+func diagnosticPosToLocation(apkg *analysisPackage, allowDeps bool, start, end token.Pos) (protocol.Location, error) {
 	if end == token.NoPos {
 		end = start
 	}
 
-	fset := pkg.FileSet()
+	fset := apkg.fset
 	tokFile := fset.File(start)
 
 	// Find existing mapper by file name.
@@ -1257,7 +1268,7 @@ func diagnosticPosToLocation(pkg *Package, allowDeps bool, start, end token.Pos)
 		mapper *protocol.Mapper
 		fixed  bool
 	)
-	for _, p := range pkg.CompiledGoFiles() {
+	for _, p := range apkg.pkg.CompiledGoFiles() {
 		if p.Tok.Name() == tokFile.Name() {
 			mapper = p.Mapper
 			fixed = p.Fixed() // suppress some assertions after parser recovery

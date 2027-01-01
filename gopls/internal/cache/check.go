@@ -345,14 +345,6 @@ func (b *typeCheckBatch) handleSyntaxPackage(ctx context.Context, i int, id Pack
 		return nil // skip: not needed
 	}
 
-	// Check if we have a syntax package stored on ph.
-	//
-	// This was checked in [Snapshot.forEachPackage], but may have since changed.
-	if ph.state >= validPackage {
-		post(i, ph.pkgData.pkg)
-		return nil
-	}
-
 	pkg, err := b.getPackage(ctx, ph)
 	if err != nil {
 		return err
@@ -362,8 +354,17 @@ func (b *typeCheckBatch) handleSyntaxPackage(ctx context.Context, i int, id Pack
 	return nil
 }
 
-// getPackage type checks one [Package] in the batch.
+// getPackage returns the [Package] for ph, type checking it in the batch
+// unless ph already stores one.
 func (b *typeCheckBatch) getPackage(ctx context.Context, ph *packageHandle) (*Package, error) {
+	// Check if we have a syntax package stored on ph.
+	//
+	// Analysis relies on this check, as it does not use [Snapshot.forEachPackage].
+	// Other callers checked this there, but the state may have since changed.
+	if ph.state >= validPackage {
+		return ph.pkgData.pkg, nil
+	}
+
 	return b.syntaxPackages.get(ctx, ph.mp.ID, func(ctx context.Context) (*Package, error) {
 		// Wait for predecessors.
 		// Record imports of this package to avoid redundant work in typesConfig.
