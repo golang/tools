@@ -38,6 +38,7 @@ func newRefreshTimer(refresh func()) *refreshTimer {
 }
 
 // stop stops any future scheduled refresh.
+// Once stopped, the timer cannot be rescheduled.
 func (t *refreshTimer) stop() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -59,7 +60,7 @@ func (t *refreshTimer) schedule() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if t.timer == nil {
+	if t.timer == nil && t.refreshFn != nil {
 		// Don't refresh more than twice per minute.
 		// Don't spend more than ~2% of the time refreshing.
 		delay := max(30*time.Second, 50*t.duration)
@@ -156,7 +157,8 @@ func newImportsState(backgroundCtx context.Context, modCache *sharedModCache, en
 
 // modcacheState holds a modindex.Index and controls its updates.
 type modcacheState struct {
-	gomodcache string
+	gomodcache   string
+	refreshTimer *refreshTimer
 
 	// (index, indexErr) is zero in the initial state.
 	// Thereafter they hold the memoized result pair for getIndex.
@@ -167,10 +169,13 @@ type modcacheState struct {
 
 // newModcacheState constructs a new modcacheState for goimports
 // and starts a background update of the module cache index.
+// The returned state also refreshes its index in the background after each
+// call to [modcacheState.getIndex], until [modcacheState.stopTimer] is called.
 func newModcacheState(gomodcache string) *modcacheState {
 	s := &modcacheState{
 		gomodcache: gomodcache,
 	}
+	s.refreshTimer = newRefreshTimer(s.refreshIndex)
 	// Do not wait for refreshIndex during View.shutdown (which holds
 	// Session.viewMu): modindex.Update is not cancellable and can take
 	// many seconds on a large or cold GOMODCACHE.
@@ -179,7 +184,13 @@ func newModcacheState(gomodcache string) *modcacheState {
 }
 
 // getIndex reads the module cache index.
+//
+// Any call to getIndex schedules a refresh of the index at some point in
+// the future, if such a refresh is not already scheduled, as
+// [importsState.runProcessEnvFunc] does for the imports state.
 func (s *modcacheState) getIndex() (*modindex.Index, error) {
+	defer s.refreshTimer.schedule()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -206,6 +217,12 @@ func (s *modcacheState) refreshIndex() {
 		s.index, s.indexErr = index, nil // success
 	}
 	s.mu.Unlock()
+}
+
+// stopTimer stops scheduled refreshes of the module cache index.
+// It does not wait for a refresh that is already running.
+func (s *modcacheState) stopTimer() {
+	s.refreshTimer.stop()
 }
 
 // stopTimer stops scheduled refreshes of this imports state.
