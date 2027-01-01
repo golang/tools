@@ -17,12 +17,12 @@ func (A) F() {} // unreachable
 type B int // a reflect type
 
 func (*B) f() {} // reachable via interface invoke
-func (*B) F() {} // reachable: exported method of reflect type
+func (*B) F() {} // unreachable: the program does not use reflection
 
 type B2 int // a reflect type, and *B2 also
 
 func (B2) f() {} // reachable via interface invoke
-func (B2) g() {} // reachable: exported method of reflect type
+func (B2) g() {} // unreachable
 
 type C string // not instantiated
 
@@ -71,7 +71,7 @@ func dead() {
 //  reachable (A).f
 // !reachable (A).F
 //  reachable (*B).f
-//  reachable (*B).F
+// !reachable (*B).F
 //  reachable (B2).f
 // !reachable (B2).g
 //  reachable (*B2).f

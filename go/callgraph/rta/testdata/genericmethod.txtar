@@ -5,6 +5,8 @@ go 1.27
 -- a/a.go --
 package main
 
+import "reflect"
+
 type C struct{}
 
 func (C) Foo[T any](x T) T { f(); return x }
@@ -15,8 +17,8 @@ func f() {}
 
 func g() {}
 
-// Sink makes C a runtime type, so that its exported methods become
-// potentially callable through reflection.
+// Sink makes C a runtime type, so that the call to reflect.Value.Method
+// makes its exported methods potentially callable through reflection.
 var Sink any
 
 func main() {
@@ -24,6 +26,7 @@ func main() {
 	c.Foo(1)
 	c.Foo("")
 	Sink = c
+	reflect.ValueOf(Sink).Method(0).Call(nil)
 }
 
 // WANT:

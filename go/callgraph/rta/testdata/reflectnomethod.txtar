@@ -1,0 +1,64 @@
+-- go.mod --
+module example.com
+go 1.18
+
+-- reflectnomethod.go --
+// Test of a program that uses reflection, but not to look up methods.
+//
+// The exported methods of runtime types are reachable only if they are
+// called, or if the runtime may call them to print the value of a panic.
+
+package main
+
+import "reflect"
+
+type I interface {
+	Called()
+	NotCalled()
+}
+
+type T struct{ X int }
+
+func (T) Called()    {}
+func (T) NotCalled() {}
+
+type E string
+
+func (E) Error() string { return "" }
+func (E) Other()        {}
+
+type S string
+
+func (S) String() string { return "" }
+
+type S2 string
+
+func (S2) String() int { return 0 } // not a fmt.Stringer
+
+func main() {
+	var i I = T{}
+	i.Called()
+
+	println(reflect.ValueOf(i).Field(0).Int(), reflect.TypeOf(i).String())
+
+	dead := func(any) {}
+	dead(S2(""))
+	if i == nil {
+		panic(E(""))
+	}
+	panic(S(""))
+}
+
+// WANT:
+//
+//  reachable (T).Called
+// !reachable (T).NotCalled
+//  reachable (E).Error
+// !reachable (E).Other
+//  reachable (S).String
+// !reachable (S2).String
+//
+//  rtype T
+//  rtype E
+//  rtype S
+//  rtype S2

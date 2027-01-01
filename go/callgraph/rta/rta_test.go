@@ -35,6 +35,9 @@ func TestRTA(t *testing.T) {
 		"testdata/generics.txtar",
 		"testdata/iface.txtar",
 		"testdata/reflectcall.txtar",
+		"testdata/reflectmethod.txtar",
+		"testdata/reflectnomethod.txtar",
+		"testdata/reflecttypemethod.txtar",
 		"testdata/rtype.txtar",
 		"testdata/multipkgs.txtar",
 	}

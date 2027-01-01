@@ -1,0 +1,57 @@
+# Test of an exported method that is never called, on a type that is
+# converted to an interface (golang/go#84195).
+
+# It is dead if nothing looks up methods using reflection.
+
+ deadcode -filter= example.com/noreflect
+ want "unreachable func: T.Dead"
+!want "unreachable func: T.Live"
+
+!deadcode -whylive=example.com/noreflect.T.Dead example.com/noreflect
+ want "function example.com/noreflect.T.Dead is dead code"
+
+# Otherwise it may be called that way.
+
+ deadcode -filter=example.com example.com/reflect
+!want "T.Dead"
+
+!deadcode -whylive=example.com/reflect.T.Dead example.com/reflect
+ want "example.com/reflect.T.Dead is reachable only through reflection"
+
+-- go.mod --
+module example.com
+go 1.18
+
+-- noreflect/main.go --
+package main
+
+import "fmt"
+
+type I interface {
+	Live()
+	Dead()
+}
+
+type T struct{}
+
+func (T) Live() {}
+func (T) Dead() {}
+
+func main() {
+	var i I = T{}
+	i.Live()
+	fmt.Println(i)
+}
+
+-- reflect/main.go --
+package main
+
+import "reflect"
+
+type T struct{}
+
+func (T) Dead() {}
+
+func main() {
+	reflect.ValueOf(T{}).Method(0).Call(nil)
+}
