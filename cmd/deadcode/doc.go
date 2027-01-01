@@ -14,8 +14,23 @@ reachable are reported as dead code, grouped by package.
 
 Packages are expressed in the notation of 'go list' (or other
 underlying build system if you are using an alternative
-golang.org/x/go/packages driver). Only executable (main) packages are
+golang.org/x/tools/go/packages driver). Only executable (main) packages are
 considered starting points for the analysis.
+
+With -decls, deadcode also reports uninstantiated types, unreferenced
+constants, and unreferenced struct fields. It looks for uses in reachable
+functions and package initializers, including expressions such as
+len(MyString("")) that the compiler folds to constants.
+
+A type is instantiated if the program creates a value of that type.
+For example, a value of type [1]T contains a value of type T, but a
+nil pointer of type *T does not. The report excludes type aliases
+and interfaces that can only be used as constraints.
+
+Deadcode may report a field used only to update itself, as in
+x.f = x.f + 1. It tracks such updates within a single function.
+It may miss uses of a field through reflection, unsafe, or operations
+on the entire struct, such as comparison.
 
 The -test flag causes it to analyze test executables too. Tests
 sometimes make use of functions that would otherwise appear to be dead
@@ -32,14 +47,14 @@ Example: show all dead code within the gopls module:
 
 	$ deadcode -test golang.org/x/tools/gopls/...
 
-The analysis can soundly analyze dynamic calls though func values,
+The analysis can soundly analyze dynamic calls through function values,
 interface methods, and reflection. However, it does not currently
 understand the aliasing created by //go:linkname directives, so it
 will fail to recognize that calls to a linkname-annotated function
 with no body in fact dispatch to the function named in the annotation.
 This may result in the latter function being spuriously reported as dead.
 
-By default, the tool does not report dead functions in generated files,
+By default, the tool does not report dead declarations in generated files,
 as determined by the special comment described in
 https://go.dev/s/generatedcode. Use the -generated flag to include them.
 
@@ -50,14 +65,13 @@ These methods have no other functionality (empty function body) and are never in
 Although marker interface methods are technically unreachable, removing them would break
 the interface implementation. Hence, the tool excludes them from the report.
 
-In any case, just because a function is reported as dead does not mean
-it is unconditionally safe to delete it. For example, a dead function
-may be referenced by another dead function, and a dead method may be
-required to satisfy an interface that is never called.
-Some judgement is required.
+A declaration reported as dead may still be needed for the program
+to compile. For example, a dead function may be referenced by another
+dead function, and a dead method may be required to satisfy an interface.
+A type may be used only in pointer types or function signatures.
 
 The analysis is valid only for a single GOOS/GOARCH/-tags configuration,
-so a function reported as dead may be live in a different configuration.
+so a declaration reported as dead may be live in a different configuration.
 Consider running the tool once for each configuration of interest.
 Consider using a line-oriented output format (see below) to make it
 easier to compute the intersection of results across all runs.
@@ -66,16 +80,17 @@ easier to compute the intersection of results across all runs.
 
 The command supports three output formats.
 
-With no flags, the command prints the name and location of each dead
-function in the form of a typical compiler diagnostic, for example:
+By default, the command prints one diagnostic per dead declaration.
+For example:
 
-	$ deadcode -f='{{range .Funcs}}{{println .Position}}{{end}}' -test ./gopls/...
+	$ deadcode -test ./gopls/...
 	gopls/internal/protocol/command.go:1206:6: unreachable func: openClientEditor
 	gopls/internal/template/parse.go:414:18: unreachable func: Parsed.WriteNode
 	gopls/internal/template/parse.go:419:18: unreachable func: wrNode.writeNode
 
-With the -json flag, the command prints an array of Package
-objects, as defined by the JSON schema (see below).
+With the -json flag, the command prints an array of Package objects
+(see JSON schema below). With -decls, a package may have an empty
+Funcs array and a non-empty Decls array.
 
 With the -f=template flag, the command executes the specified template
 on each Package record. So, this template shows dead functions grouped
@@ -91,8 +106,9 @@ by package:
 
 # Why is a function not dead?
 
-The -whylive=function flag explain why the named function is not dead
+The -whylive=function flag explains why the named function is not dead
 by showing an arbitrary shortest path to it from one of the main functions.
+This flag takes precedence over -decls.
 (To enumerate the functions in a program, or for more sophisticated
 call graph queries, use golang.org/x/tools/cmd/callgraph.)
 
@@ -119,9 +135,10 @@ is static or dynamic, and its source line number. For example:
 # JSON schema
 
 	type Package struct {
-		Name  string       // declared name
-		Path  string       // full import path
-		Funcs []Function   // list of dead functions within it
+		Name  string     // declared name
+		Path  string     // full import path
+		Funcs []Function // dead functions in this package
+		Decls []Decl     // additional results with -decls, omitted when empty
 	}
 
 	type Function struct {
@@ -129,6 +146,13 @@ is static or dynamic, and its source line number. For example:
 		Position  Position // file/line/column of function declaration
 		Generated bool     // function is declared in a generated .go file
 		Marker    bool     // function is a marker interface method
+	}
+
+	type Decl struct {
+		Name      string   // declared name or Type.Field
+		Kind      string   // "uninstantiated type", "unreferenced field", or "unreferenced const"
+		Position  Position // location of declaration
+		Generated bool     // declaration is in a generated .go file
 	}
 
 	type Edge struct {

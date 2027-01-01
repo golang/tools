@@ -1,0 +1,94 @@
+# An interface call can select an embedded field without a selector in the
+# source. Identical anonymous structs may have different source positions.
+
+ deadcode -decls .
+!want "unreferenced field: Outer.Inner"
+!want "unreferenced field: Generic.Inner"
+!want "unreferenced field: Alias.Value"
+!want "unreferenced field: Row.Value"
+!want "unreferenced field: Data"
+!want "unreferenced field: Tag"
+!want "unreferenced field: Left.Shared"
+ want "unreferenced field: Right.Shared"
+!want "unreferenced field: Shared"
+!want "uninstantiated type: Shape"
+!want "unreferenced field: _."
+!want "unreferenced const: _"
+!want "unreferenced field: Value"
+ want "unreferenced field: Other.Value"
+!want "unreferenced const: size"
+ want "unreferenced const: bodyOnly"
+
+ deadcode -decls -json .
+ want `"Funcs": []`
+ want `"Decls": [`
+ want `"Name": "Other.Value"`
+
+ deadcode -decls -f `{{range .Decls}}{{println .Kind .}}{{end}}` .
+ want "unreferenced field Other.Value"
+
+-- go.mod --
+module example.org
+go 1.26
+
+-- main.go --
+package main
+
+type _ struct{ Ignored int }
+
+const _ = 0
+
+type Inner struct{}
+
+func (Inner) Method() {}
+
+type Outer struct{ Inner }
+
+func call(v interface{ Method() }) { v.Method() }
+
+type Generic struct{ Inner }
+
+func invoke[T interface{ Method() }](v T) { v.Method() }
+
+type Alias = struct{ Value int }
+type Row[T any] = struct{ Value T }
+
+func row[T any]() Row[T] { return Row[T]{} }
+
+type Rows[T any] = []struct{ Data T }
+type Entry[T any] = *struct{ Tag T }
+
+func first(rows []struct{ Data int }) int { return rows[0].Data }
+func tag(e *struct{ Tag int }) int        { return e.Tag }
+
+// A shared constraint does not make the fields of Left and Right identical.
+type Shape interface{ ~struct{ Shared int } }
+type Left struct{ Shared int }
+type Right struct{ Shared int }
+
+func pass[T Shape](v T) T { return v }
+
+var s struct{ Value int }
+var a Alias
+
+func read(x struct{ Value int }) int { return x.Value }
+
+type Other struct{ Value int }
+
+const size = 8
+const bodyOnly = 42
+
+var callback = func([size]int) { println(bodyOnly) }
+
+func main() {
+	call(Outer{})
+	invoke(Generic{})
+	println(read(s), read(a), read(row[int]()), callback != nil)
+	println(pass(Left{}).Shared)
+	_ = pass(Right{})
+	var rows Rows[int]
+	var entry Entry[int]
+	if len(rows) > 0 && entry != nil {
+		println(first(rows), tag(entry))
+	}
+}
