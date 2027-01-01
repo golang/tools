@@ -351,6 +351,11 @@ func (s *Sparse) Insert(x int) bool {
 	offset, i := offsetAndBitIndex(x)
 
 	b := s.first()
+	if last := s.root.prev; last.offset <= offset {
+		// x belongs in or after the last block, so skip the others.
+		// This makes inserting increasing values take linear time.
+		b = last
+	}
 	for ; b != &none && b.offset <= offset; b = s.next(b) {
 		if b.offset == offset {
 			return b.insert(i)
