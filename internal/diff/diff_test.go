@@ -124,7 +124,48 @@ func TestUnified(t *testing.T) {
 	difftest.DiffTest(t, diff.Lines)
 }
 
-func TestToUnified(t *testing.T) {
+func TestToUnifiedZeroContext(t *testing.T) {
+	const old = "a\nb\nc\nd\n"
+	for _, test := range []struct {
+		name  string
+		edits []diff.Edit
+		want  string
+	}{
+		{"insert", []diff.Edit{{Start: 4, End: 4, New: "X\n"}}, "@@ -2,0 +3 @@\n+X\n"},
+		{"insert at start", []diff.Edit{{Start: 0, End: 0, New: "X\n"}}, "@@ -0,0 +1 @@\n+X\n"},
+		{"insert at end", []diff.Edit{{Start: 8, End: 8, New: "X\n"}}, "@@ -4,0 +5 @@\n+X\n"},
+		{"delete", []diff.Edit{{Start: 2, End: 4}}, "@@ -2 +1,0 @@\n-b\n"},
+		{"replace", []diff.Edit{{Start: 2, End: 4, New: "X\n"}}, "@@ -2 +2 @@\n-b\n+X\n"},
+		{"insert after delete", []diff.Edit{{Start: 0, End: 2}, {Start: 6, End: 6, New: "X\n"}}, "@@ -1 +0,0 @@\n-a\n@@ -3,0 +3 @@\n+X\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := diff.ToUnified("old", "new", old, test.edits, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "--- old\n+++ new\n" + test.want; got != want {
+				t.Errorf("ToUnified: got\n%s\nwant\n%s", got, want)
+			}
+			applied, err := diff.ApplyUnified(got, old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := diff.Apply(old, test.edits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if applied != want {
+				t.Errorf("ApplyUnified: got %q, want %q", applied, want)
+			}
+		})
+	}
+}
+
+func TestToUnified(t *testing.T) { testToUnified(t, diff.DefaultContextLines) }
+
+func TestToUnifiedPatchZeroContext(t *testing.T) { testToUnified(t, 0) }
+
+func testToUnified(t *testing.T, contextLines int) {
 	// Plan 9 has no patch command, so use ape/patch, the POSIX patch.
 	patch := "patch"
 	if runtime.GOOS == "plan9" {
@@ -134,7 +175,7 @@ func TestToUnified(t *testing.T) {
 	for _, tc := range difftest.TestCases {
 		t.Run(tc.Name, func(t *testing.T) {
 			nedits := diff.Lines(tc.In, tc.Out)
-			xunified, err := diff.ToUnified(difftest.FileA, difftest.FileB, tc.In, nedits, diff.DefaultContextLines)
+			xunified, err := diff.ToUnified(difftest.FileA, difftest.FileB, tc.In, nedits, contextLines)
 			if err != nil {
 				t.Fatal(err)
 			}
