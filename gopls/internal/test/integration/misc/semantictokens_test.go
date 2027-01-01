@@ -352,6 +352,74 @@ package p
 	})
 }
 
+// TestCarriageReturnRanges exercises both LSP responses affected by go.dev/issue/83369.
+func TestCarriageReturnRanges(t *testing.T) {
+	const files = "-- go.mod --\nmodule example.com\n"
+	const mixed = "package p\n\n/*\r\nSee [F]\r\n\r\nsecond line\n*/\nfunc F() {}\n\nvar S = `a\n\r\nb`\n" +
+		"\n// first\r\n// last\r\n\n//go:noinline\r\nfunc G() {}\n"
+	lf := strings.ReplaceAll(mixed, "\r\n", "\n")
+	for _, test := range []struct {
+		name, src string
+	}{
+		{"LF", lf},
+		{"mixed", mixed},
+		{"CRLF", strings.ReplaceAll(lf, "\n", "\r\n")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			WithOptions(Modes(Default)).Run(t, files, func(t *testing.T, env *Env) {
+				const path = "p.go"
+				env.CreateBuffer(path, test.src)
+				doc := protocol.TextDocumentIdentifier{URI: env.Editor.DocumentURI(path)}
+				folds, err := env.Editor.Server.FoldingRange(env.Ctx, &protocol.FoldingRangeParams{TextDocument: doc})
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantFolds := []protocol.FoldingRange{
+					{StartLine: new(uint32(2)), StartCharacter: new(uint32(2)), EndLine: new(uint32(6)), EndCharacter: new(uint32(2)), Kind: string(protocol.Comment)},
+					{StartLine: new(uint32(9)), StartCharacter: new(uint32(8)), EndLine: new(uint32(11)), EndCharacter: new(uint32(2))},
+					{StartLine: new(uint32(13)), StartCharacter: new(uint32(8)), EndLine: new(uint32(14)), EndCharacter: new(uint32(7)), Kind: string(protocol.Comment)},
+				}
+				if diff := cmp.Diff(wantFolds, folds); diff != "" {
+					t.Errorf("folding ranges (-want +got):\n%s", diff)
+				}
+
+				wantTokens := []fake.SemanticToken{
+					{Token: "package", TokenType: "keyword"},
+					{Token: "p", TokenType: "namespace"},
+					{Token: "/*", TokenType: "comment"},
+					{Token: "See [", TokenType: "comment"},
+					{Token: "F", TokenType: "function", Mod: "signature"},
+					{Token: "]", TokenType: "comment"},
+					{Token: "second line", TokenType: "comment"},
+					{Token: "*/", TokenType: "comment"},
+					{Token: "func", TokenType: "keyword"},
+					{Token: "F", TokenType: "function", Mod: "definition signature"},
+					{Token: "var", TokenType: "keyword"},
+					{Token: "S", TokenType: "variable", Mod: "definition static string"},
+					{Token: "`a", TokenType: "string"},
+					{Token: "b`", TokenType: "string"},
+					{Token: "// first", TokenType: "comment"},
+					{Token: "// last", TokenType: "comment"},
+					{Token: "//", TokenType: "comment"},
+					{Token: "go:noinline", TokenType: "namespace"},
+					{Token: "func", TokenType: "keyword"},
+					{Token: "G", TokenType: "function", Mod: "definition signature"},
+				}
+				if diff := cmp.Diff(wantTokens, env.SemanticTokensFull(path)); diff != "" {
+					t.Errorf("full semantic tokens (-want +got):\n%s", diff)
+				}
+				closing := protocol.Location{URI: doc.URI, Range: protocol.Range{
+					Start: protocol.Position{Line: 6},
+					End:   protocol.Position{Line: 6, Character: 2},
+				}}
+				if diff := cmp.Diff([]fake.SemanticToken{{Token: "*/", TokenType: "comment"}}, env.SemanticTokensRange(closing)); diff != "" {
+					t.Errorf("closing delimiter semantic tokens (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
 // This sets client capability fields:
 // - `textDocument.semanticTokens.tokenTypes`
 // - `textDocument.semanticTokens.tokenModifiers`

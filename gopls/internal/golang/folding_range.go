@@ -5,12 +5,12 @@
 package golang
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"go/ast"
 	"go/token"
 	"slices"
-	"strings"
 
 	"golang.org/x/tools/gopls/internal/cache"
 	"golang.org/x/tools/gopls/internal/cache/parsego"
@@ -187,21 +187,23 @@ func bracketedFoldingRange(pgf *parsego.File, open, close token.Pos, lineFolding
 func commentsFoldingRange(pgf *parsego.File) (comments []protocol.FoldingRange) {
 	tokFile := pgf.Tok
 	for _, commentGrp := range pgf.File.Comments {
-		startGrpLine, endGrpLine := safetoken.Line(tokFile, commentGrp.Pos()), safetoken.Line(tokFile, commentGrp.End())
+		first := commentGrp.List[0]
+		firstText := commentSource(pgf, first)
+		start := first.Pos() + token.Pos(len(firstText))
+		end := start
+		if last := commentGrp.List[len(commentGrp.List)-1]; last != first {
+			end = last.Pos() + token.Pos(len(commentSource(pgf, last)))
+		}
+		startGrpLine, endGrpLine := safetoken.Line(tokFile, first.Pos()), safetoken.Line(tokFile, end)
 		if startGrpLine == endGrpLine {
 			// Don't fold single line comments.
 			continue
 		}
 
-		firstComment := commentGrp.List[0]
-		startPos, endLinePos := firstComment.Pos(), firstComment.End()
-		startCmmntLine, endCmmntLine := safetoken.Line(tokFile, startPos), safetoken.Line(tokFile, endLinePos)
-		if startCmmntLine != endCmmntLine {
-			// If the first comment spans multiple lines, then we want to have the
-			// folding range start at the end of the first line.
-			endLinePos = token.Pos(int(startPos) + len(strings.Split(firstComment.Text, "\n")[0]))
+		if newline := bytes.IndexByte(firstText, '\n'); newline >= 0 {
+			start = first.Pos() + token.Pos(newline)
 		}
-		rng, err := pgf.PosRange(endLinePos, commentGrp.End())
+		rng, err := pgf.PosRange(start, end)
 		if err != nil {
 			bug.Reportf("failed to create mapped range: %s", err) // can't happen
 			continue
