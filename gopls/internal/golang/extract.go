@@ -711,10 +711,28 @@ func extractFunctionMethod(cpkg *cache.Package, pgf *parsego.File, start, end to
 		receiverObj = info.ObjectOf(recvName)
 	}
 
+	// The type parameters of the enclosing declaration that the extracted
+	// function may need to declare. An extracted method keeps the
+	// receiver, so the receiver's type parameters remain in scope.
+	var tparams []*types.TypeParam
+	if fn, ok := info.Defs[outer.Name].(*types.Func); ok {
+		sig := fn.Signature()
+		if !isMethod {
+			tparams = slices.Collect(sig.RecvTypeParams().TypeParams())
+		}
+		tparams = slices.AppendSeq(tparams, sig.TypeParams().TypeParams())
+	}
+
 	var (
 		params, returns         []ast.Expr     // used when calling the extracted function
 		paramTypes, returnTypes []*ast.Field   // used in the signature of the extracted function
 		uninitialized           []types.Object // vars we will need to initialize before the call
+
+		// Types of the parameters and other parts of the extracted
+		// function, and type parameters named in the selection, used to
+		// determine which of tparams the extracted function needs.
+		paramTypesT, otherTypesT []types.Type
+		namedTparams             []*types.TypeParam
 	)
 
 	// Avoid duplicates while traversing vars and uninitialized.
@@ -758,6 +776,13 @@ func extractFunctionMethod(cpkg *cache.Package, pgf *parsego.File, start, end to
 			// The blank identifier is always a local variable
 			continue
 		}
+		if tparam, ok := v.obj.Type().(*types.TypeParam); ok && v.obj == tparam.Obj() {
+			// A type parameter named in the selection is not a
+			// variable; it may become a type parameter of the
+			// extracted function (see below).
+			namedTparams = append(namedTparams, tparam)
+			continue
+		}
 		typ := typesinternal.TypeExpr(v.obj.Type(), qual)
 		seenVars[v.obj] = typ
 		identifier := ast.NewIdent(v.obj.Name())
@@ -775,6 +800,7 @@ func extractFunctionMethod(cpkg *cache.Package, pgf *parsego.File, start, end to
 		isUsed, firstUseAfter := objUsed(info, end, vscope.End(), v.obj)
 		if v.assigned && isUsed && !varOverridden(info, firstUseAfter, v.obj, v.free, outer) {
 			returnTypes = append(returnTypes, &ast.Field{Type: typ})
+			otherTypesT = append(otherTypesT, v.obj.Type())
 			returns = append(returns, identifier)
 			if !v.free {
 				uninitialized = append(uninitialized, v.obj)
@@ -806,6 +832,7 @@ func extractFunctionMethod(cpkg *cache.Package, pgf *parsego.File, start, end to
 				Names: []*ast.Ident{identifier},
 				Type:  typ,
 			})
+			paramTypesT = append(paramTypesT, v.obj.Type())
 		}
 	}
 
@@ -951,6 +978,11 @@ func extractFunctionMethod(cpkg *cache.Package, pgf *parsego.File, start, end to
 		if err != nil {
 			return nil, nil, err
 		}
+		if enclosing.Results != nil {
+			for _, field := range enclosing.Results.List {
+				otherTypesT = append(otherTypesT, info.TypeOf(field.Type))
+			}
+		}
 	}
 
 	// If the extracted block contains free branch statements, we add another
@@ -1081,8 +1113,33 @@ func extractFunctionMethod(cpkg *cache.Package, pgf *parsego.File, start, end to
 	} else {
 		funName, _ = freshName(info, file, start, "newFunction", 0)
 	}
+
+	// Declare the type parameters of the enclosing declaration that the
+	// extracted function needs. If they cannot all be inferred from the
+	// arguments, pass them explicitly.
+	var (
+		tparamFields []*ast.Field
+		typeArgs     []ast.Expr
+	)
+	if len(tparams) > 0 {
+		needed, inferable := neededTypeParams(tparams, namedTparams, paramTypesT, otherTypesT)
+		for _, tparam := range needed {
+			name := tparam.Obj().Name()
+			if name == "_" {
+				return nil, nil, fmt.Errorf("%s: cannot extract code that depends on blank type parameter", errorPrefix)
+			}
+			tparamFields = append(tparamFields, &ast.Field{
+				Names: []*ast.Ident{ast.NewIdent(name)},
+				Type:  typesinternal.TypeExpr(tparam.Constraint(), qual),
+			})
+			if !inferable {
+				typeArgs = append(typeArgs, ast.NewIdent(name))
+			}
+		}
+	}
+
 	extractedFunCall := generateFuncCall(hasNonNestedReturn, hasReturnValues, params,
-		append(returns, getNames(retVars)...), funName, sym, receiverName)
+		append(returns, getNames(retVars)...), funName, typeArgs, sym, receiverName)
 
 	// Create variable declarations for any identifiers that need to be initialized prior to
 	// calling the extracted function. We do not manually initialize variables if every return
@@ -1131,6 +1188,9 @@ func extractFunctionMethod(cpkg *cache.Package, pgf *parsego.File, start, end to
 			Results: &ast.FieldList{List: append(returnTypes, getDecls(retVars)...)},
 		},
 		// Body handled separately -- see above.
+	}
+	if len(tparamFields) > 0 {
+		newFunc.Type.TypeParams = &ast.FieldList{List: tparamFields}
 	}
 	if isMethod {
 		var names []*ast.Ident
@@ -1784,21 +1844,25 @@ func adjustReturnStatements(returnTypes []*ast.Field, seenVars map[types.Object]
 }
 
 // generateFuncCall constructs a call expression for the extracted function, described by the
-// given parameters and return variables.
-func generateFuncCall(hasNonNestedReturn, hasReturnVals bool, params, returns []ast.Expr, name string, token token.Token, selector string) ast.Node {
+// given parameters, explicit type arguments (if any), and return variables.
+func generateFuncCall(hasNonNestedReturn, hasReturnVals bool, params, returns []ast.Expr, name string, typeArgs []ast.Expr, token token.Token, selector string) ast.Node {
 	var replace ast.Node
-	callExpr := &ast.CallExpr{
-		Fun:  ast.NewIdent(name),
-		Args: params,
-	}
+	var fun ast.Expr = ast.NewIdent(name)
 	if selector != "" {
-		callExpr = &ast.CallExpr{
-			Fun: &ast.SelectorExpr{
-				X:   ast.NewIdent(selector),
-				Sel: ast.NewIdent(name),
-			},
-			Args: params,
+		fun = &ast.SelectorExpr{
+			X:   ast.NewIdent(selector),
+			Sel: fun.(*ast.Ident),
 		}
+	}
+	if len(typeArgs) > 0 {
+		fun = &ast.IndexListExpr{
+			X:       fun,
+			Indices: typeArgs,
+		}
+	}
+	callExpr := &ast.CallExpr{
+		Fun:  fun,
+		Args: params,
 	}
 	if hasReturnVals {
 		if hasNonNestedReturn {
@@ -1819,6 +1883,92 @@ func generateFuncCall(hasNonNestedReturn, hasReturnVals bool, params, returns []
 		replace = callExpr
 	}
 	return replace
+}
+
+// neededTypeParams returns the elements of tparams, in order, that an
+// extracted function must declare: those named in the extracted code
+// (named), those referenced by the types of its parameters (params) or
+// of its results and zero values (others), and those referenced by
+// the constraints of the former. It also reports whether all of them
+// can be inferred from the arguments of a call.
+func neededTypeParams(tparams, named []*types.TypeParam, params, others []types.Type) (needed []*types.TypeParam, inferable bool) {
+	used := make(map[*types.TypeParam]bool)
+	var use func(*types.TypeParam)
+	use = func(tparam *types.TypeParam) {
+		if !used[tparam] && slices.Contains(tparams, tparam) {
+			used[tparam] = true
+			forEachTypeParam(tparam.Constraint(), use)
+		}
+	}
+	inParams := make(map[*types.TypeParam]bool)
+	for _, t := range params {
+		forEachTypeParam(t, func(tparam *types.TypeParam) {
+			inParams[tparam] = true
+			use(tparam)
+		})
+	}
+	for _, t := range others {
+		forEachTypeParam(t, use)
+	}
+	for _, tparam := range named {
+		use(tparam)
+	}
+
+	inferable = true
+	for _, tparam := range tparams {
+		if used[tparam] {
+			needed = append(needed, tparam)
+			if !inParams[tparam] {
+				inferable = false
+			}
+		}
+	}
+	return needed, inferable
+}
+
+// forEachTypeParam calls f for each type parameter referenced by t.
+func forEachTypeParam(t types.Type, f func(*types.TypeParam)) {
+	switch t := t.(type) {
+	case *types.TypeParam:
+		f(t)
+	case *types.Pointer:
+		forEachTypeParam(t.Elem(), f)
+	case *types.Slice:
+		forEachTypeParam(t.Elem(), f)
+	case *types.Array:
+		forEachTypeParam(t.Elem(), f)
+	case *types.Chan:
+		forEachTypeParam(t.Elem(), f)
+	case *types.Map:
+		forEachTypeParam(t.Key(), f)
+		forEachTypeParam(t.Elem(), f)
+	case *types.Signature:
+		for v := range t.Params().Variables() {
+			forEachTypeParam(v.Type(), f)
+		}
+		for v := range t.Results().Variables() {
+			forEachTypeParam(v.Type(), f)
+		}
+	case *types.Struct:
+		for field := range t.Fields() {
+			forEachTypeParam(field.Type(), f)
+		}
+	case *types.Interface:
+		for m := range t.ExplicitMethods() {
+			forEachTypeParam(m.Type(), f)
+		}
+		for e := range t.EmbeddedTypes() {
+			forEachTypeParam(e, f)
+		}
+	case *types.Union:
+		for term := range t.Terms() {
+			forEachTypeParam(term.Type(), f)
+		}
+	case typesinternal.NamedOrAlias:
+		for arg := range t.TypeArgs().Types() {
+			forEachTypeParam(arg, f)
+		}
+	}
 }
 
 // initializeVars creates variable declarations, if needed.
