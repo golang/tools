@@ -662,6 +662,13 @@ func (s *Snapshot) initialize(ctx context.Context, firstAttempt bool) {
 		})
 	}
 
+	// Record the go.work file, so that clone can tell whether it has changed.
+	if s.view.typ == GoWorkView {
+		if _, err := s.ReadFile(ctx, s.view.gowork); err != nil && ctx.Err() != nil {
+			return
+		}
+	}
+
 	if len(s.view.workspaceModFiles) > 0 {
 		for modURI := range s.view.workspaceModFiles {
 			// Verify that the modfile is valid before trying to load it.

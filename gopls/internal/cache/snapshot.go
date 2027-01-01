@@ -1901,9 +1901,11 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		return !oldFH.SameContentsOnDisk() || oldFH.Identity() != newFH.Identity()
 	}
 
-	// Reinitialize if any workspace mod file has changed on disk.
+	// Reinitialize if the go.work file or any workspace mod file has changed on
+	// disk. (If the go.work file changed the set of modules, the view is replaced.)
 	for uri, newFH := range changedFiles {
-		if result.view.workspaceModFiles.Contains(uri) && changedOnDisk(oldFiles[uri], newFH) {
+		if (result.view.workspaceModFiles.Contains(uri) || result.view.typ == GoWorkView && uri == result.view.gowork) &&
+			changedOnDisk(oldFiles[uri], newFH) {
 			reinit = true
 		}
 	}
