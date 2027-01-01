@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package asm provides a simple parser for Go assembly files.
+// Package asm provides a fault-tolerant parser for Go assembly files.
 package asm
 
 import (
@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/tools/gopls/internal/protocol"
 )
@@ -43,16 +44,13 @@ var kindString = [...]string{
 	Label:   "label",
 }
 
-// A file represents a parsed file of Go assembly language.
+// A File represents a parsed file of Go assembly language.
 type File struct {
 	// Idents holds the identifiers of the file, ordered by Offset;
 	// [File.IdentAt] relies on that order for its binary search.
 	Idents []Ident
 
 	Mapper *protocol.Mapper
-
-	// TODO(adonovan): use token.File? This may be important in a
-	// future in which analyzers can report diagnostics in .s files.
 }
 
 // IdentRange returns the protocol.Range for the identifier in this file.
@@ -150,173 +148,446 @@ func (id Ident) End() int { return id.Offset + id.OrigLen }
 // Parse extracts identifiers from Go assembly files.
 // Since it is a best-effort parser, it never returns an error.
 func Parse(uri protocol.DocumentURI, content []byte) *File {
-	var idents []Ident
-	offset := 0 // byte offset of next raw line
-
-	// TODO(adonovan) use a proper tokenizer that respects
-	// comments, string literals, line continuations, etc.
-	for rawLine := range bytes.SplitSeq(content, []byte("\n")) {
-		lineOffset := offset
-		offset += len(rawLine)
-		if offset < len(content) {
-			offset++ // skip '\n'
+	p := parser{
+		src: content,
+		lex: newScanner(content),
+	}
+	for {
+		s, ok := p.line()
+		if !ok {
+			break
 		}
-		line := strings.TrimSuffix(string(rawLine), "\r")
+		p.parseStmt(s)
+	}
+	return &File{Idents: p.idents, Mapper: protocol.NewMapper(uri, content)}
+}
 
-		// Strip comments.
-		if idx := strings.Index(line, "//"); idx >= 0 {
-			line = line[:idx]
+// tokSpan is a [start, end) range of tokens in parser.tokBuf.
+type tokSpan struct{ start, end int }
+
+// stmt represents a single parsed assembly statement of the form:
+//
+//	{label:} WORD[.suffix] [ op {, op} ] (';' | '\n')
+type stmt struct {
+	labels   []token   // label definitions preceding this statement
+	mnemonic token     // instruction or pseudo-op word (zero if label-only at EOF)
+	operands []tokSpan // comma-separated operands (respecting () and [] nesting)
+}
+
+// parser mirrors the top-level line/statement structure of
+// GOROOT/src/cmd/asm/internal/asm/parse.go, stripped of obj/arch
+// dependencies and made fault-tolerant for IDE use.
+type parser struct {
+	src    []byte
+	lex    scanner
+	idents []Ident
+
+	// Scratch buffers reused across statements to avoid per-operand allocations.
+	labels   []token
+	tokBuf   []token
+	operands []tokSpan
+}
+
+// line consumes a single assembly statement from p.lex of the form
+//
+//	{label:} WORD[.suffix] [ arg {, arg} ] (';' | '\n' | EOF)
+//
+// Following cmd/asm/internal/asm/parse.go, labels are collected onto the
+// statement they precede (or returned in a label-only stmt at EOF).
+// The returned stmt aliases p's scratch buffers and is valid only until
+// the next call to line.
+func (p *parser) line() (stmt, bool) {
+	p.labels = p.labels[:0]
+	p.tokBuf = p.tokBuf[:0]
+	p.operands = p.operands[:0]
+next:
+	// Skip empty lines and semicolons; handle '#' preprocessor directives.
+	var tok token
+	for {
+		tok = p.lex.next()
+		switch tok.kind {
+		case '\n', ';':
+			continue
+		case tokDirective:
+			// Emit pending labels before scanning the directive so File.Idents
+			// stays strictly ordered by Offset.
+			p.emitLabels(p.labels)
+			p.labels = p.labels[:0]
+			p.parseDirective()
+			continue
+		case tokEOF:
+			if len(p.labels) > 0 {
+				return stmt{labels: p.labels}, true
+			}
+			return stmt{}, false
 		}
+		break
+	}
 
-		// Skip blank lines.
-		if strings.TrimSpace(line) == "" {
+	// First token of a statement should be an identifier (label or mnemonic).
+	// On unexpected syntax, skip to the end of the statement and keep going.
+	if tok.kind != tokIdent {
+		for tok.kind != '\n' && tok.kind != ';' && tok.kind != tokEOF {
+			tok = p.lex.next()
+		}
+		goto next
+	}
+
+	word := tok
+	suffixEnd := 0
+
+	// Zero or more comma-separated operands, one per loop.
+	for {
+		opStart := len(p.tokBuf)
+		nesting := 0
+		for {
+			tok = p.lex.next()
+			if len(p.operands) == 0 && len(p.tokBuf) == opStart {
+				// Instruction suffixes glued to the mnemonic (e.g. MOVW.P, VADD.I32).
+				prevEnd := word.end()
+				if suffixEnd > 0 {
+					prevEnd = suffixEnd
+				}
+				if tok.kind == '.' && tok.offset == prevEnd {
+					nextTok := p.lex.next()
+					if nextTok.kind == tokIdent || nextTok.kind == tokNumber {
+						suffixEnd = nextTok.end()
+						continue
+					}
+					tok = nextTok
+				} else if tok.kind == ':' && suffixEnd == 0 {
+					p.labels = append(p.labels, word)
+					goto next
+				}
+			}
+			if tok.kind == tokEOF || tok.kind == '\n' || tok.kind == ';' {
+				break
+			}
+			if nesting == 0 && tok.kind == ',' {
+				break
+			}
+			switch tok.kind {
+			case '(', '[':
+				nesting++
+			case ')', ']':
+				if nesting > 0 {
+					nesting--
+				}
+			}
+			p.tokBuf = append(p.tokBuf, tok)
+		}
+		if len(p.tokBuf) > opStart {
+			p.operands = append(p.operands, tokSpan{opStart, len(p.tokBuf)})
+		}
+		if tok.kind == tokEOF || tok.kind == '\n' || tok.kind == ';' {
+			break
+		}
+	}
+
+	return stmt{
+		labels:   p.labels,
+		mnemonic: word,
+		operands: p.operands,
+	}, true
+}
+
+func (p *parser) emitLabels(labels []token) {
+	for _, lbl := range labels {
+		p.idents = append(p.idents, Ident{
+			Name:    lbl.text(p.src),
+			Offset:  lbl.offset,
+			OrigLen: lbl.length,
+			Kind:    Label,
+		})
+	}
+}
+
+// parseDirective consumes a '#' preprocessor directive through '\n' or EOF.
+// For #define, unambiguous '·'-qualified Go assembly symbols in the macro body
+// (such as ·unspillArgs or ·rol16<>) are recorded as Ref identifiers, while
+// macro names, formal parameters, and other directives (#include, #ifdef,
+// #endif, ...) are skipped.
+func (p *parser) parseDirective() {
+	kw := p.lex.next()
+	if kw.kind == '\n' || kw.kind == tokEOF {
+		return
+	}
+	if kw.kind != tokIdent || string(kw.bytes(p.src)) != "define" {
+		for tok := p.lex.next(); tok.kind != '\n' && tok.kind != tokEOF; tok = p.lex.next() {
+		}
+		return
+	}
+
+	// Skip macro name.
+	name := p.lex.next()
+	if name.kind == '\n' || name.kind == tokEOF {
+		return
+	}
+
+	// Skip optional glued parameter list: #define NAME(a, b) ...
+	tok := p.lex.next()
+	if tok.kind == '(' && tok.offset == name.end() {
+		for tok = p.lex.next(); tok.kind != ')' && tok.kind != '\n' && tok.kind != tokEOF; tok = p.lex.next() {
+		}
+		if tok.kind == '\n' || tok.kind == tokEOF {
+			return
+		}
+		tok = p.lex.next()
+	}
+
+	p.tokBuf = p.tokBuf[:0]
+	for tok.kind != '\n' && tok.kind != tokEOF {
+		p.tokBuf = append(p.tokBuf, tok)
+		tok = p.lex.next()
+	}
+	p.extractDotRefs(p.tokBuf)
+	p.tokBuf = p.tokBuf[:0]
+}
+
+// extractDotRefs records unambiguous '·'-qualified Go assembly symbols from a
+// #define macro body or function-like macro invocation argument list.
+func (p *parser) extractDotRefs(toks []token) {
+	for i := 0; i < len(toks); i++ {
+		tok := toks[i]
+		if tok.kind != tokIdent {
 			continue
 		}
-
-		// Check for label definitions (ending with colon); the rest of
-		// the line (e.g. "loop: JMP loop") is scanned for references
-		// below.
-		if colon := strings.IndexByte(line, ':'); colon > 0 {
-			label := strings.TrimSpace(line[:colon])
-			if isIdent(label) {
-				idents = append(idents, Ident{
-					Name:    label,
-					Offset:  lineOffset + strings.Index(line, label),
-					OrigLen: len(label),
-					Kind:    Label,
-				})
-			}
-		}
-
-		// Split line into words.
-		words := strings.Fields(line)
-		if len(words) == 0 {
+		raw := tok.bytes(p.src)
+		if !hasMiddleDot(raw) {
 			continue
 		}
+		local, next := matchAngleSuffix(toks, i)
+		p.idents = append(p.idents, Ident{
+			Name:    cleanup(string(raw)),
+			Kind:    Ref,
+			Offset:  tok.offset,
+			OrigLen: tok.length,
+			Local:   local,
+		})
+		i = next
+	}
+}
 
-		// A line of the form
-		//    TEXT ·sym<ABIInternal>(SB),NOSPLIT,$12
-		// declares a text symbol "·sym".
-		if len(words) > 1 {
-			kind := Invalid
-			switch words[0] {
-			case "TEXT":
-				kind = Text
-			case "GLOBL":
-				kind = Global
-			case "DATA":
-				kind = Data
-			}
-			if kind != Invalid {
-				sym := words[1]
-				sym = cutBefore(sym, ",")             // strip ",NOSPLIT,$12" etc
-				sym = cutBefore(sym, "(")             // "sym(SB)" -> "sym"
-				sym = cutBefore(sym, "+")             // "sym+8(SB)" -> "sym"
-				local := strings.HasSuffix(sym, "<>") // "table<>+0(SB)" -> "table<>"
-				sym = cutBefore(sym, "<")             // "sym<ABIInternal>" -> "sym"
-				sym = strings.TrimSpace(sym)
-				if isIdent(sym) {
-					// The symbol is a prefix of the declaration token, so its
-					// position is that of words[1]; indexing the line by the
-					// shortened name alone could hit an earlier occurrence
-					// (e.g. the "T" inside "DATA T+0(SB)").
-					tokenPos := strings.Index(line, words[1])
-					idents = append(idents, Ident{
-						Name:    cleanup(sym),
-						Kind:    kind,
-						Offset:  lineOffset + tokenPos,
-						OrigLen: len(sym),
-						Local:   local,
-					})
-				}
-				continue
+func (p *parser) operandTokens(sp tokSpan) []token {
+	return p.tokBuf[sp.start:sp.end]
+}
+
+// parseStmt records identifiers declared or referenced by s,
+// following the pseudo-op dispatch in cmd/asm/internal/asm/parse.go.
+func (p *parser) parseStmt(s stmt) {
+	p.emitLabels(s.labels)
+	if s.mnemonic.length == 0 {
+		return
+	}
+
+	switch string(s.mnemonic.bytes(p.src)) {
+	case "TEXT":
+		if len(s.operands) > 0 {
+			p.parseDeclSymbol(p.operandTokens(s.operands[0]), Text)
+		}
+		return
+	case "GLOBL":
+		if len(s.operands) > 0 {
+			p.parseDeclSymbol(p.operandTokens(s.operands[0]), Global)
+		}
+		return
+	case "DATA":
+		if len(s.operands) > 0 {
+			p.parseDeclSymbol(p.operandTokens(s.operands[0]), Data)
+			// Remaining operands may contain symbol references (e.g. $·fn(SB)).
+			for _, sp := range s.operands[1:] {
+				p.parseOperandRefs(p.operandTokens(sp))
 			}
 		}
+		return
+	}
 
-		// Find references in the rest of the line.
-		pos := 0
-		for _, word := range words {
-			// Find actual position of word within line.
-			tokenPos := strings.Index(line[pos:], word)
-			if tokenPos < 0 {
-				panic(line)
-			}
-			tokenPos += pos
-			pos = tokenPos + len(word)
+	// For function-like macro invocations whose '(' is glued to the macro
+	// name (e.g. DISPATCH(runtime·call16, 16) or QR(V0, V4, V8, V12)),
+	// bare arguments are opaque without macro expansion, but '·'-qualified
+	// names are unambiguously Go assembly symbols.
+	if len(s.operands) == 1 {
+		op0 := p.operandTokens(s.operands[0])
+		if len(op0) > 0 && op0[0].kind == '(' && op0[0].offset == s.mnemonic.end() {
+			p.extractDotRefs(op0)
+			return
+		}
+	}
 
-			// Reject probable instruction mnemonics (e.g. MOV).
-			if len(word) >= 2 && word[0] != '·' &&
-				!strings.ContainsFunc(word, unicode.IsLower) {
-				continue
-			}
+	for _, sp := range s.operands {
+		p.parseOperandRefs(p.operandTokens(sp))
+	}
+}
 
-			immediate := word[0] == '$'
-			if immediate {
-				word = word[1:]
-				tokenPos++
+// parseDeclSymbol extracts the symbol declared in the first operand of a
+// TEXT, GLOBL, or DATA directive, e.g.:
+//
+//	TEXT ·sym<ABIInternal>(SB), NOSPLIT, $12
+//	DATA table<>+0(SB)/8, $1
+func (p *parser) parseDeclSymbol(op []token, kind Kind) {
+	if len(op) == 0 || op[0].kind != tokIdent {
+		return
+	}
+	sym := op[0]
+	local := len(op) >= 3 &&
+		op[1].kind == '<' && op[2].kind == '>' &&
+		op[1].offset == sym.end() && op[2].offset == op[1].end() &&
+		(len(op) == 3 || op[3].kind != tokIdent)
+	p.idents = append(p.idents, Ident{
+		Name:    cleanup(sym.text(p.src)),
+		Kind:    kind,
+		Offset:  sym.offset,
+		OrigLen: sym.length,
+		Local:   local,
+	})
+}
 
-				// Reject probable immediate values (e.g. "$123").
-				if !strings.ContainsFunc(word, isNonDigit) {
-					continue
-				}
-			}
+// parseOperandRefs extracts likely symbol, control-label, and field-offset
+// references from an instruction operand.
+//
+// TODO(adonovan): handle FP symbols correctly; sym+8(FP) is essentially a
+// comment about stack slot 8, not a reference to a symbol with a declaration
+// somewhere; so they form an equivalence class without a canonical declaration.
+//
+// TODO(adonovan): handle pseudoregisters and field references such as:
+//
+//	MOVD	$runtime·g0(SB), g      // pseudoreg
+//	MOVD	R0, g_stackguard0(g)    // field ref
+func (p *parser) parseOperandRefs(op []token) {
+	bare := len(op) == 1 && op[0].kind == tokIdent
+	p.scanOperandTokens(op, bare)
+}
 
-			// Reject probably registers (e.g. "PC").
-			if len(word) <= 3 && !strings.ContainsFunc(word, unicode.IsLower) {
-				continue
-			}
-
-			// Probable identifier reference.
-			//
-			// TODO(adonovan): handle FP symbols correctly;
-			// sym+8(FP) is essentially a comment about
-			// stack slot 8, not a reference to a symbol
-			// with a declaration somewhere; so they form
-			// an equivalence class without a canonical
-			// declaration.
-			//
-			// TODO(adonovan): handle pseudoregisters and field
-			// references such as:
-			//    MOVD	$runtime·g0(SB), g      // pseudoreg
-			//    MOVD	R0, g_stackguard0(g)    // field ref
-
-			sym := cutBefore(word, "(")           // "·sym(SB)" => "sym"
-			sym = cutBefore(sym, "+")             // "sym+8(FP)" => "sym"
-			local := strings.HasSuffix(sym, "<>") // "table<>(SB)" -> "table<>"
-			sym = cutBefore(sym, "<")             // "sym<ABIInternal>" =>> "sym"
-			bare := !immediate && sym == word
-			if isIdent(sym) {
-				idents = append(idents, Ident{
-					Name:    cleanup(sym),
+func (p *parser) scanOperandTokens(op []token, bare bool) {
+	for i := 0; i < len(op); i++ {
+		tok := op[i]
+		switch tok.kind {
+		case tokIdent:
+			raw := tok.bytes(p.src)
+			local, next := matchAngleSuffix(op, i)
+			if local || isSymbolIdent(raw) {
+				p.idents = append(p.idents, Ident{
+					Name:    cleanup(string(raw)),
 					Kind:    Ref,
-					Offset:  lineOffset + tokenPos,
-					OrigLen: len(sym),
+					Offset:  tok.offset,
+					OrigLen: tok.length,
 					Local:   local,
 					Bare:    bare,
 				})
 			}
+			i = next
+
+		case '(':
+			closeIdx := matchingClose(op, i, '(', ')')
+			if closeIdx < 0 {
+				continue
+			}
+			inner := op[i+1 : closeIdx]
+			// Scan parenthesized offset expressions such as "(g_stack+stack_lo)(g)"
+			// or "$(const_a+const_b)", while skipping base/index register groups
+			// like "(g)", "(SB)", "(R10)", and "(BX*4)".
+			if !isSingleRegG(inner, p.src) &&
+				(closeIdx+1 < len(op) && op[closeIdx+1].kind == '(' ||
+					i > 0 && op[i-1].kind == '$' ||
+					hasArithOp(inner)) {
+				p.scanOperandTokens(inner, false)
+			}
+			i = closeIdx
+
+		case '[':
+			// Skip ARM register lists such as [R0-R4,R6].
+			if closeIdx := matchingClose(op, i, '[', ']'); closeIdx >= 0 {
+				i = closeIdx
+			}
 		}
 	}
-
-	return &File{Idents: idents, Mapper: protocol.NewMapper(uri, content)}
 }
 
-// isIdent reports whether s is a valid Go assembly identifier.
-func isIdent(s string) bool {
-	for i, r := range s {
-		if !isIdentRune(r, i) {
-			return false
+// matchAngleSuffix checks whether op[i] is immediately followed by a file-local
+// "<>" suffix or an "<ABI>" selector, returning whether the symbol is file-local
+// and the index of the last consumed token.
+func matchAngleSuffix(op []token, i int) (local bool, next int) {
+	tok := op[i]
+	if i+1 >= len(op) || op[i+1].kind != '<' || op[i+1].offset != tok.end() {
+		return false, i
+	}
+	if i+2 < len(op) && op[i+2].kind == '>' && op[i+2].offset == op[i+1].end() {
+		// "table<>(SB)" / "table<>+0(SB)" is file-local;
+		// malformed "foo<>bar(SB)" is not.
+		if i+3 == len(op) || op[i+3].kind != tokIdent {
+			return true, i + 2
+		}
+		return false, i + 3
+	}
+	// Skip ABI selector such as "<ABIInternal>".
+	j := i + 1
+	for j < len(op) && op[j].kind != '>' && op[j].kind != '(' {
+		j++
+	}
+	if j < len(op) && op[j].kind == '>' {
+		return false, j
+	}
+	return false, j - 1
+}
+
+func matchingClose(op []token, openIdx int, open, close scanToken) int {
+	depth := 0
+	for i := openIdx; i < len(op); i++ {
+		switch op[i].kind {
+		case open:
+			depth++
+		case close:
+			depth--
+			if depth == 0 {
+				return i
+			}
 		}
 	}
-	return len(s) > 0
+	return -1
 }
 
-// cutBefore returns the portion of s before the first occurrence of sep, if any.
-func cutBefore(s, sep string) string {
-	if before, _, ok := strings.Cut(s, sep); ok {
-		return before
+func isSingleRegG(toks []token, src []byte) bool {
+	return len(toks) == 1 && toks[0].kind == tokIdent && string(toks[0].bytes(src)) == "g"
+}
+
+func hasArithOp(toks []token) bool {
+	for _, t := range toks {
+		switch t.kind {
+		case '+', '-', '*', '/', '|', '&', '^', tokLSH, tokRSH:
+			return true
+		}
 	}
-	return s
+	return false
+}
+
+var middleDotBytes = []byte("·")
+
+func hasMiddleDot(b []byte) bool {
+	return len(b) > len(middleDotBytes) && bytes.Contains(b, middleDotBytes)
+}
+
+// isSymbolIdent reports whether an operand identifier token is likely a
+// symbol, label, or field-offset name rather than a register or all-caps
+// macro/flag constant.
+func isSymbolIdent(b []byte) bool {
+	if hasMiddleDot(b) {
+		return true
+	}
+	for len(b) > 0 {
+		if b[0] < utf8.RuneSelf {
+			if 'a' <= b[0] && b[0] <= 'z' {
+				return true
+			}
+			b = b[1:]
+			continue
+		}
+		r, size := utf8.DecodeRune(b)
+		if unicode.IsLower(r) {
+			return true
+		}
+		b = b[size:]
+	}
+	return false
 }
 
 // cleanup converts a symbol name from assembler syntax to linker syntax.
@@ -328,24 +599,3 @@ var repl = strings.NewReplacer(
 	"·", ".", // (U+00B7 MIDDLE DOT)
 	"∕", "/", // (U+2215 DIVISION SLASH)
 )
-
-func isNonDigit(r rune) bool { return !unicode.IsDigit(r) }
-
-// -- plundered from GOROOT/src/cmd/asm/internal/asm/parse.go --
-
-// We want center dot (·) and division slash (∕) to work as identifier characters.
-func isIdentRune(ch rune, i int) bool {
-	if unicode.IsLetter(ch) {
-		return true
-	}
-	switch ch {
-	case '_': // Underscore; traditional.
-		return true
-	case '\u00B7': // Represents the period in runtime.exit. U+00B7 '·' middle dot
-		return true
-	case '\u2215': // Represents the slash in runtime/debug.setGCPercent. U+2215 '∕' division slash
-		return true
-	}
-	// Digits are OK only after the first character.
-	return i > 0 && unicode.IsDigit(ch)
-}

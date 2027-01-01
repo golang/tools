@@ -22,7 +22,10 @@ collisionSymbol: //@loc(defCollisionLabel, "collisionSymbol"), refs("collisionSy
     CALL collisionSymbol(SB) //@loc(callCollisionSymbol, "collisionSymbol"), refs("collisionSymbol", defCollisionSymbol, callCollisionSymbol)
 
 -- example/in_package_ref.s --
-TEXT ·Foo(SB), $0-8 //@loc(defFooAsm, "·Foo"), refs("·Foo", defFooAsm, callFooAsm)
+#define MACRO_CALL CALL ·Foo(SB) //@loc(macroCallFooAsm, "·Foo")
+/* CALL ·Foo(SB) */
+DATA ·fooMsg+0(SB)/8, $"CALL ·Foo(SB)"
+TEXT ·Foo(SB), $0-8 //@loc(defFooAsm, "·Foo"), refs("·Foo", defFooAsm, macroCallFooAsm, callFooAsm, semiCallFooAsm)
     RET
 
 TEXT bareText(SB), $0-0 //@loc(defBareText, "bareText"), refs("bareText", defBareText, callBareText)
@@ -36,7 +39,8 @@ TEXT doneSymbol(SB), $0-0 //@loc(defDoneSymbol, "doneSymbol"), refs("doneSymbol"
 
 -- example/in_package_use.s --
 TEXT ·Bar(SB), $0-8
-    CALL ·Foo(SB) //@loc(callFooAsm, "·Foo"), refs("·Foo", defFooAsm, callFooAsm)
+    CALL ·Foo(SB) //@loc(callFooAsm, "·Foo"), refs("·Foo", defFooAsm, macroCallFooAsm, callFooAsm, semiCallFooAsm)
+    NOP; CALL ·Foo(SB) //@loc(semiCallFooAsm, "·Foo"), refs("·Foo", defFooAsm, macroCallFooAsm, callFooAsm, semiCallFooAsm)
     CALL bareText(SB) //@loc(callBareText, "bareText"), refs("bareText", defBareText, callBareText)
     RET
 
