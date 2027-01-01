@@ -13,6 +13,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -33,6 +35,7 @@ var Instructions string
 type handler struct {
 	session   *cache.Session
 	lspServer protocol.Server
+	headless  bool // the session has no LSP client to tell it about folders
 }
 
 // Sessions is the interface used to access gopls sessions.
@@ -171,6 +174,7 @@ func NewServer(session *cache.Session, lspServer protocol.Server, rootsHandler f
 	h := handler{
 		session:   session,
 		lspServer: lspServer,
+		headless:  rootsHandler != nil,
 	}
 	opts := &mcp.ServerOptions{}
 	if rootsHandler != nil {
@@ -375,6 +379,11 @@ func (h *handler) snapshot() (*cache.Snapshot, func(), error) {
 // watching, as it misses things like files being added to a package.
 func (h *handler) fileOf(ctx context.Context, filePath string) (file.Handle, *cache.Snapshot, func(), error) {
 	uri := protocol.URIFromPath(filePath)
+	if h.headless {
+		if err := h.addModule(ctx, uri.DirPath()); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	fh, snapshot, release, err := h.session.FileOf(ctx, uri)
 	if err != nil {
 		return nil, nil, nil, err
@@ -400,6 +409,61 @@ func (h *handler) fileOf(ctx context.Context, filePath string) (file.Handle, *ca
 		return nil, nil, nil, err
 	}
 	return h.session.FileOf(ctx, uri)
+}
+
+// addModule ensures that the session has a view of the main module containing
+// dir, if any. Otherwise, a file in a module that isn't loaded would be
+// analyzed by itself, without the other files of its package and module.
+//
+// It doesn't add a module if the go.work file that applies to it is already
+// loaded but excludes it: that would only load the same workspace again.
+func (h *handler) addModule(ctx context.Context, dir string) error {
+	if dir == "" {
+		return nil
+	}
+	mod := findUp(dir, "go.mod")
+	if mod == "" {
+		return nil // not in a module
+	}
+	root := mod.Dir()
+	work := findUp(root.Path(), "go.work")
+	for _, v := range h.session.Views() {
+		env := v.Folder().Env
+		if v.Type() == cache.GoPackagesDriverView ||
+			v.Folder().Dir == root ||
+			slices.Contains(v.ModFiles(), mod) ||
+			// An explicit GOWORK applies to all modules.
+			v.Type() == cache.GoWorkView && (env.ExplicitGOWORK != "" || v.GoWork() == work) {
+			return nil
+		}
+		// Dependencies belong to the views that import them.
+		for _, lib := range []string{env.GOMODCACHE, env.GOROOT} {
+			if lib != "" && protocol.URIFromPath(lib).Encloses(root) {
+				return nil
+			}
+		}
+	}
+	return h.lspServer.DidChangeWorkspaceFolders(ctx, &protocol.DidChangeWorkspaceFoldersParams{
+		Event: protocol.WorkspaceFoldersChangeEvent{
+			Added: []protocol.WorkspaceFolder{{URI: string(root), Name: root.Base()}},
+		},
+	})
+}
+
+// findUp returns the URI of the regular file with the given name in dir or its
+// closest parent directory that has one, or "" if there is none.
+func findUp(dir, name string) protocol.DocumentURI {
+	for {
+		file := filepath.Join(dir, name)
+		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() {
+			return protocol.URIFromPath(file)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 // checkForFileChanges checks for file changes in the transitive closure of
