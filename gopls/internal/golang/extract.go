@@ -419,6 +419,22 @@ func canExtractVariable(info *types.Info, curFile inspector.Cursor, start, end t
 		return nil, fmt.Errorf("selection is not a single-valued expression")
 	}
 
+	// A generic function may rely on type arguments or inference outside
+	// the selection. The extracted declaration has no such context.
+	base := ast.Unparen(expr)
+	x, _, args, _ := astutil.UnpackIndexExpr(base)
+	if x != nil {
+		base = ast.Unparen(x)
+	}
+	if sel, ok := base.(*ast.SelectorExpr); ok {
+		base = sel.Sel
+	}
+	if id, ok := base.(*ast.Ident); ok {
+		if inst, ok := info.Instances[id]; ok && len(args) < inst.TypeArgs.Len() {
+			return nil, fmt.Errorf("cannot extract a generic function without all type arguments")
+		}
+	}
+
 	var curExprs []inspector.Cursor
 	if !all {
 		curExprs = append(curExprs, curStart)
