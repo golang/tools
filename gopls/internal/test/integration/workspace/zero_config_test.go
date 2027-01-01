@@ -246,6 +246,54 @@ TEXT ·entryS390x(SB), $0-0
 	})
 }
 
+// Test that opening a file for another port does not change how the other open
+// files of a nested module are resolved, even if its name sorts first
+// (golang/go#84302).
+func TestNestedModuleOtherPortFirst(t *testing.T) {
+	const files = `
+-- a/go.mod --
+module example.com/a
+
+go 1.21
+-- b/go.mod --
+module example.com/b
+
+go 1.21
+-- b/b.go --
+package b
+
+func F() { G() }
+-- b/a_windows.go --
+package b
+
+func G() {}
+-- b/g.go --
+//go:build !windows
+
+package b
+
+func G() {}
+`
+	WithOptions(
+		EnvVars{
+			"GOOS":   "linux", // assume that linux/amd64 is the default port
+			"GOARCH": "amd64",
+		},
+	).Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("b/b.go")
+		check := func() {
+			t.Helper()
+			got := env.FirstDefinition(env.RegexpSearch("b/b.go", `F\(\) { (G)`))
+			if want := env.RegexpSearch("b/g.go", `func (G)`); got != want {
+				t.Errorf("FirstDefinition = %v, want %v", got, want)
+			}
+		}
+		check()
+		env.OpenFile("b/a_windows.go")
+		check()
+	})
+}
+
 func TestCriticalErrorsInOrphanedFiles(t *testing.T) {
 	// This test checks that as we open and close files requiring a different
 	// port, the set of Views is adjusted accordingly.
