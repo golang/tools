@@ -7,6 +7,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -366,7 +367,7 @@ replace (
 				openFiles = append(openFiles, toURI(path))
 			}
 
-			defs, err := selectViewDefs(ctx, fs, folders, openFiles)
+			defs, err := selectViewDefs(ctx, fs, folders, openFiles, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -408,6 +409,105 @@ func writeFiles(t *testing.T, files map[string]string) string {
 		}
 	}
 	return root
+}
+
+// TestDidModifyFiles_InvalidFolder verifies that an invalid workspace folder,
+// here because it was deleted, doesn't prevent updates to the views of the other
+// folders, and that it is still a workspace folder when it is back.
+func TestDidModifyFiles_InvalidFolder(t *testing.T) {
+	testenv.NeedsExec(t)
+	t.Setenv("GOPACKAGESDRIVER", "off")
+	t.Setenv("GOWORK", "")
+
+	dir := writeFiles(t, map[string]string{
+		"a/go.mod":   "module example.com/a\ngo 1.18\n",
+		"a/a.go":     "package a\n",
+		"a/b/go.mod": "module example.com/b\ngo 1.18\n",
+		"a/b/b.go":   "package b\n",
+	})
+
+	// Not all platforms check the path. Do it on all of them in this test.
+	defer func(f func(string) error) { checkPathValid = f }(checkPathValid)
+	checkPathValid = func(path string) error {
+		_, err := os.Stat(path)
+		return err
+	}
+
+	ctx := t.Context()
+	session := NewSession(ctx, New(nil))
+	defer session.Shutdown(ctx)
+	for _, name := range []string{"a/b", "a"} {
+		uri := protocol.URIFromPath(filepath.Join(dir, name))
+		opts := settings.DefaultOptions()
+		env, err := FetchGoEnv(ctx, uri, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, snapshot, release, err := session.NewView(ctx, &Folder{Dir: uri, Name: name, Options: opts, Env: *env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot.AwaitInitialized(ctx)
+		release()
+	}
+
+	// createGoWork creates a go.work file in the named folder.
+	createGoWork := func(name string) {
+		t.Helper()
+		filename := filepath.Join(dir, name, "go.work")
+		if err := os.WriteFile(filename, []byte("go 1.18\nuse .\n"), 0666); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := session.DidModifyFiles(ctx, []file.Modification{{
+			URI:    protocol.URIFromPath(filename),
+			Action: file.Create,
+			OnDisk: true,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkViews := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, v := range session.Views() {
+			got = append(got, fmt.Sprintf("%s: %v", v.Folder().Name, v.Type()))
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("unexpected views (-want +got):\n%s", diff)
+		}
+	}
+
+	// Open files in the nested folder.
+	for name, lang := range map[string]protocol.LanguageKind{"go.mod": "go.mod", "b.go": "go"} {
+		filename := filepath.Join(dir, "a/b", name)
+		content, err := os.ReadFile(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := session.DidModifyFiles(ctx, []file.Modification{{
+			URI:        protocol.URIFromPath(filename),
+			Action:     file.Open,
+			Version:    1,
+			Text:       content,
+			LanguageID: lang,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkViews("a/b: GoMod", "a: GoMod")
+
+	b := filepath.Join(dir, "a/b")
+	if err := os.Rename(b, b+".old"); err != nil {
+		t.Fatal(err)
+	}
+	createGoWork("a")
+	checkViews("a/b: GoMod", "a: GoWork")
+
+	if err := os.Rename(b+".old", b); err != nil {
+		t.Fatal(err)
+	}
+	createGoWork("a/b")
+	checkViews("a/b: GoWork", "a: GoWork")
 }
 
 // TestOrphanedFileDiagnostics_Shutdown verifies that session operations,

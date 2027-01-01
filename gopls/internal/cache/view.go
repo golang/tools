@@ -398,7 +398,7 @@ func (s *Session) UpdateFolders(ctx context.Context, newFolders []*Folder) error
 		openFiles = append(openFiles, o.URI())
 	}
 
-	defs, err := selectViewDefs(ctx, s, newFolders, openFiles)
+	defs, err := selectViewDefs(ctx, s, newFolders, openFiles, nil)
 	if err != nil {
 		return err
 	}
