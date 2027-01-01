@@ -269,6 +269,7 @@ func (s *Session) createView(ctx context.Context, def *viewDefinition) (*View, *
 		shouldLoad:        new(persistent.Map[PackageID, []PackagePath]),
 		unloadableFiles:   new(persistent.Set[protocol.DocumentURI]),
 		nonloadablePaths:  new(persistent.Set[PackagePath]),
+		newPackageDirs:    new(persistent.Set[string]),
 		parseModPromises:  new(persistent.Map[protocol.DocumentURI, *memoize.Promise]),
 		parseWorkPromises: new(persistent.Map[protocol.DocumentURI, *memoize.Promise]),
 		parseVetPromises:  new(persistent.Map[protocol.DocumentURI, *memoize.Promise]),
