@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,134 @@ import (
 	"golang.org/x/tools/internal/gocommand"
 	"golang.org/x/tools/internal/testenv"
 )
+
+// fakeToolchainEnv makes the test executable act as the go command
+// of a toolchain whose version is the variable's value.
+const fakeToolchainEnv = "GOCOMMAND_TEST_FAKE_TOOLCHAIN"
+
+func TestMain(m *testing.M) {
+	if v := os.Getenv(fakeToolchainEnv); v != "" {
+		if args := os.Args[1:]; !slices.Equal(args, []string{"env", "GOVERSION"}) {
+			fmt.Fprintf(os.Stderr, "fake toolchain: unexpected arguments %q\n", args)
+			os.Exit(2)
+		}
+		fmt.Println(v)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// TestGoVersion_ToolchainSwitch checks that GoVersion reports the version
+// of the toolchain that go.{work,mod} selects (golang/go#68495).
+func TestGoVersion_ToolchainSwitch(t *testing.T) {
+	testenv.NeedsTool(t, "go")
+
+	// Install the test executable in PATH as toolchain go1.999.0.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	name := "go1.999.0"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), data, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{
+		"PATH=" + os.Getenv("PATH") + string(filepath.ListSeparator) + bin,
+		"GOTOOLCHAIN=path",
+		"GO111MODULE=",
+		"GOWORK=",
+		fakeToolchainEnv + "=go1.999.0",
+	}
+
+	for _, test := range []struct {
+		name  string
+		files map[string]string
+	}{
+		{"go.mod go line", map[string]string{
+			"go.mod": "module m\n\ngo 1.999.0\n",
+		}},
+		{"go.mod toolchain line", map[string]string{
+			"go.mod": "module m\n\ngo 1.21\n\ntoolchain go1.999.0\n",
+		}},
+		{"go.work", map[string]string{
+			"go.mod":  "module m\n\ngo 1.21\n",
+			"go.work": "go 1.999.0\n\nuse .\n",
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, content := range test.files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o666); err != nil {
+					t.Fatal(err)
+				}
+			}
+			inv := gocommand.Invocation{WorkingDir: dir, Env: env}
+			got, err := gocommand.GoVersion(t.Context(), inv, new(gocommand.Runner))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := 999; got != want {
+				t.Errorf("GoVersion = %d, want %d", got, want)
+			}
+		})
+	}
+}
+
+// TestGoVersion_BadModule checks that errors in go.{work,mod}
+// don't prevent GoVersion from reporting a version.
+func TestGoVersion_BadModule(t *testing.T) {
+	testenv.NeedsTool(t, "go")
+
+	want, err := gocommand.GoVersion(t.Context(), gocommand.Invocation{WorkingDir: t.TempDir()}, new(gocommand.Runner))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name  string
+		files map[string]string
+	}{
+		{"malformed go.mod", map[string]string{
+			"go.mod": "module !!! {{\n",
+		}},
+		{"missing go.sum", map[string]string{
+			"go.mod": "module m\n\ngo 1.21\n\nrequire golang.org/x/text v0.1.0\n",
+		}},
+		{"malformed go.work", map[string]string{
+			"go.mod":  "module m\n\ngo 1.21\n",
+			"go.work": "garbage (\n",
+		}},
+		{"go.work with missing module", map[string]string{
+			"go.mod":  "module m\n\ngo 1.21\n",
+			"go.work": "go 1.21\n\nuse ./missing\n",
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, content := range test.files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o666); err != nil {
+					t.Fatal(err)
+				}
+			}
+			inv := gocommand.Invocation{WorkingDir: dir, Env: []string{"GOWORK="}}
+			got, err := gocommand.GoVersion(t.Context(), inv, new(gocommand.Runner))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("GoVersion = %d, want %d", got, want)
+			}
+		})
+	}
+}
 
 func TestGoVersion(t *testing.T) {
 	testenv.NeedsTool(t, "go")
