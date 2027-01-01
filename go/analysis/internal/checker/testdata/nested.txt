@@ -1,0 +1,42 @@
+# Two fixes can conflict even if their edits do not overlap.
+# fix1 and fix2 rename the variables of two nested loops to "x".
+# Applying both would change what the program does. fix2 is inside
+# the range of fix1, so it is rejected. See golang/go#78617.
+#
+# fix3 is also inside fix1, but it is applied because it does not
+# add the same name.
+
+checker -marker -fix example.com/a
+exit 1
+stderr applied 2 of 3 fixes; 1 file updated...Re-run
+
+-- go.mod --
+module example.com
+
+go 1.22
+
+-- a/a.go --
+package a
+
+func f() {
+	for a := range 3 { //@ fix1("a", "x")
+		for b := range 3 { //@ fix2("b", "x")
+			println(b) //@ fix2("b", "x")
+		}
+		println(0) //@ fix3("println", "print"), fix3("0", "1")
+		println(a) //@ fix1("a\\)", "x)")
+	}
+}
+
+-- want/a/a.go --
+package a
+
+func f() {
+	for x := range 3 { //@ fix1("a", "x")
+		for b := range 3 { //@ fix2("b", "x")
+			println(b) //@ fix2("b", "x")
+		}
+		print(1)   //@ fix3("println", "print"), fix3("0", "1")
+		println(x) //@ fix1("a\\)", "x)")
+	}
+}
