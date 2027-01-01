@@ -1553,6 +1553,47 @@ func TestParameterBindingDecl(t *testing.T) {
 	})
 }
 
+func TestScheduledCalls(t *testing.T) {
+	runTests(t, []testcase{
+		{
+			"Defer preserves argument evaluation time.",
+			`func f(a int) { println(a) }`,
+			`func _() { x := 1; defer f(x); x = 2 }`,
+			`func _() { x := 1; defer func(a int) { println(a) }(x); x = 2 }`,
+		},
+		{
+			"Defer does not pull binding decl into closure.",
+			`func f(a int) { a++; println(a) }`,
+			`func _() { x := 1; defer f(x); x = 2 }`,
+			`func _() { x := 1; defer func(a int) { a++; println(a) }(x); x = 2 }`,
+		},
+		{
+			"Go preserves argument evaluation and call wrapper for single-return callee.",
+			`func f(a int) int { return a }`,
+			`func _() { x := 1; go f(x); x = 2 }`,
+			`func _() { x := 1; go func(a int) int { return a }(x); x = 2 }`,
+		},
+		{
+			"Defer preserves receiver evaluation time for method call.",
+			`type T int; func (t T) f(a int) { println(t, a) }`,
+			`func _() { s := T(1); x := 1; defer s.f(x); s = 2; x = 2 }`,
+			`func _() { s := T(1); x := 1; defer func(t T, a int) { println(t, a) }(s, x); s = 2; x = 2 }`,
+		},
+		{
+			"Defer keeps call wrapper for zero-arg single-return callee.",
+			`func f() int { return 0 }`,
+			`func _() { defer f() }`,
+			`func _() { defer func() int { return 0 }() }`,
+		},
+		{
+			"Go keeps call wrapper for multi-return callee.",
+			`func f() (int, int) { return 1, 2 }`,
+			`func _() { go f() }`,
+			`func _() { go func() (int, int) { return 1, 2 }() }`,
+		},
+	})
+}
+
 func TestEmbeddedFields(t *testing.T) {
 	runTests(t, []testcase{
 		{
