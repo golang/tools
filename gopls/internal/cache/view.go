@@ -77,9 +77,9 @@ type GoEnv struct {
 
 	// OS environment variables (notably not go env).
 
-	// ExplicitGOWORK is the GOWORK value set explicitly in the environment. This
-	// may differ from `go env GOWORK` when the GOWORK value is implicit from the
-	// working directory.
+	// ExplicitGOWORK is the GOWORK value set explicitly in the environment, or
+	// "" if it is unset or "auto". This may differ from `go env GOWORK` when the
+	// GOWORK value is implicit from the working directory.
 	ExplicitGOWORK string
 
 	// EffectiveGOPACKAGESDRIVER is the effective go/packages driver binary that
@@ -1075,6 +1075,9 @@ func FetchGoEnv(ctx context.Context, folder protocol.DocumentURI, opts *settings
 		env.ExplicitGOWORK = gowork
 	} else {
 		env.ExplicitGOWORK = os.Getenv("GOWORK")
+	}
+	if env.ExplicitGOWORK == "auto" {
+		env.ExplicitGOWORK = "" // equivalent, according to 'go help environment'
 	}
 
 	// Similarly, when GO111MODULE=auto, 'go env' may resolve GO111MODULE to
