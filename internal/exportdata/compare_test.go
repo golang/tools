@@ -42,6 +42,12 @@ func equalType(x, y types.Type) error {
 	case *types.Interface:
 		y := y.(*types.Interface)
 		if x.NumEmbeddeds() != y.NumEmbeddeds() {
+			// The compiler can encode the underlying interface of comparable
+			// as an interface that explicitly embeds comparable.
+			comparable := types.Universe.Lookup("comparable").Type().Underlying()
+			if (x == comparable || y == comparable) && types.Identical(x, y) {
+				return nil
+			}
 			return fmt.Errorf("unequal number of embedded interfaces: %d vs %d",
 				x.NumEmbeddeds(), y.NumEmbeddeds())
 		}
@@ -80,6 +86,9 @@ func equalType(x, y types.Type) error {
 			if err := equalType(xm.Type(), ym.Type()); err != nil {
 				return fmt.Errorf("mismatched %s method: %s", xm.Name(), err)
 			}
+		}
+		if x.IsComparable() != y.IsComparable() {
+			return fmt.Errorf("unequal comparability: %t vs %t", x.IsComparable(), y.IsComparable())
 		}
 		// Constraints are handled explicitly in the *TypeParam case below, so we
 		// don't yet need to consider embeddeds here.
