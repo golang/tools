@@ -355,6 +355,13 @@ func (s *server) initWeb() (*web, error) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return nil, nil, false
 		}
+		// The handlers look up packages by ID or path.
+		snapshot.AwaitInitialized(req.Context())
+		if err := req.Context().Err(); err != nil {
+			release()
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return nil, nil, false
+		}
 		return snapshot, release, true
 	}
 

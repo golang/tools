@@ -135,8 +135,9 @@ type View struct {
 	snapshot   *Snapshot // latest snapshot; nil after shutdown has been called
 
 	// initialWorkspaceLoad is closed when the first workspace initialization has
-	// completed. If we failed to load, we only retry if the go.mod file changes,
-	// to avoid too many go/packages calls.
+	// completed, or was cancelled because the view was shut down. If we failed to
+	// load, we only retry if the go.mod file changes, to avoid too many
+	// go/packages calls.
 	initialWorkspaceLoad chan struct{}
 
 	// initializationSema is used limit concurrent initialization of snapshots in
@@ -619,6 +620,20 @@ func (v *View) Snapshot() (*Snapshot, func(), error) {
 // holds the error resulting from initialization, if any, and s.metadata holds
 // the resulting metadata graph.
 func (s *Snapshot) initialize(ctx context.Context, firstAttempt bool) {
+	if firstAttempt {
+		defer func() {
+			// If ctx was cancelled before the load, the view was shut down. Record
+			// this, so that AwaitInitialized doesn't start another load.
+			s.mu.Lock()
+			if err := ctx.Err(); err != nil && !s.initialized {
+				s.initialized = true
+				s.initialErr = &InitializationError{MainError: err}
+			}
+			s.mu.Unlock()
+			close(s.view.initialWorkspaceLoad)
+		}()
+	}
+
 	// Acquire initializationSema, which is
 	// (in effect) a mutex with a timeout.
 	select {
@@ -638,12 +653,6 @@ func (s *Snapshot) initialize(ctx context.Context, firstAttempt bool) {
 	if initialized {
 		return
 	}
-
-	defer func() {
-		if firstAttempt {
-			close(s.view.initialWorkspaceLoad)
-		}
-	}()
 
 	// TODO(rFindley): we should only locate template files on the first attempt,
 	// or guard it via a different mechanism.
@@ -806,10 +815,14 @@ func (s *Session) invalidateViewLocked(ctx context.Context, v *View, changed Sta
 	// operating on stale data.
 	prevSnapshot.cancel()
 
-	// Do not clone a snapshot until its view has finished initializing.
+	// Do not clone a snapshot until its view has finished its initial workspace
+	// load.
 	//
-	// TODO(rfindley): shouldn't we do this before canceling?
-	prevSnapshot.AwaitInitialized(ctx)
+	// If the snapshot was since marked as uninitialized, for example because of
+	// a change to a go.mod file, don't initialize it here: the clone will also be
+	// uninitialized, and will be loaded when it is needed. Doing it here would
+	// block the session (we hold viewMu), as the go command may be slow.
+	<-v.initialWorkspaceLoad
 
 	var needsDiagnosis bool
 	s.snapshotWG.Add(1)

@@ -786,6 +786,14 @@ func (s *Snapshot) MetadataForFile(ctx context.Context, uri protocol.DocumentURI
 		}
 	}
 
+	// If the workspace must be reloaded, for example after a change to a go.mod
+	// file, do it first. The load below doesn't use the network, so it may record
+	// missing imports, and the workspace load wouldn't replace its result.
+	s.AwaitInitialized(ctx)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
 	s.mu.Lock()
 
 	// Start with the set of package associations derived from the last load.
@@ -1439,7 +1447,8 @@ func (s *Snapshot) awaitLoaded(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// AwaitInitialized waits until the snapshot's view is initialized.
+// AwaitInitialized waits until the snapshot is initialized, initializing it if
+// necessary, or until ctx is cancelled.
 func (s *Snapshot) AwaitInitialized(ctx context.Context) {
 	select {
 	case <-ctx.Done():
@@ -1944,7 +1953,11 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 	directIDs := map[PackageID]bool{}
 
 	// Invalidate all package metadata if the workspace module has changed.
-	if reinit {
+	//
+	// Do the same if s is uninitialized: if a request is loading it, s may have
+	// metadata for files that aren't in s.files yet, so we wouldn't detect
+	// changes to them below, and a load doesn't replace existing metadata.
+	if reinit || !s.initialized {
 		for k := range s.meta.Packages {
 			// TODO(rfindley): this seems brittle; can we just start over?
 			directIDs[k] = true

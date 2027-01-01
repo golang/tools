@@ -45,7 +45,15 @@ func (h *handler) workspaceDiagnosticsHandler(ctx context.Context, req *mcp.Call
 	}
 	defer release()
 
-	diagnostics, err := snapshot.PackageDiagnostics(ctx, slices.Collect(snapshot.WorkspacePackages().Keys())...)
+	pkgs, err := snapshot.WorkspaceMetadata(ctx) // awaits reloading, unlike WorkspacePackages
+	if err != nil {
+		return nil, nil, err
+	}
+	ids := make([]cache.PackageID, len(pkgs))
+	for i, pkg := range pkgs {
+		ids[i] = pkg.ID
+	}
+	diagnostics, err := snapshot.PackageDiagnostics(ctx, ids...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("diagnostics failed: %v", err)
 	}
