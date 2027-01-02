@@ -9,17 +9,16 @@ It is not efficient, complete, flexible, or officially supported.
 
 Its primary use is as a debugging aid.
 For example, this command reports the location of references to the
-symbol at the specified file/line/column:
+specified target symbol:
 
 ```
-$ gopls references ./gopls/main.go:35:8
+$ gopls references golang.org/x/tools/gopls/internal/cmd.Main
 Log: Loading packages...
 Info: Finished loading packages.
-/home/gopher/xtools/go/packages/gopackages/main.go:27:7-11
-/home/gopher/xtools/gopls/internal/cmd/integration_test.go:1062:7-11
-/home/gopher/xtools/gopls/internal/test/integration/bench/bench_test.go:59:8-12
-/home/gopher/xtools/gopls/internal/test/integration/regtest.go:140:8-12
-/home/gopher/xtools/gopls/main.go:35:7-11
+/home/gopher/xtools/gopls/internal/cmd/integration_test.go:1907:6-10
+/home/gopher/xtools/gopls/internal/test/integration/bench/bench_test.go:59:7-11
+/home/gopher/xtools/gopls/internal/test/integration/regtest.go:139:7-11
+/home/gopher/xtools/gopls/main.go:29:6-10
 ```
 
 See https://go.dev/issue/63693 for a discussion of its future.

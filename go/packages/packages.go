@@ -495,6 +495,13 @@ type Package struct {
 	// Note: it may be missing for std and cmd; see Go issue #65816.
 	Module *Module
 
+	// TestOnly indicates that the package's owner has restricted
+	// it for use only within tests.
+	//
+	// (This concept exists only in certain build systems, such as
+	// Bazel, where it corresponds to the go_library.testonly attribute.)
+	TestOnly bool
+
 	// -- The following fields are not part of the driver JSON schema. --
 
 	// Types provides type information for the package.
@@ -621,6 +628,7 @@ type flatPackage struct {
 	IgnoredFiles    []string          `json:",omitempty"`
 	ExportFile      string            `json:",omitempty"`
 	Imports         map[string]string `json:",omitempty"`
+	TestOnly        bool              `json:",omitempty"`
 }
 
 // MarshalJSON returns the Package in its JSON form.
@@ -645,6 +653,7 @@ func (p *Package) MarshalJSON() ([]byte, error) {
 		EmbedPatterns:   p.EmbedPatterns,
 		IgnoredFiles:    p.IgnoredFiles,
 		ExportFile:      p.ExportFile,
+		TestOnly:        p.TestOnly,
 	}
 	if len(p.Imports) > 0 {
 		flat.Imports = make(map[string]string, len(p.Imports))
@@ -674,6 +683,7 @@ func (p *Package) UnmarshalJSON(b []byte) error {
 		EmbedPatterns:   flat.EmbedPatterns,
 		IgnoredFiles:    flat.IgnoredFiles,
 		ExportFile:      flat.ExportFile,
+		TestOnly:        flat.TestOnly,
 	}
 	if len(flat.Imports) > 0 {
 		p.Imports = make(map[string]*Package, len(flat.Imports))
@@ -863,9 +873,7 @@ func (ld *loader) refine(response *DriverResponse) ([]*Package, error) {
 			if lpkg.color == white {
 				lpkg.color = grey
 				stack = append(stack, lpkg) // push
-				stubs := lpkg.Imports       // the structure form has only stubs with the ID in the Imports
-				lpkg.Imports = make(map[string]*Package, len(stubs))
-				for importPath, ipkg := range stubs {
+				for importPath, ipkg := range lpkg.Imports {
 					var importErr error
 					imp := ld.pkgs[ipkg.ID]
 					if imp == nil {
@@ -879,6 +887,7 @@ func (ld *loader) refine(response *DriverResponse) ([]*Package, error) {
 							lpkg.importErrors = make(map[string]error)
 						}
 						lpkg.importErrors[importPath] = importErr
+						delete(lpkg.Imports, importPath)
 						continue
 					}
 
@@ -1251,9 +1260,17 @@ func (ld *loader) loadPackage(lpkg *loaderPackage) {
 	}
 	if lpkg.Module != nil && lpkg.Module.GoVersion != "" {
 		tc.GoVersion = "go" + lpkg.Module.GoVersion
-	} else if ld.externalDriver && lpkg.goVersion != 0 {
-		// Module information is missing when GOPACKAGESDRIVER is used,
-		// so use the go version from the driver response.
+	} else if lpkg.goVersion != 0 {
+		// No module (std, GOPATH mode, or GOPACKAGESDRIVER).
+		//
+		// Use the go version from the driver response,
+		// just as cmd/go uses the toolchain's version (-lang)
+		// when compiling packages that don't belong to a module.
+		//
+		// If go/types is older than the go command, it will
+		// report a "too new" error, just as it does for a module
+		// whose go.mod declares a newer version; the
+		// runtimeVersion check above suggests the remedy.
 		tc.GoVersion = fmt.Sprintf("go1.%d", lpkg.goVersion)
 	}
 	if (ld.Mode & typecheckCgo) != 0 {

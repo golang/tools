@@ -2,12 +2,11 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package sortslice defines an Analyzer that checks for calls
-// to sort.Slice that do not use a slice type as first argument.
 package sortslice
 
 import (
 	"bytes"
+	_ "embed"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -17,17 +16,17 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/types/typeutil"
+	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
-const Doc = `check the argument type of sort.Slice
-
-sort.Slice requires an argument of a slice type. Check that
-the interface{} value passed to sort.Slice is actually a slice.`
+//go:embed doc.go
+var doc string
 
 var Analyzer = &analysis.Analyzer{
 	Name:     "sortslice",
-	Doc:      Doc,
+	Doc:      analyzerutil.MustExtractDoc(doc, "sortslice"),
 	URL:      "https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/sortslice",
 	Requires: []*analysis.Analyzer{inspect.Analyzer},
 	Run:      run,
@@ -40,15 +39,10 @@ func run(pass *analysis.Pass) (any, error) {
 
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.CallExpr)(nil),
-	}
-
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		call := n.(*ast.CallExpr)
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		obj := typeutil.Callee(pass.TypesInfo, call)
 		if !typesinternal.IsFunctionNamed(obj, "sort", "Slice", "SliceStable", "SliceIsSorted") {
-			return
+			continue
 		}
 		callee := obj.(*types.Func)
 
@@ -61,7 +55,7 @@ func run(pass *analysis.Pass) (any, error) {
 
 		switch typ.Underlying().(type) {
 		case *types.Slice, *types.Interface:
-			return
+			continue
 		}
 
 		// Restore typ to the original type, we may unwrap the tuple above,
@@ -130,6 +124,6 @@ func run(pass *analysis.Pass) (any, error) {
 			Message:        fmt.Sprintf("%s's argument must be a slice; is called with %s", callee.FullName(), typ.String()),
 			SuggestedFixes: fixes,
 		})
-	})
+	}
 	return nil, nil
 }

@@ -6,8 +6,6 @@ package inline_test
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/gob"
 	"fmt"
 	"go/ast"
@@ -16,22 +14,23 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
-	"unsafe"
 
-	"golang.org/x/tools/go/ast/astutil"
+	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/driverutil"
+	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/diff"
 	"golang.org/x/tools/internal/expect"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/refactor/inline"
 	"golang.org/x/tools/internal/testenv"
 	"golang.org/x/tools/internal/testfiles"
+	"golang.org/x/tools/internal/typesinternal"
 	"golang.org/x/tools/txtar"
 )
 
@@ -216,17 +215,13 @@ func doInlineNote(logf func(string, ...any), pkg *packages.Package, file *ast.Fi
 	// Find innermost call enclosing the pattern match.
 	var caller *inline.Caller
 	{
-		path, _ := astutil.PathEnclosingInterval(file, startPos, endPos)
-		for _, n := range path {
-			if call, ok := n.(*ast.CallExpr); ok {
-				caller = &inline.Caller{
-					Fset:  pkg.Fset,
-					Types: pkg.Types,
-					Info:  pkg.TypesInfo,
-					File:  file,
-					Call:  call,
-				}
-				break
+		cur, _ := inspector.New([]*ast.File{file}).Root().FindByPos(startPos, endPos)
+		if _, curCall := cursorutil.FirstEnclosing[*ast.CallExpr](cur); curCall.Valid() {
+			caller = &inline.Caller{
+				Fset:  pkg.Fset,
+				Types: pkg.Types,
+				Info:  pkg.TypesInfo,
+				Call:  curCall,
 			}
 		}
 		if caller == nil {
@@ -235,7 +230,7 @@ func doInlineNote(logf func(string, ...any), pkg *packages.Package, file *ast.Fi
 	}
 
 	// Is it a static function call?
-	fn := typeutil.StaticCallee(caller.Info, caller.Call)
+	fn := typeutil.StaticCallee(caller.Info, caller.Call.Node().(*ast.CallExpr))
 	if fn == nil {
 		return fmt.Errorf("cannot inline: not a static call")
 	}
@@ -297,7 +292,7 @@ func doInlineNote(logf func(string, ...any), pkg *packages.Package, file *ast.Fi
 			return nil, err
 		}
 
-		check := checkNoMutation(caller.File)
+		check := checkNoMutation(file)
 		defer check()
 		return inline.Inline(caller, callee, &inline.Options{Logf: logf})
 	}()
@@ -312,7 +307,7 @@ func doInlineNote(logf func(string, ...any), pkg *packages.Package, file *ast.Fi
 	}
 
 	// Inline succeeded.
-	got, err := applyEdits(caller.Types, caller.File.FileStart, content, res.Edits)
+	got, err := applyEdits(caller.Types, file.FileStart, content, res.Edits)
 	if err != nil {
 		return err
 	}
@@ -633,6 +628,134 @@ func f1(i int) int { return i + 1 }`,
 				`func _() { f(F(f1))  }`,
 				`func _() { print(F(f1), F(f1)) }`,
 			},
+			{
+				"Conversions to type parameters are not duplicable.",
+				`func f(x any) { print(x, x) }`,
+				`func _[T ~[]byte](s string) { f(T(s)) }`,
+				`func _[T ~[]byte](s string) {
+	var x any = T(s)
+	print(x, x)
+}`,
+			},
+			{
+				"Conversions from string-constrained type parameters to byte slice are not duplicable.",
+				`func f(b []byte) { print(b, b) }`,
+				`func _[S ~string](s S) { f([]byte(s)) }`,
+				`func _[S ~string](s S) {
+	b := []byte(s)
+	print(b, b)
+}`,
+			},
+			{
+				"Conversions of calls are not duplicable.",
+				`func f(i int) { print(i, i) }; func g() int { return 1 }`,
+				`func _() { f(int(g())) }`,
+				`func _() {
+	i := int(g())
+	print(i, i)
+}`,
+			},
+			{
+				"Conversions of allocations are not duplicable.",
+				`func f(x any) { print(x, x) }`,
+				`func _() { f(any(new(int))) }`,
+				`func _() {
+	x := any(new(int))
+	print(x, x)
+}`,
+			},
+			{
+				"Conversions of non-duplicable string literals are not duplicable.",
+				`func f(s S) { print(s, s) }; type S string`,
+				`func _() { f(S("hi")) }`,
+				`func _() {
+	s := S("hi")
+	print(s, s)
+}`,
+			},
+		})
+	})
+
+	t.Run("selectors", func(t *testing.T) {
+		runTests(t, []testcase{
+			{
+				"Direct field selections on values are duplicable.",
+				`func f(x int) { print(x, x) }; type S struct { x int }`,
+				`func _(s S) { f(s.x) }`,
+				`func _(s S) { print(s.x, s.x) }`,
+			},
+			{
+				"Nested direct field selections on values are duplicable.",
+				`func f(x int) { print(x, x) }; type A struct { x int }; type S struct { a A }`,
+				`func _(s S) { f(s.a.x) }`,
+				`func _(s S) { print(s.a.x, s.a.x) }`,
+			},
+			{
+				"Field selections through a pointer are not duplicable.",
+				`func f(x int) { print(x, x) }; type S struct { x int }`,
+				`func _(p *S) { f(p.x) }`,
+				`func _(p *S) {
+	x := p.x
+	print(x, x)
+}`,
+			},
+			{
+				"Field selections on a dereferenced pointer are not duplicable.",
+				`func f(x int) { print(x, x) }; type S struct { x int }`,
+				`func _(p *S) { f((*p).x) }`,
+				`func _(p *S) {
+	x := (*p).x
+	print(x, x)
+}`,
+			},
+			{
+				"Nested field selections through an inner pointer are not duplicable.",
+				`func f(x int) { print(x, x) }; type A struct { x int }; type S struct { a A }`,
+				`func _(p *S) { f(p.a.x) }`,
+				`func _(p *S) {
+	x := p.a.x
+	print(x, x)
+}`,
+			},
+			{
+				"Field selections on calls are not duplicable.",
+				`func f(x int) { print(x, x) }; type S struct { x int }; func g() S { return S{} }`,
+				`func _() { f(g().x) }`,
+				`func _() {
+	x := g().x
+	print(x, x)
+}`,
+			},
+			{
+				"Method values on calls are not duplicable.",
+				`func f(m func()) { print(m, m) }; type S struct{}; func (S) m() {}; func g() S { return S{} }`,
+				`func _() { f(g().m) }`,
+				`func _() {
+	m := g().m
+	print(m, m)
+}`,
+			},
+			{
+				"Field selections on non-empty struct literals are not duplicable.",
+				`func f(x int) { print(x, x) }; type S struct { x int }`,
+				`func _() { f(S{x: 1}.x) }`,
+				`func _() {
+	x := S{x: 1}.x
+	print(x, x)
+}`,
+			},
+			{
+				"Method expressions are duplicable.",
+				`func f(m func(S)) { print(m, m) }; type S struct{}; func (S) m() {}`,
+				`func _() { f(S.m) }`,
+				`func _() { print(S.m, S.m) }`,
+			},
+			{
+				"Pointer method expressions are duplicable.",
+				`func f(m func(*S)) { print(m, m) }; type S struct{}; func (*S) m() {}`,
+				`func _() { f((*S).m) }`,
+				`func _() { print((*S).m, (*S).m) }`,
+			},
 		})
 	})
 }
@@ -830,6 +953,15 @@ func TestSubstitution(t *testing.T) {
 	_ = func() { y := 1; print(y); print(x) }
 }`,
 		},
+		{
+			// This case is only effective while the b in f(b, a) and
+			// the b in g(a, b) are at the same offset in their files.
+			// See golang/go#84359.
+			"Argument has same position as a parameter reference.",
+			`func f(a, b int) int { return g(a, b) }; func g(a, b int) int { return a - b }`,
+			`func test(a, b int) int { return f(b, a) }`,
+			`func test(a, b int) int { return g(b, a) }`,
+		},
 	})
 }
 
@@ -848,10 +980,13 @@ func TestTailCallStrategy(t *testing.T) {
 			`func _() { println() }`,
 		},
 		{
-			"void with defer", // => literalized
+			"void with defer (last stmt is void tail-call)",
 			`func f() { defer f(); println() }`,
 			`func _() { f() }`,
-			`func _() { func() { defer f(); println() }() }`,
+			`func _() {
+	defer f()
+	println()
+}`,
 		},
 		// Tests for issue #63336:
 		{
@@ -871,6 +1006,126 @@ func TestTailCallStrategy(t *testing.T) {
 			`func f() error { return E{} }; type E struct{error}`,
 			`func _() any { return f() }`,
 			`func _() any { return error(E{}) }`,
+		},
+	})
+}
+
+func TestVoidTailCallStrategy(t *testing.T) {
+	// Void tail-call allows defer in the callee when the call is
+	// immediately before an (explicit or implicit) return whose
+	// results are pure. See golang/go#63352 and golang/go#80984.
+	runTests(t, []testcase{
+		{
+			"f(); return with defer",
+			`func f() { defer println("cleanup"); println("work") }`,
+			`func _() { f(); return }`,
+			`func _() {
+	defer println("cleanup")
+	println("work")
+	return
+}`,
+		},
+		{
+			"explicit bare return: func f() { defer ...; return }",
+			`func f() { defer println("cleanup") }`,
+			`func _() { f(); return }`,
+			`func _() { defer println("cleanup"); return }`,
+		},
+		{
+			"f() as last statement with defer",
+			`func f() { defer println("cleanup"); println("work") }`,
+			`func _() { f() }`,
+			`func _() {
+	defer println("cleanup")
+	println("work")
+}`,
+		},
+		{
+			"f(); return 0 with pure return and defer",
+			`func f() { defer println("cleanup"); println("work") }`,
+			`func _() int { f(); return 0 }`,
+			`func _() int {
+	defer println("cleanup")
+	println("work")
+	return 0
+}`,
+		},
+		{
+			"f(); return g() with impure return and defer => literalize",
+			`func f() { defer println("cleanup"); println("work") }; func g() int { return 1 }`,
+			`func _() int { f(); return g() }`,
+			`func _() int { func() { defer println("cleanup"); println("work") }(); return g() }`,
+		},
+		{
+			"statement between call and return => literalize",
+			`func f() { defer println("cleanup"); println("work") }`,
+			`func _() { f(); println("between"); return }`,
+			`func _() { func() { defer println("cleanup"); println("work") }(); println("between"); return }`,
+		},
+		{
+			"labeled void tail-call with defer",
+			`func f() { defer println("cleanup"); println("work") }`,
+			`func _() {
+	goto label
+label:
+	f()
+	return
+}`,
+			`func _() {
+	goto label
+label:
+	{
+		defer println("cleanup")
+		println("work")
+	}
+	return
+}`,
+		},
+		{
+			"last stmt in loop body is not void tail => literalize",
+			`func f() { defer println("cleanup"); println("work") }`,
+			`func _() { for { f() } }`,
+			`func _() {
+	for {
+		func() { defer println("cleanup"); println("work") }()
+	}
+}`,
+		},
+		{
+			"last stmt in if branch with code after is not void tail => literalize",
+			`func f() { defer println("cleanup"); println("work") }`,
+			`func _() { if true { f() }; println("after") }`,
+			`func _() {
+	if true {
+		func() { defer println("cleanup"); println("work") }()
+	}
+	println("after")
+}`,
+		},
+		{
+			"f(); return inside if with defer is still void tail",
+			`func f() { defer println("cleanup"); println("work") }`,
+			`func _() { if true { f(); return }; println("after") }`,
+			`func _() {
+	if true {
+		defer println("cleanup")
+		println("work")
+		return
+	}
+	println("after")
+}`,
+		},
+		{
+			"impure return after switch is not void tail => literalize",
+			`func f() { defer println("cleanup"); println("work") }; func g() int { return 1 }`,
+			`func _() int { switch { case true: f() }; return g() }`,
+			`func _() int {
+	switch {
+	case true:
+		func() { defer println("cleanup"); println("work") }()
+	}
+	return g()
+}`,
 		},
 	})
 }
@@ -1075,6 +1330,62 @@ func TestAssignmentCallStrategy(t *testing.T) {
 	_, _, _ = x, y, z
 }`,
 		},
+		// golang/go#70759: _ = f(...) with a binding decl should reduce
+		// instead of literalizing; braces stay if names would conflict.
+		{
+			"binding decl: assign-context reduces",
+			`func f(n int) bool { return n > 0 && n < 10 }`,
+			`func _() { _ = f(recover().(int)) }`,
+			`func _() {
+	n := recover().(int)
+	_ = n > 0 && n < 10
+}`,
+		},
+		{
+			"binding decl: assign-context name conflict keeps braces",
+			`func f(n int) bool { return n > 0 && n < 10 }`,
+			`func _() { n := 1; _ = n; _ = f(recover().(int)) }`,
+			`func _() {
+	n := 1
+	_ = n
+	{
+		n := recover().(int)
+		_ = n > 0 && n < 10
+	}
+}`,
+		},
+		{
+			"binding decl: NodeContains-style dual use of param",
+			`type Node interface{ Pos() int; End() int }; func f(n Node, pos int) bool { return n.Pos() <= pos && pos < n.End() }`,
+			`func _(pos int) { _ = f(recover().(Node), pos) }`,
+			`func _(pos int) {
+	n := recover().(Node)
+	_ = n.Pos() <= pos && pos < n.End()
+}`,
+		},
+		{
+			"binding decl: parenthesized call reduces",
+			`func f(n int) bool { return n > 0 && n < 10 }`,
+			`func _() { _ = (f(recover().(int))) }`,
+			`func _() {
+	n := recover().(int)
+	_ = n > 0 && n < 10
+}`,
+		},
+		// Named binding + multiple RHS must not reduce: prepending the binding
+		// would shadow sibling RHS (len(n)) or reorder evaluation (first/second).
+		{
+			"binding decl: multi-RHS blank assign does not reduce (shadowing)",
+			`func f(n int) bool { return n > 0 && n < 10 }`,
+			`func _(n string) { _, _ = f(recover().(int)), len(n) }`,
+			`func _(n string) { _, _ = func() bool { n := recover().(int); return n > 0 && n < 10 }(), len(n) }`,
+		},
+		{
+			"binding decl: multi-RHS blank assign does not reduce (reordering)",
+			`func f(n int) bool { return n > 0 && n < 10 }; func first() int; func second() int`,
+			`func _() { _, _ = first(), f(second()) }`,
+			`func _() { _, _ = first(), func() bool { n := second(); return n > 0 && n < 10 }() }`,
+		},
 	})
 }
 
@@ -1084,13 +1395,20 @@ func TestVariadic(t *testing.T) {
 			"Variadic cancellation (basic).",
 			`func f(args ...any) { defer f(&args); println(args) }`,
 			`func _(slice []any) { f(slice...) }`,
-			`func _(slice []any) { func() { args := slice; defer f(&args); println(args) }() }`,
+			`func _(slice []any) {
+	args := slice
+	defer f(&args)
+	println(args)
+}`,
 		},
 		{
-			"Variadic cancellation (literalization with parameter elimination).",
+			"Variadic cancellation (void tail-call with parameter elimination).",
 			`func f(args ...any) { defer f(); println(args) }`,
 			`func _(slice []any) { f(slice...) }`,
-			`func _(slice []any) { func() { defer f(); println(slice) }() }`,
+			`func _(slice []any) {
+	defer f()
+	println(slice)
+}`,
 		},
 		{
 			"Variadic cancellation (reduction).",
@@ -1105,10 +1423,10 @@ func TestVariadic(t *testing.T) {
 			`func _(a, b int) { _ = append([]int{1}, a, b) }`,
 		},
 		{
-			"Variadic elimination (literalization).",
-			`func f(x any, rest ...any) { defer println(x, rest) }`, // defer => literalization
+			"Variadic elimination (void tail-call).",
+			`func f(x any, rest ...any) { defer println(x, rest) }`,
 			`func _() { f(1, 2, 3) }`,
-			`func _() { func() { defer println(1, []any{2, 3}) }() }`,
+			`func _() { defer println(1, []any{2, 3}) }`,
 		},
 		{
 			"Variadic elimination (reduction).",
@@ -1181,14 +1499,12 @@ func TestParameterBindingDecl(t *testing.T) {
 			`func f(int, y any, z int) { defer g(0); println(int, y, z) }; func g(int) int`,
 			`func _() { f(g(1), g(2), g(3)) }`,
 			`func _() {
-	func() {
-		var (
-			int, y any = g(1), g(2)
-			z          = g(3)
-		)
-		defer g(0)
-		println(int, y, z)
-	}()
+	var (
+		int, y any = g(1), g(2)
+		z          = g(3)
+	)
+	defer g(0)
+	println(int, y, z)
 }`,
 		},
 		{
@@ -1222,7 +1538,11 @@ func TestParameterBindingDecl(t *testing.T) {
 			"Binding decl keeps type for interface conversion.",
 			`func f(x any) { defer println(); println(x, x) }; func g() int`,
 			`func _() { f(g()) }`,
-			`func _() { func() { var x any = g(); defer println(); println(x, x) }() }`,
+			`func _() {
+	var x any = g()
+	defer println()
+	println(x, x)
+}`,
 		},
 		{
 			"Literalization can't yet use of a binding decl if named results.",
@@ -1487,7 +1807,7 @@ func TestSubstitutionPreservesArgumentEffectOrder(t *testing.T) {
 			"Defer f() evaluates f() before unknown effects",
 			`func f(int, y any, z int) { defer println(int, y, z) }; func g(int) int`,
 			`func _() { f(g(1), g(2), g(3)) }`,
-			`func _() { func() { defer println(g(1), g(2), g(3)) }() }`,
+			`func _() { defer println(g(1), g(2), g(3)) }`,
 		},
 		{
 			"Effects are ignored when IgnoreEffects",
@@ -1627,10 +1947,14 @@ func TestSubstitutionPreservesParameterType(t *testing.T) {
 			`func _() { var t T; _ = &t == (t).id() }`,
 		},
 		{
-			"Implicit dereference is made explicit outside of selector", // TODO(rfindley): avoid unnecessary literalization here
+			"Implicit dereference is made explicit outside of selector",
 			`type T int; func (x T) f() bool { return x == x.id() }; func (x T) id() T { return x }`,
 			`func _() { var t *T; _ = t.f() }`,
-			`func _() { var t *T; _ = func() bool { x := *t; return x == x.id() }() }`,
+			`func _() {
+	var t *T
+	x := *t
+	_ = x == x.id()
+}`,
 		},
 		{
 			"Check for shadowing error on type used in the conversion.",
@@ -1840,6 +2164,109 @@ func TestRedundantConversions(t *testing.T) {
 	})
 }
 
+// TestInferredCompLits tests inlining of calls involving composite
+// literals {...} whose type is inferred from the assignment context
+// (go1.28; see go.dev/issue/12854 and go.dev/issue/82039).
+// Each such literal must remain in a context that supplies its type,
+// or have its type made explicit.
+func TestInferredCompLits(t *testing.T) {
+	testenv.NeedsGo1Point(t, 28) // TODO(adonovan): remove when go1.28 is assured.
+
+	runTests(t, []testcase{
+		{
+			"Argument used in interface context.",
+			`type T struct{ x, y int }; func f(t T) { g(t) }; func g(any) {}`,
+			`func _() { f({1, 2}) }`,
+			`func _() { g(T{1, 2}) }`,
+		},
+		{
+			"Argument used twice is bound to an explicitly typed var.",
+			`type T struct{ x, y int }; func f(t T) int { return t.x + t.y }`,
+			`func _() int { return f({1, 2}) }`,
+			`func _() int {
+	var t T = {1, 2}
+	return t.x + t.y
+}`,
+		},
+		{
+			"Argument assigned to var of known type.",
+			`type T struct{ x, y int }; func f(t T) T { var u T = t; return u }`,
+			`func _() T { return f({1, 2}) }`,
+			`func _() T {
+	var u T = {1, 2}
+	return u
+}`,
+		},
+		{
+			"Argument of pointer type is selected.",
+			`type T struct{ x, y int }; func f(p *T) int { return p.x }`,
+			`func _() int { return f({1, 2}) }`,
+			`func _() int { return (&T{1, 2}).x }`,
+		},
+		{
+			"Argument referenced twice in assignment context.",
+			`type T struct{ x, y int }; func f(t T) { g(t); g(t) }; func g(T) {}`,
+			`func _() { f({1, 2}) }`,
+			`func _() {
+	var t T = {1, 2}
+	g(t)
+	g(t)
+}`,
+		},
+		{
+			"Argument to empty function is discarded.",
+			`type T struct{ x, y int }; func f(t T) {}`,
+			`func _() { v := 1; f({v, 2}) }`,
+			`func _() { v := 1; _ = T{v, 2} }`,
+		},
+		{
+			"Result assigned to new var.",
+			`type T struct{ x, y int }; func f() T { return {1, 2} }`,
+			`func _() { x := f(); _ = x }`,
+			`func _() {
+	x := T{1, 2}
+	_ = x
+}`,
+		},
+		{
+			"Result is selected.",
+			`type T struct{ x, y int }; func f() T { return {1, 2} }`,
+			`func _() int { return f().x }`,
+			`func _() int { return T{1, 2}.x }`,
+		},
+		{
+			"Result discarded in statement context.",
+			`type T struct{ x, y int }; func f() T { return {1, 2} }`,
+			`func _() { f() }`,
+			`func _() { _ = T{1, 2} }`,
+		},
+		{
+			"Result of pointer type assigned to new var.",
+			`type T struct{ x, y int }; func f() *T { return {1, 2} }`,
+			`func _() { x := f(); _ = x }`,
+			`func _() { x := &T{1, 2}; _ = x }`,
+		},
+		{
+			"Result of pointer type is selected.",
+			`type T struct{ x, y int }; func f() *T { return {1, 2} }`,
+			`func _() int { return f().x }`,
+			`func _() int { return (&T{1, 2}).x }`,
+		},
+		{
+			"Result of named pointer type assigned to new var needs a conversion.",
+			`type T struct{ x, y int }; type PT *T; func f() PT { return {1, 2} }`,
+			`func _() { x := f(); _ = x }`,
+			`func _() { x := PT({1, 2}); _ = x }`,
+		},
+		{
+			"Result of named pointer type is selected via a conversion.",
+			`type T struct{ x, y int }; type PT *T; func f() PT { return {1, 2} }`,
+			`func _() int { return f().x }`,
+			`func _() int { return PT({1, 2}).x }`,
+		},
+	})
+}
+
 func runTests(t *testing.T, tests []testcase) {
 	for _, test := range tests {
 		t.Run(test.descr, func(t *testing.T) {
@@ -1859,6 +2286,11 @@ func runTests(t *testing.T, tests []testcase) {
 				return src
 			}
 
+			// Parse caller file first, so that its positions, like those of the
+			// callee once it is reparsed by Inline, start from 1 and may coincide.
+			callerContent := addPackageClause(test.caller)
+			callerFile := mustParse("caller.go", callerContent)
+
 			// Parse callee file and find first func decl named f.
 			calleeContent := addPackageClause(test.callee)
 			calleeFile := mustParse("callee.go", calleeContent)
@@ -1871,37 +2303,6 @@ func runTests(t *testing.T, tests []testcase) {
 			}
 			if decl == nil {
 				t.Fatalf("declaration of func %s not found: %s", funcName, test.callee)
-			}
-
-			// Parse caller file and find first call to f().
-			callerContent := addPackageClause(test.caller)
-			callerFile := mustParse("caller.go", callerContent)
-			var call *ast.CallExpr
-			ast.Inspect(callerFile, func(n ast.Node) bool {
-				if n, ok := n.(*ast.CallExpr); ok {
-					switch fun := n.Fun.(type) {
-					case *ast.SelectorExpr:
-						if fun.Sel.Name == funcName {
-							call = n
-						}
-					case *ast.Ident:
-						if fun.Name == funcName {
-							call = n
-						}
-					case *ast.IndexExpr:
-						if id, ok := fun.X.(*ast.Ident); ok && id.Name == funcName {
-							call = n
-						}
-					case *ast.IndexListExpr:
-						if id, ok := fun.X.(*ast.Ident); ok && id.Name == funcName {
-							call = n
-						}
-					}
-				}
-				return call == nil
-			})
-			if call == nil {
-				t.Fatalf("call to %s not found: %s", funcName, test.caller)
 			}
 
 			// Type check both files as one package.
@@ -1920,6 +2321,18 @@ func runTests(t *testing.T, tests []testcase) {
 				t.Fatal("transformation introduced type errors")
 			}
 
+			// Find first call to f() in caller file.
+			var curCall inspector.Cursor
+			for call, cur := range cursorutil.PreorderFor[*ast.CallExpr](inspector.New([]*ast.File{callerFile}).Root()) {
+				if id := typesinternal.UsedIdent(info, call.Fun); id != nil && id.Name == funcName {
+					curCall = cur
+					break
+				}
+			}
+			if !curCall.Valid() {
+				t.Fatalf("call to %s not found: %s", funcName, test.caller)
+			}
+
 			// Analyze callee and inline call.
 			doIt := func() (*inline.Result, error) {
 				callee, err := inline.AnalyzeCallee(t.Logf, fset, pkg, info, decl, []byte(calleeContent))
@@ -1934,10 +2347,9 @@ func runTests(t *testing.T, tests []testcase) {
 					Fset:  fset,
 					Types: pkg,
 					Info:  info,
-					File:  callerFile,
-					Call:  call,
+					Call:  curCall,
 				}
-				check := checkNoMutation(caller.File)
+				check := checkNoMutation(callerFile)
 				defer check()
 				return inline.Inline(caller, callee, &inline.Options{
 					Logf:          t.Logf,
@@ -2007,10 +2419,10 @@ func runTests(t *testing.T, tests []testcase) {
 // checkNoMutation returns a function that, when called,
 // asserts that file was not modified since the checkNoMutation call.
 func checkNoMutation(file *ast.File) func() {
-	pre := deepHash(file)
+	pre := astutil.DeepHash(file)
 	return func() {
-		post := deepHash(file)
-		if pre != post {
+		post := astutil.DeepHash(file)
+		if !bytes.Equal(pre, post) {
 			panic("Inline mutated caller.File")
 		}
 	}
@@ -2029,114 +2441,6 @@ func checkTranscode(callee *inline.Callee) error {
 		return fmt.Errorf("internal error: gob decoding failed: %v", err)
 	}
 	return nil
-}
-
-// deepHash computes a cryptographic hash of an ast.Node so that
-// if the data structure is mutated, the hash changes.
-// It assumes Go variables do not change address.
-//
-// TODO(adonovan): consider publishing this in the astutil package.
-//
-// TODO(adonovan): consider a variant that reports where in the tree
-// the mutation occurred (obviously at a cost in space).
-func deepHash(n ast.Node) any {
-	seen := make(map[unsafe.Pointer]bool) // to break cycles
-
-	hasher := sha256.New()
-	le := binary.LittleEndian
-	writeUint64 := func(v uint64) {
-		var bs [8]byte
-		le.PutUint64(bs[:], v)
-		hasher.Write(bs[:])
-	}
-
-	var visit func(reflect.Value)
-	visit = func(v reflect.Value) {
-		switch v.Kind() {
-		case reflect.Pointer:
-			ptr := v.UnsafePointer()
-			writeUint64(uint64(uintptr(ptr)))
-			if !v.IsNil() {
-				if !seen[ptr] {
-					seen[ptr] = true
-					// Skip types we don't handle yet, but don't care about.
-					switch v.Interface().(type) {
-					case *ast.Scope:
-						return // involves a map
-					}
-
-					visit(v.Elem())
-				}
-			}
-
-		case reflect.Struct:
-			for i := 0; i < v.Type().NumField(); i++ {
-				visit(v.Field(i))
-			}
-
-		case reflect.Slice:
-			ptr := v.UnsafePointer()
-			// We may encounter different slices at the same address,
-			// so don't mark ptr as "seen".
-			writeUint64(uint64(uintptr(ptr)))
-			writeUint64(uint64(v.Len()))
-			writeUint64(uint64(v.Cap()))
-			for i := 0; i < v.Len(); i++ {
-				visit(v.Index(i))
-			}
-
-		case reflect.Interface:
-			if v.IsNil() {
-				writeUint64(0)
-			} else {
-				rtype := reflect.ValueOf(v.Type()).UnsafePointer()
-				writeUint64(uint64(uintptr(rtype)))
-				visit(v.Elem())
-			}
-
-		case reflect.String:
-			writeUint64(uint64(v.Len()))
-			hasher.Write([]byte(v.String()))
-
-		case reflect.Int:
-			writeUint64(uint64(v.Int()))
-
-		case reflect.Uint:
-			writeUint64(uint64(v.Uint()))
-
-		case reflect.Bool, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-			// Bools and fixed width numbers can be handled by binary.Write.
-			binary.Write(hasher, le, v.Interface())
-
-		default: // reflect.Array, reflect.Chan, reflect.Func, reflect.Map, reflect.UnsafePointer, reflect.Uintptr
-			panic(v) // unreachable in AST
-		}
-	}
-	visit(reflect.ValueOf(n))
-
-	var hash [sha256.Size]byte
-	hasher.Sum(hash[:0])
-	return hash
-}
-
-func TestDeepHash(t *testing.T) {
-	// This test reproduces a bug in DeepHash that was encountered during work on
-	// the inliner.
-	//
-	// TODO(rfindley): consider replacing this with a fuzz test.
-	id := &ast.Ident{
-		NamePos: 2,
-		Name:    "t",
-	}
-	c := &ast.CallExpr{
-		Fun: id,
-	}
-	h1 := deepHash(c)
-	id.NamePos = 1
-	h2 := deepHash(c)
-	if h1 == h2 {
-		t.Fatal("bad")
-	}
 }
 
 // applyEdits transforms content by applying the specified edits

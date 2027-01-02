@@ -223,6 +223,49 @@ func G()          { defer func(){} () } // cannotInlineFunction(unhandled op DEF
 	}
 }
 
+// TestCompilerOptDetails_trimpath verifies that compiler optimization details
+// still work when -trimpath is set via GOFLAGS or buildFlags (golang/go#80496).
+func TestCompilerOptDetails_trimpath(t *testing.T) {
+	if runtime.GOOS == "android" {
+		t.Skipf("the compiler optimization details code action doesn't work on Android")
+	}
+
+	const mod = `
+-- go.mod --
+module mod.com
+go 1.21
+
+-- a/a.go --
+package a
+
+func F(x int) *int { return &x }
+`
+	WithOptions(
+		EnvVars{"GOFLAGS": "-trimpath"},
+		Settings{"buildFlags": []string{"-trimpath"}},
+	).Run(t, mod, func(t *testing.T, env *Env) {
+		env.OpenFile("a/a.go")
+		actions := env.CodeActionForFile("a/a.go", nil)
+		docAction, err := CodeActionByKind(actions, settings.GoToggleCompilerOptDetails)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.ExecuteCommand(&protocol.ExecuteCommandParams{
+			Command:   docAction.Command.Command,
+			Arguments: docAction.Command.Arguments,
+		}, nil)
+		env.OnceMet(
+			CompletedWork(server.DiagnosticWorkTitle(server.FromToggleCompilerOptDetails), 1, true),
+			Diagnostics(
+				ForFile("a/a.go"),
+				AtPosition("a/a.go", 2, 7),
+				WithMessage("x escapes to heap"),
+				WithSeverityTags("optimizer details", protocol.SeverityInformation, nil),
+			),
+		)
+	})
+}
+
 func cond[T any](cond bool, x, y T) T {
 	if cond {
 		return x

@@ -12,6 +12,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/versions"
 )
@@ -53,8 +54,7 @@ var ForVarAnalyzer = &analysis.Analyzer{
 // which may create redundant "x := x" statements.
 func forvar(pass *analysis.Pass) (any, error) {
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_22) {
-		for curLoop := range curFile.Preorder((*ast.RangeStmt)(nil)) {
-			loop := curLoop.Node().(*ast.RangeStmt)
+		for loop, curLoop := range cursorutil.PreorderFor[*ast.RangeStmt](curFile) {
 			if loop.Tok != token.DEFINE {
 				continue
 			}

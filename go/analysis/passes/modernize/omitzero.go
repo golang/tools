@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/versions"
 )
 
@@ -66,10 +67,7 @@ func omitzero(pass *analysis.Pass) (any, error) {
 			// No omitempty in json tag
 			return
 		}
-		omitEmpty, err := astutil.RangeInStringLiteral(field.Tag, match[2], match[3])
-		if err != nil {
-			return
-		}
+		omitEmpty := astutil.RangeInStringLiteral(field.Tag, match[2], match[3])
 		var remove analysis.Range = omitEmpty
 
 		jsonTag := reflect.StructTag(tagconv).Get("json")
@@ -79,10 +77,7 @@ func omitzero(pass *analysis.Pass) (any, error) {
 				remove = field.Tag
 			} else {
 				// Remove the json tag if omitempty is the only field
-				remove, err = astutil.RangeInStringLiteral(field.Tag, match[0], match[1])
-				if err != nil {
-					return
-				}
+				remove = astutil.RangeInStringLiteral(field.Tag, match[0], match[1])
 			}
 		}
 
@@ -121,8 +116,8 @@ func omitzero(pass *analysis.Pass) (any, error) {
 	}
 
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_24) {
-		for curStruct := range curFile.Preorder((*ast.StructType)(nil)) {
-			for _, curField := range curStruct.Node().(*ast.StructType).Fields.List {
+		for styp := range cursorutil.PreorderFor[*ast.StructType](curFile) {
+			for _, curField := range styp.Fields.List {
 				checkField(curField)
 			}
 		}

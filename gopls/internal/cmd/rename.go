@@ -6,66 +6,193 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"os"
 
 	"golang.org/x/tools/gopls/internal/protocol"
 )
 
+// transformationJSON is the JSON result of a code-transforming subcommand
+// such as 'rename'.
+//
+// TODO: move transformationJSON, applyWorkspaceEditJSON, and buildTransformationJSON
+// into a shared file once other code-transforming CLI subcommands (format, imports,
+// codeaction, check -fix) add -json support.
+type transformationJSON struct {
+	Applied bool                      `json:"applied"`           // true if changes were written to disk (-w), false if dry-run
+	Edits   map[string][]textEditJSON `json:"edits"`             // map of absolute file path to list of text edits
+	Renames []fileRenameJSON          `json:"renames,omitempty"` // file renames (e.g. from package renames)
+	Created []string                  `json:"created,omitempty"` // newly created file paths
+	Deleted []string                  `json:"deleted,omitempty"` // deleted file paths
+}
+
+type textEditJSON struct {
+	Range   rangeJSON `json:"range"`   // 1-indexed range to replace (byte columns)
+	NewText string    `json:"newText"` // text to insert or replace with
+}
+
+type rangeJSON struct {
+	Start point `json:"start"`
+	End   point `json:"end"`
+}
+
+type fileRenameJSON struct {
+	OldFile string `json:"oldFile"`
+	NewFile string `json:"newFile"`
+}
+
 // rename implements the rename verb for gopls.
 type rename struct {
 	EditFlags
+	TargetQueryFlags
 	app *application
+
+	JSON bool `flag:"json" help:"emit output in JSON format"`
 }
 
 func (r *rename) Name() string      { return "rename" }
 func (r *rename) Parent() string    { return r.app.Name() }
-func (r *rename) Usage() string     { return "[rename-flags] <position> <name>" }
+func (r *rename) Usage() string     { return "[rename-flags] [<target>] <new-name>" }
 func (r *rename) ShortHelp() string { return "rename selected identifier" }
 func (r *rename) DetailedHelp(f *flag.FlagSet) {
 	fmt.Fprint(f.Output(), `
-Example:
+Renames a symbol across the workspace.
 
-	$ # 1-based location (:line:column or :#position) of the thing to change
-	$ gopls rename helper/helper.go:8:6 Foo
-	$ gopls rename helper/helper.go:#53 Foo
+The target may be specified by symbol name (resolved via -pkg / -pos) or by a
+single position with -pos (omitting <target>).
+
+By default, unified diffs of the changes are printed to stdout (same as -diff).
+To specify other output formats, use -list or -json. To directly apply the
+changes to the workspace, use -write.
+
+Examples:
+	$ gopls rename -w example.com/a.OldName NewName
+	$ gopls rename -w -pkg example.com/a OldName NewName
+	$ gopls rename -w -pos helper/helper.go:8:6 Foo
+	$ gopls rename -pos helper/helper.go:#53 Foo
 
 rename-flags:
 `)
 	printFlagDefaults(f)
 }
 
-// Run renames the specified identifier and either;
+// Run renames the specified identifier and either:
+// - if -json is specified, emits a JSON TransformationResult (writing to disk if -w is also set);
 // - if -w is specified, updates the file(s) in place;
-// - if -d is specified, prints out unified diffs of the changes; or
-// - otherwise, prints the new versions to stdout.
+// - if -l is specified, prints the names of edited files; or
+// - if -d is specified (or none of -w, -d, -l, -json is set), prints unified diffs of the changes.
 func (r *rename) Run(ctx context.Context, args ...string) error {
-	if len(args) != 2 {
-		return commandLineErrorf("rename expects 2 arguments (position, new name)")
+	spec, rest, err := r.parseTargetArgs(r.Name(), args, "new name")
+	if err != nil {
+		return err
 	}
-	r.app.editFlags = &r.EditFlags
+	newName := rest[0]
+
+	editFlags := r.EditFlags
+	if !r.JSON && !editFlags.Write && !editFlags.Diff && !editFlags.List {
+		editFlags.Diff = true
+	}
+	r.app.editFlags = &editFlags
 	cli, _, err := r.app.connect(ctx)
 	if err != nil {
 		return err
 	}
 	defer cli.terminate(ctx)
 
-	from := parseSpan(args[0])
-	file, err := cli.openFile(ctx, from.URI())
+	loc, err := spec.resolveLocation(ctx, cli)
 	if err != nil {
 		return err
 	}
-	loc, err := file.spanLocation(from)
-	if err != nil {
-		return err
-	}
+
 	p := protocol.RenameParams{
 		TextDocumentPositionParams: protocol.LocationTextDocumentPositionParams(loc),
-		NewName:                    args[1],
+		NewName:                    newName,
 	}
 	edit, err := cli.server.Rename(ctx, &p)
 	if err != nil {
 		return err
 	}
+	if r.JSON {
+		return cli.applyWorkspaceEditJSON(edit, r.EditFlags)
+	}
 	return cli.applyWorkspaceEdit(edit)
+}
+
+// applyWorkspaceEditJSON builds a TransformationResult JSON payload for edit,
+// writes changes to disk if flags.Write is set (suppressing plain-text output),
+// and writes the JSON result to stdout.
+func (cli *cli) applyWorkspaceEditJSON(edit *protocol.WorkspaceEdit, flags EditFlags) error {
+	result, err := buildTransformationJSON(cli.client, edit, flags.Write)
+	if err != nil {
+		return err
+	}
+	if flags.Write {
+		origFlags := cli.app.editFlags
+		cli.app.editFlags = &EditFlags{
+			Write:    true,
+			Preserve: flags.Preserve,
+		}
+		defer func() { cli.app.editFlags = origFlags }()
+		if err := cli.applyWorkspaceEdit(edit); err != nil {
+			return err
+		}
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "\t")
+	return enc.Encode(result)
+}
+
+// buildTransformationJSON converts wsedit into a transformationJSON payload
+// using 1-indexed file spans and byte columns. The applied flag records
+// whether the edits were written to disk (-w).
+func buildTransformationJSON(cli *client, wsedit *protocol.WorkspaceEdit, applied bool) (*transformationJSON, error) {
+	res := &transformationJSON{
+		Applied: applied,
+		Edits:   make(map[string][]textEditJSON),
+	}
+	if wsedit == nil {
+		return res, nil
+	}
+	for _, c := range wsedit.DocumentChanges {
+		switch {
+		case c.TextDocumentEdit != nil:
+			uri := c.TextDocumentEdit.TextDocument.URI
+			f := cli.getFile(uri)
+			if f.err != nil {
+				return nil, f.err
+			}
+			edits := protocol.AsTextEdits(c.TextDocumentEdit.Edits)
+			if len(edits) == 0 {
+				continue
+			}
+			filePath := uri.Path()
+			for _, te := range edits {
+				sp, err := f.rangeSpan(te.Range)
+				if err != nil {
+					return nil, err
+				}
+				res.Edits[filePath] = append(res.Edits[filePath], textEditJSON{
+					Range: rangeJSON{
+						Start: sp.Start(),
+						End:   sp.End(),
+					},
+					NewText: te.NewText,
+				})
+			}
+		case c.CreateFile != nil:
+			res.Created = append(res.Created, c.CreateFile.URI.Path())
+		case c.RenameFile != nil:
+			res.Renames = append(res.Renames, fileRenameJSON{
+				OldFile: c.RenameFile.OldURI.Path(),
+				NewFile: c.RenameFile.NewURI.Path(),
+			})
+		case c.DeleteFile != nil:
+			res.Deleted = append(res.Deleted, c.DeleteFile.URI.Path())
+		default:
+			return nil, fmt.Errorf("unknown DocumentChange: %#v", c)
+		}
+	}
+	return res, nil
 }

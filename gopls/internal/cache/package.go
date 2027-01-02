@@ -113,9 +113,10 @@ type loadScope interface {
 
 // TODO(rfindley): move to load.go
 type (
-	fileLoadScope    protocol.DocumentURI // load packages containing a file (including command-line-arguments)
-	packageLoadScope string               // load a specific package (the value is its PackageID)
-	moduleLoadScope  struct {
+	fileLoadScope            protocol.DocumentURI // load packages containing a file (including command-line-arguments)
+	packageLoadScope         string               // load a specific package (the value is its PackageID)
+	externalPackageLoadScope PackagePath          // load an external (stdlib/dep) package by path, without tests
+	moduleLoadScope          struct {
 		dir        string // dir containing the go.mod file
 		modulePath string // parsed module path
 	}
@@ -123,10 +124,11 @@ type (
 )
 
 // Implement the loadScope interface.
-func (fileLoadScope) aScope()    {}
-func (packageLoadScope) aScope() {}
-func (moduleLoadScope) aScope()  {}
-func (viewLoadScope) aScope()    {}
+func (fileLoadScope) aScope()            {}
+func (packageLoadScope) aScope()         {}
+func (externalPackageLoadScope) aScope() {}
+func (moduleLoadScope) aScope()          {}
+func (viewLoadScope) aScope()            {}
 
 func (p *Package) CompiledGoFiles() []*parsego.File {
 	return p.pkg.compiledGoFiles

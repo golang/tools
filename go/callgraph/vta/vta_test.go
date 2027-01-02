@@ -38,7 +38,8 @@ func TestVTACallGraph(t *testing.T) {
 		"testdata/src/callgraph_recursive_types.go",
 		"testdata/src/callgraph_issue_57756.go",
 		"testdata/src/callgraph_comma_maps.go",
-		"testdata/src/callgraph_type_aliases.go", // https://github.com/golang/go/issues/68799
+		"testdata/src/callgraph_comma_channels.go", // https://go.dev/issue/84391
+		"testdata/src/callgraph_type_aliases.go",   // https://github.com/golang/go/issues/68799
 	}
 	if testenv.Go1Point() >= 23 {
 		files = append(files, "testdata/src/callgraph_range_over_func.go")

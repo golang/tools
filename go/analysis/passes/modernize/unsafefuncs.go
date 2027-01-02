@@ -7,8 +7,10 @@ package modernize
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
+	"math"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
@@ -16,7 +18,10 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
+	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/refactor"
+	"golang.org/x/tools/internal/typeparams"
 	"golang.org/x/tools/internal/typesinternal"
 	"golang.org/x/tools/internal/versions"
 )
@@ -74,9 +79,8 @@ func unsafefuncs(pass *analysis.Pass) (any, error) {
 	//
 	// (Start from sum, not conversion, as it is not
 	// uncommon to use a local type alias for unsafe.Pointer.)
-	for curSum := range inspect.Root().Preorder((*ast.BinaryExpr)(nil)) {
-		if sum, ok := curSum.Node().(*ast.BinaryExpr); ok &&
-			sum.Op == token.ADD &&
+	for sum, curSum := range cursorutil.PreorderFor[*ast.BinaryExpr](inspect.Root()) {
+		if sum.Op == token.ADD &&
 			types.Identical(info.TypeOf(sum.X), types.Typ[types.Uintptr]) &&
 			curSum.ParentEdgeKind() == edge.CallExpr_Args {
 			// Have: sum ≡ T(x:...uintptr... + y:...uintptr...)
@@ -100,6 +104,13 @@ func unsafefuncs(pass *analysis.Pass) (any, error) {
 				continue
 			}
 			// Have: result ≡ unsafe.Pointer(x:uintptr(...unsafe.Pointer...) + y:...uintptr...)
+
+			// A constant operand of unsafe.Add must be representable
+			// as an int, which is only 32 bits on some platforms.
+			if v := info.Types[sum.Y].Value; v != nil &&
+				constant.Compare(v, token.GTR, constant.MakeInt64(math.MaxInt32)) {
+				continue
+			}
 
 			file := astutil.EnclosingFile(curSum)
 			if !analyzerutil.FileUsesGoVersion(pass, file, versions.Go1_17) {
@@ -141,8 +152,12 @@ func unsafefuncs(pass *analysis.Pass) (any, error) {
 			// e.g. unsafe.Pointer(uintptr(ptr) + uintptr(len(s)))
 			//                                    --------      -
 			//      unsafe.Add    (        ptr,           len(s))
-			if t, _ := isConversion(curY); t != nil && isInteger(t) {
-				edits = append(edits, deleteConv(curY)...)
+			// (A type parameter counts if its type set is all integers.)
+			if _, curN := isConversion(curY); curN.Valid() {
+				ts := typeparams.TypeSetOf(info.TypeOf(curN.Node().(ast.Expr)))
+				if ts.Len() != 0 && moreiters.Every(ts.UnderlyingTypes(), isInteger) {
+					edits = append(edits, deleteConv(curY)...)
+				}
 			}
 
 			pass.Report(analysis.Diagnostic{

@@ -19,6 +19,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -44,15 +45,11 @@ func run(pass *analysis.Pass) (any, error) {
 
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.CallExpr)(nil),
-	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		call := n.(*ast.CallExpr)
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		obj := typeutil.Callee(pass.TypesInfo, call)
 		if !typesinternal.IsMethodNamed(obj, "time", "Time", "Format") &&
 			!typesinternal.IsFunctionNamed(obj, "time", "Parse") {
-			return
+			continue
 		}
 		if len(call.Args) > 0 {
 			arg := call.Args[0]
@@ -82,7 +79,7 @@ func run(pass *analysis.Pass) (any, error) {
 				}
 			}
 		}
-	})
+	}
 	return nil, nil
 }
 

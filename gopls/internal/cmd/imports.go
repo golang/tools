@@ -20,7 +20,7 @@ type imports struct {
 
 func (t *imports) Name() string      { return "imports" }
 func (t *imports) Parent() string    { return t.app.Name() }
-func (t *imports) Usage() string     { return "[imports-flags] <filename>" }
+func (t *imports) Usage() string     { return "[imports-flags] <filename>..." }
 func (t *imports) ShortHelp() string { return "updates import statements" }
 func (t *imports) DetailedHelp(f *flag.FlagSet) {
 	fmt.Fprintf(f.Output(), `
@@ -33,13 +33,14 @@ imports-flags:
 	printFlagDefaults(f)
 }
 
-// Run performs diagnostic checks on the file specified and either;
-// - if -w is specified, updates the file in place;
-// - if -d is specified, prints out unified diffs of the changes; or
+// Run organizes imports in the specified files and either:
+// - if -w is specified, updates the files in place;
+// - if -d is specified, prints out unified diffs of the changes;
+// - if -l is specified, prints the names of edited files; or
 // - otherwise, prints the new versions to stdout.
 func (t *imports) Run(ctx context.Context, args ...string) error {
-	if len(args) != 1 {
-		return commandLineErrorf("imports expects 1 argument")
+	if len(args) == 0 {
+		return nil
 	}
 	t.app.editFlags = &t.EditFlags
 	cli, _, err := t.app.connect(ctx)
@@ -48,32 +49,37 @@ func (t *imports) Run(ctx context.Context, args ...string) error {
 	}
 	defer cli.terminate(ctx)
 
-	from := parseSpan(args[0])
-	uri := from.URI()
-	file, err := cli.openFile(ctx, uri)
-	if err != nil {
-		return err
-	}
-	actions, err := cli.server.CodeAction(ctx, &protocol.CodeActionParams{
-		TextDocument: protocol.TextDocumentIdentifier{
-			URI: uri,
-		},
-		Context: protocol.CodeActionContext{
-			Only: []protocol.CodeActionKind{protocol.SourceOrganizeImports},
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("%v: %v", from, err)
-	}
-	var edits []protocol.TextEdit
-	for _, a := range actions {
-		for _, c := range a.Edit.DocumentChanges {
-			// This code action should affect only the specified file;
-			// it is safe to ignore others.
-			if c.TextDocumentEdit != nil && c.TextDocumentEdit.TextDocument.URI == uri {
-				edits = append(edits, protocol.AsTextEdits(c.TextDocumentEdit.Edits)...)
+	for _, arg := range args {
+		from := parseSpan(arg)
+		uri := from.URI()
+		file, err := cli.openFile(ctx, uri)
+		if err != nil {
+			return err
+		}
+		actions, err := cli.server.CodeAction(ctx, &protocol.CodeActionParams{
+			TextDocument: protocol.TextDocumentIdentifier{
+				URI: uri,
+			},
+			Context: protocol.CodeActionContext{
+				Only: []protocol.CodeActionKind{protocol.SourceOrganizeImports},
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("%v: %v", from, err)
+		}
+		var edits []protocol.TextEdit
+		for _, a := range actions {
+			for _, c := range a.Edit.DocumentChanges {
+				// This code action should affect only the specified file;
+				// it is safe to ignore others.
+				if c.TextDocumentEdit != nil && c.TextDocumentEdit.TextDocument.URI == uri {
+					edits = append(edits, protocol.AsTextEdits(c.TextDocumentEdit.Edits)...)
+				}
 			}
 		}
+		if err := applyTextEdits(file.mapper, edits, t.app.editFlags); err != nil {
+			return err
+		}
 	}
-	return applyTextEdits(file.mapper, edits, t.app.editFlags)
+	return nil
 }

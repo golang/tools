@@ -1,7 +1,7 @@
 updates import statements
 
 Usage:
-  gopls [flags] imports [imports-flags] <filename>
+  gopls [flags] imports [imports-flags] <filename>...
 
 Example: update imports statements in a file:
 

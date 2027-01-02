@@ -12,9 +12,11 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +33,7 @@ import (
 	"golang.org/x/tools/gopls/internal/util/browser"
 	"golang.org/x/tools/gopls/internal/util/bug"
 	versionpkg "golang.org/x/tools/gopls/internal/version"
+	"golang.org/x/tools/internal/collection/set"
 	"golang.org/x/tools/internal/diff"
 	"golang.org/x/tools/internal/jsonrpc2"
 	"golang.org/x/tools/internal/moreslices"
@@ -71,6 +74,11 @@ type application struct {
 	// are applied, in particular when the server makes an ApplyEdits
 	// downcall to the client. Present only for commands that apply edits.
 	editFlags *EditFlags
+
+	// applyEdit, if non-nil, handles workspace/applyEdit requests from the
+	// server in place of editFlags. 'gopls lsp' uses it to print edits
+	// instead of applying them. It must be set before connect.
+	applyEdit func(context.Context, *protocol.ApplyWorkspaceEditParams) (*protocol.ApplyWorkspaceEditResult, error)
 }
 
 // EditFlags defines flags common to {code{action,lens},format,imports,rename}
@@ -187,9 +195,24 @@ Command:
 			fmt.Fprintf(w, "  %s\t%s\n", c.Name(), c.ShortHelp())
 		}
 	}
+	if len(helpTopics) > 0 {
+		fmt.Fprint(w, "\t\nAdditional help topics\t\n")
+		for _, name := range slices.Sorted(maps.Keys(helpTopics)) {
+			fmt.Fprintf(w, "  %s\t%s\n", name, helpTopics[name].short)
+		}
+	}
 	fmt.Fprint(w, "\nflags:\n")
 	printFlagDefaults(f)
 	fmt.Fprint(w, "\nFor flags specific to running the language server (such as -listen, -logfile, or -debug), run 'gopls help serve'.\n")
+}
+
+// helpFlagValue is an optional extension to flag.Value that customizes a flag's
+// type placeholder (for example, "-pos=span") and appends type syntax
+// documentation to the flag's help message.
+type helpFlagValue interface {
+	flag.Value
+	HelpType() string
+	HelpString() string
 }
 
 // this is a slightly modified version of flag.PrintDefaults to give us control
@@ -221,6 +244,24 @@ func printFlagDefaults(s *flag.FlagSet) {
 
 		f := entry[0]
 		name, usage := flag.UnquoteUsage(f)
+		if hfv, ok := f.Value.(helpFlagValue); ok {
+			if typ := hfv.HelpType(); typ != "" {
+				name = typ
+			}
+			if extra := hfv.HelpString(); extra != "" {
+				usage = strings.TrimSpace(usage)
+				if usage != "" {
+					// If the existing comment doesn't end on a punctuation,
+					// add a period for separation between sentences.
+					if strings.IndexByte(".!?:;", usage[len(usage)-1]) < 0 {
+						usage += "."
+					}
+					usage += " " + extra
+				} else {
+					usage = extra
+				}
+			}
+		}
 		if len(name) > 0 {
 			b.WriteString("=")
 			b.WriteString(name)
@@ -308,33 +349,73 @@ func (app *application) featureCommands() []command {
 		&highlight{app: app},
 		&implementation{app: app},
 		&imports{app: app},
+		// Default Limit: 100 follows gopls/doc/design/gopls-cli.md (go.dev/cl/768861).
+		&incomingCalls{CallFlags: CallFlags{app: app, Limit: 100}},
 		&inspect{app: app},
 		newRemote(app),
 		&links{app: app},
+		&lsp{app: app},
+		&moveDecl{app: app},
+		// Default Limit: 100 follows gopls/doc/design/gopls-cli.md (go.dev/cl/768861).
+		&outgoingCalls{CallFlags: CallFlags{app: app, Limit: 100}},
 		&prepareRename{app: app},
 		&references{app: app},
 		&rename{app: app},
 		&semanticToken{app: app},
 		&signature{app: app},
 		&stats{app: app},
+		&subTypes{TypeHierarchyFlags: TypeHierarchyFlags{app: app}},
+		&superTypes{TypeHierarchyFlags: TypeHierarchyFlags{app: app}},
 		&symbols{app: app},
-
 		&workspaceSymbol{app: app},
 	}
 }
 
 // connect creates and initializes a new in-process gopls LSP session.
-func (app *application) connect(ctx context.Context) (*client, *cache.Session, error) {
-
+func (app *application) connect(ctx context.Context) (*cli, *cache.Session, error) {
 	root, err := os.Getwd()
 	if err != nil {
 		return nil, nil, fmt.Errorf("finding workdir: %v", err)
 	}
 	options := settings.DefaultOptions(app.options)
-	client := newClient(app)
+	if app.PrepareOptions != nil {
+		app.PrepareOptions(options)
+	}
+	if app.VeryVerbose {
+		options.VerboseOutput = true
+	}
+	params := initParams(root, options)
+	if app.Remote != "" {
+		// When connecting to a remote daemon, inject the client's local Go
+		// environment into the initialize request. The daemon's workspace
+		// environment defaults to the process environment in which the daemon
+		// was started; sending the client's local environment ensures that
+		// commands run with the client's GOARCH, GOOS, GOFLAGS, etc.
+		if err := lsprpc.AddGoEnv(ctx, params); err != nil {
+			return nil, nil, fmt.Errorf("reading Go environment: %w", err)
+		}
+		initOpts, ok := params.InitializationOptions.(map[string]any)
+		if !ok {
+			return nil, nil, fmt.Errorf("unexpected type for InitializationOptions: %T", params.InitializationOptions)
+		}
+		if envVal, ok := initOpts["env"]; ok {
+			envMap, ok := envVal.(map[string]any)
+			if !ok {
+				return nil, nil, fmt.Errorf(`unexpected type for InitializationOptions["env"]: %T`, envVal)
+			}
+			if options.Env == nil {
+				options.Env = make(map[string]string, len(envMap))
+			}
+			for k, v := range envMap {
+				options.Env[k] = fmt.Sprint(v)
+			}
+		}
+	}
+	client := newClient(app, options)
 	var (
-		svr  protocol.Server
-		sess *cache.Session
+		svr      protocol.Server
+		jsonConn jsonrpc2.Conn // non-nil when connected to a -remote daemon
+		sess     *cache.Session
 	)
 	if app.Remote == "" {
 		// local
@@ -352,7 +433,7 @@ func (app *application) connect(ctx context.Context) (*client, *cache.Session, e
 			return nil, nil, err
 		}
 		stream := jsonrpc2.NewHeaderStream(netConn)
-		jsonConn := jsonrpc2.NewConn(stream)
+		jsonConn = jsonrpc2.NewConn(stream)
 		svr = protocol.ServerDispatcher(jsonConn)
 		ctx = protocol.WithClient(ctx, client)
 
@@ -368,20 +449,24 @@ func (app *application) connect(ctx context.Context) (*client, *cache.Session, e
 		//
 		// TODO(hakim): implement pull-based diagnostics instead.
 		//
-		// This is safe only because no method of client sends a request to
-		// the server: such a request could not receive its response, because
-		// the loop that reads it is the loop that waits for the method.
+		// This is safe only because the client has no direct access to the server.
 		jsonConn.Go(ctx,
 			jsonrpc2.MustReplyHandler(
 				protocol.ClientHandler(client, jsonrpc2.MethodNotFound)))
 	}
-	if err := client.initialize(ctx, svr, initParams(root, options)); err != nil {
+	cli, err := client.initialize(ctx, svr, params)
+	if err != nil {
 		return nil, nil, err
 	}
-	return client, sess, nil
+	cli.conn = jsonConn
+	cli.wd = root
+	return cli, sess, nil
 }
 
 func initParams(rootDir string, opts *settings.Options) *protocol.ParamInitialize {
+	if opts == nil {
+		opts = settings.DefaultOptions()
+	}
 	params := &protocol.ParamInitialize{}
 	params.RootURI = protocol.URIFromPath(rootDir)
 	params.Capabilities.Workspace.Configuration = true
@@ -407,6 +492,9 @@ func initParams(rootDir string, opts *settings.Options) *protocol.ParamInitializ
 	params.Capabilities.TextDocument.Hover = &protocol.HoverClientCapabilities{
 		ContentFormat: []protocol.MarkupKind{opts.PreferredContentFormat},
 	}
+	// The symbols subcommand assumes hierarchical document symbol support,
+	// and decodes only DocumentSymbol results; if this changes, update
+	// symbols.Run to handle SymbolInformation too.
 	params.Capabilities.TextDocument.DocumentSymbol.HierarchicalDocumentSymbolSupport = opts.HierarchicalDocumentSymbolSupport
 	params.Capabilities.TextDocument.SemanticTokens = protocol.SemanticTokensClientCapabilities{}
 	params.Capabilities.TextDocument.SemanticTokens.Formats = []protocol.TokenFormat{"relative"}
@@ -426,24 +514,21 @@ func initParams(rootDir string, opts *settings.Options) *protocol.ParamInitializ
 	params.Capabilities.Workspace.FileOperations = &protocol.FileOperationClientCapabilities{
 		DidCreate: true,
 	}
-	params.InitializationOptions = map[string]any{
-		"symbolMatcher": string(opts.SymbolMatcher),
-	}
+	params.InitializationOptions = goplsOptions(opts)
 	return params
 }
 
 // initialize performs LSP's two-call client/server handshake.
-func (cli *client) initialize(ctx context.Context, server protocol.Server, params *protocol.ParamInitialize) error {
+func (client *client) initialize(ctx context.Context, server protocol.Server, params *protocol.ParamInitialize) (*cli, error) {
 	result, err := server.Initialize(ctx, params)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := server.Initialized(ctx, &protocol.InitializedParams{}); err != nil {
-		return err
+		return nil, err
 	}
-	cli.server = server
-	cli.initializeResult = result
-	return nil
+	client.initializeResult = result
+	return &cli{client: client, server: server}, nil
 }
 
 // client implements [protocol.Client] and defines the LSP client
@@ -453,9 +538,9 @@ func (cli *client) initialize(ctx context.Context, server protocol.Server, param
 // connection; it conceptually corresponds to a single call to
 // connect(2).
 type client struct {
-	app *application
+	app     *application
+	options *settings.Options
 
-	server           protocol.Server
 	initializeResult *protocol.InitializeResult // includes server capabilities
 
 	progressMu sync.Mutex
@@ -464,6 +549,15 @@ type client struct {
 
 	filesMu sync.Mutex // guards files map
 	files   map[protocol.DocumentURI]*cmdFile
+}
+
+// cli handles the small amount of coordination the client and
+// server share.
+type cli struct {
+	*client
+	server protocol.Server
+	conn   jsonrpc2.Conn // non-nil in -remote mode; used for raw RPC in lsp.go
+	wd     string        // working directory captured at connect time
 }
 
 // cmdFile represents an open file in the gopls command LSP client.
@@ -475,9 +569,10 @@ type cmdFile struct {
 	diagnostics   []protocol.Diagnostic
 }
 
-func newClient(app *application) *client {
+func newClient(app *application, options *settings.Options) *client {
 	return &client{
 		app:     app,
+		options: options,
 		files:   make(map[protocol.DocumentURI]*cmdFile),
 		iwlDone: make(chan struct{}),
 	}
@@ -551,23 +646,162 @@ func (cli *client) Configuration(ctx context.Context, p *protocol.ParamConfigura
 		if item.Section != "gopls" {
 			continue
 		}
-		m := map[string]any{
-			"analyses": map[string]any{
-				"fillreturns":    true,
-				"nonewvars":      true,
-				"noresultvalues": true,
-				"undeclaredname": true,
-			},
-		}
-		if cli.app.VeryVerbose {
-			m["verboseOutput"] = true
-		}
-		results[i] = m
+		results[i] = goplsOptions(cli.options)
 	}
 	return results, nil
 }
 
+// goplsOptions returns the configuration map for section "gopls" based on
+// the client's options.
+//
+// TODO: investigate auto-generating this or adding json struct tags.
+func goplsOptions(opts *settings.Options) map[string]any {
+	// Preserve the historical CLI defaults for type-error analyzers.
+	// (undeclaredname was replaced with a direct code action in v0.17.0
+	// and is no longer a valid analyzer setting.)
+	analyses := map[string]any{
+		"fillreturns":    true,
+		"nonewvars":      true,
+		"noresultvalues": true,
+	}
+	m := map[string]any{
+		"analyses": analyses,
+	}
+	if opts == nil {
+		return m
+	}
+	if opts.VerboseOutput {
+		m["verboseOutput"] = true
+	}
+	if opts.VerboseWorkDoneProgress {
+		m["verboseWorkDoneProgress"] = true
+	}
+	if opts.SymbolMatcher != "" {
+		m["symbolMatcher"] = string(opts.SymbolMatcher)
+	}
+	if opts.SymbolStyle != "" {
+		m["symbolStyle"] = string(opts.SymbolStyle)
+	}
+	if opts.SymbolScope != "" {
+		m["symbolScope"] = string(opts.SymbolScope)
+	}
+	if opts.SemanticTokens {
+		m["semanticTokens"] = true
+	}
+	// User-configured analyses are merged into the non-nil default analyses
+	// map initialized above, rather than replacing it (individual entries may
+	// still override a default).
+	for k, v := range opts.Analyses {
+		analyses[k] = v
+	}
+	if len(opts.Codelenses) > 0 {
+		lenses := make(map[string]any, len(opts.Codelenses))
+		for k, v := range opts.Codelenses {
+			lenses[string(k)] = v
+		}
+		m["codelenses"] = lenses
+	}
+	if len(opts.BuildFlags) > 0 {
+		m["buildFlags"] = anySlice(opts.BuildFlags)
+	}
+	if len(opts.DirectoryFilters) > 0 {
+		m["directoryFilters"] = anySlice(opts.DirectoryFilters)
+	}
+	if opts.HoverKind != "" {
+		m["hoverKind"] = string(opts.HoverKind)
+	}
+	if opts.LinkTarget != "" {
+		m["linkTarget"] = opts.LinkTarget
+	}
+	switch opts.LinksInHover {
+	case settings.LinksInHover_None:
+		m["linksInHover"] = false
+	case settings.LinksInHover_LinkTarget:
+		m["linksInHover"] = true
+	case settings.LinksInHover_Gopls:
+		m["linksInHover"] = "gopls"
+	}
+	if opts.Local != "" {
+		m["local"] = opts.Local
+	}
+	if opts.Gofumpt {
+		m["gofumpt"] = true
+	}
+	if opts.StaticcheckProvided {
+		m["staticcheck"] = opts.Staticcheck
+	}
+	if len(opts.Hints) > 0 {
+		hints := make(map[string]any, len(opts.Hints))
+		for k, v := range opts.Hints {
+			hints[string(k)] = v
+		}
+		m["hints"] = hints
+	}
+	if len(opts.Annotations) > 0 {
+		annotations := make(map[string]any, len(opts.Annotations))
+		for k, v := range opts.Annotations {
+			annotations[string(k)] = v
+		}
+		m["annotations"] = annotations
+	}
+	if opts.Vulncheck != "" {
+		m["vulncheck"] = string(opts.Vulncheck)
+	}
+	if opts.DiagnosticsDelay > 0 {
+		m["diagnosticsDelay"] = opts.DiagnosticsDelay.String()
+	}
+	if opts.DiagnosticsTrigger != "" {
+		m["diagnosticsTrigger"] = string(opts.DiagnosticsTrigger)
+	}
+	if opts.FileWatcher != "" {
+		m["fileWatcher"] = string(opts.FileWatcher)
+	}
+	if len(opts.StandaloneTags) > 0 {
+		m["standaloneTags"] = anySlice(opts.StandaloneTags)
+	}
+	if len(opts.TemplateExtensions) > 0 {
+		m["templateExtensions"] = anySlice(opts.TemplateExtensions)
+	}
+	if opts.Matcher != "" {
+		m["matcher"] = string(opts.Matcher)
+	}
+	if opts.ImportShortcut != "" {
+		m["importShortcut"] = string(opts.ImportShortcut)
+	}
+	if opts.UsePlaceholders {
+		m["usePlaceholders"] = true
+	}
+	if !opts.CompleteUnimported {
+		m["completeUnimported"] = false
+	}
+	if !opts.DeepCompletion {
+		m["deepCompletion"] = false
+	}
+	if !opts.CompleteFunctionCalls {
+		m["completeFunctionCalls"] = false
+	}
+	if len(opts.Env) > 0 {
+		env := make(map[string]any, len(opts.Env))
+		for k, v := range opts.Env {
+			env[k] = v
+		}
+		m["env"] = env
+	}
+	return m
+}
+
+func anySlice[T any](s []T) []any {
+	res := make([]any, len(s))
+	for i, v := range s {
+		res[i] = v
+	}
+	return res
+}
+
 func (cli *client) ApplyEdit(ctx context.Context, p *protocol.ApplyWorkspaceEditParams) (*protocol.ApplyWorkspaceEditResult, error) {
+	if f := cli.app.applyEdit; f != nil {
+		return f(ctx, p)
+	}
 	if err := cli.applyWorkspaceEdit(&p.Edit); err != nil {
 		return &protocol.ApplyWorkspaceEditResult{FailureReason: err.Error()}, nil
 	}
@@ -671,6 +905,16 @@ func updateFile(filename string, old, new []byte, edits []diff.Edit, flags *Edit
 
 		if new != nil {
 			// create or edit
+			if old == nil {
+				// Create the file, first creating the file's directory if it does not exist (e.g. a
+				// new package created by move_decl).
+				// TODO(mkalil): investigate how this affects the "rename" cli
+				// command, specifically for package renames that result in
+				// renaming directories.
+				if err := os.MkdirAll(filepath.Dir(filename), 0777); err != nil {
+					return err
+				}
+			}
 			if err := os.WriteFile(filename, new, 0666); err != nil {
 				return err
 			}
@@ -725,7 +969,7 @@ func (cli *client) PublishDiagnostics(ctx context.Context, p *protocol.PublishDi
 	// command with support for textDocument/diagnostic,
 	// so that we don't need to do this de-duplication.
 	type key [6]any
-	seen := make(map[key]bool)
+	seen := make(set.Set[key])
 	out := file.diagnostics[:0]
 	for _, d := range file.diagnostics {
 		var codeHref string
@@ -733,8 +977,7 @@ func (cli *client) PublishDiagnostics(ctx context.Context, p *protocol.PublishDi
 			codeHref = desc.Href
 		}
 		k := key{d.Range, d.Severity, d.Code, codeHref, d.Source, d.MessageString()}
-		if !seen[k] {
-			seen[k] = true
+		if seen.Insert(k) {
 			out = append(out, d)
 		}
 	}
@@ -832,8 +1075,10 @@ func (cli *client) getFile(uri protocol.DocumentURI) *cmdFile {
 }
 
 // openFile returns the specified file, adding it to the client state
-// if needed, and notifying the server that it was opened.
-func (cli *client) openFile(ctx context.Context, uri protocol.DocumentURI) (*cmdFile, error) {
+// if needed, and notifying the server that it was opened. This method
+// in on `cli` instead of `client`, as it needs to call the server on
+// newly opened files.
+func (cli *cli) openFile(ctx context.Context, uri protocol.DocumentURI) (*cmdFile, error) {
 	file := cli.getFile(uri)
 	if file.err != nil {
 		return nil, file.err
@@ -874,11 +1119,10 @@ func diagnoseFiles(ctx context.Context, server protocol.Server, files []protocol
 	cmd := protocolcommand.NewDiagnoseFilesCommand("Diagnose files", protocolcommand.DiagnoseFilesArgs{
 		Files: files,
 	})
-	_, err := executeCommand(ctx, server, cmd)
-	return err
+	return executeCommand(ctx, server, cmd)
 }
 
-func (cli *client) terminate(ctx context.Context) {
+func (cli *cli) terminate(ctx context.Context) {
 	if err := cli.server.Shutdown(ctx); err != nil {
 		log.Printf("server shutdown failed: %v", err)
 	}
@@ -962,6 +1206,9 @@ func (f *cmdFile) spanRange(s span) (protocol.Range, error) {
 	// to do that.
 	if !strings.EqualFold(f.mapper.URI.Base(), s.URI().Base()) {
 		return protocol.Range{}, bug.Errorf("mapper is for file %q instead of %q", f.mapper.URI, s.URI())
+	}
+	if !s.HasPosition() && !s.HasOffset() {
+		return protocol.Range{}, nil
 	}
 	start, err := pointPosition(f.mapper, s.Start())
 	if err != nil {

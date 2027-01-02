@@ -271,3 +271,26 @@ func nope2LhsAssigment(x map[int]int, y map[int]int) {
 		y[i], _ = v, 0
 	}
 }
+
+// Comments within the range operand stay where they are (golang/go#83534).
+func operandComments(dst map[string]int) {
+	for k, v := range map[string]int{
+		"a": 1,
+		// b is special.
+		"b": 2,
+		"c": 3, // c too
+	} {
+		// body
+		dst[k] = v // want "Replace m\\[k\\]=v loop with maps.Copy"
+	}
+}
+
+func operandCommentsCollect() map[string]int {
+	m := make(map[string]int)
+	for k, v := range maps.All(map[string]int{
+		"a": 1, // one
+	}) {
+		m[k] = v // want "Replace m\\[k\\]=v loop with maps.Collect"
+	}
+	return m
+}

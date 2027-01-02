@@ -83,8 +83,7 @@ Loop:
 				return true
 			}
 			// Sel.X should be of type *testing.F
-			got := c.pkg.TypesInfo().Types[s.X]
-			if got.Type.String() == "*testing.F" {
+			if got, ok := c.pkg.TypesInfo().Types[s.X]; ok && got.Type.String() == "*testing.F" {
 				add = call
 			}
 			return false // because we're done...

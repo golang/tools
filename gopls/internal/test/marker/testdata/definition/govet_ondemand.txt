@@ -1,0 +1,36 @@
+This test checks that the Definition request in a go.vet file resolves a
+package that no Go file in the workspace imports: its metadata is loaded
+on demand.
+
+-- flags --
+-ignore_extra_diags
+
+-- go.mod --
+module example.com
+
+go 1.24
+
+require example.com/unimported v0.0.0
+
+replace example.com/unimported => ./unimported
+
+-- a.go --
+package a
+
+-- unimported/go.mod --
+module example.com/unimported
+
+go 1.24
+
+-- unimported/unimported.go --
+package unimported
+
+type Analyzer struct{ Name string }
+
+var Foo = &Analyzer{Name: "foo"} //@loc(unimportedFoo, "Foo")
+
+-- go.vet --
+// No Go file imports example.com/unimported, so the package is not loaded
+// with the workspace. Definition loads it on demand and finds the symbol.
+enable ./... example.com/unimported.Foo     //@def("Foo", unimportedFoo)
+enable ./... example.com/unimported.Missing //@def("Missing")

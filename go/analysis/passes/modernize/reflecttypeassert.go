@@ -56,7 +56,7 @@ func reflecttypeassert(pass *analysis.Pass) (any, error) {
 
 		// The call must be the operand of a type assertion
 		// (not a type switch, whose Type field is nil).
-		curOperand := astutil.UnparenEnclosingCursor(curCall)
+		curOperand := curCall.UnparenEnclosing()
 		if curOperand.ParentEdgeKind() != edge.TypeAssertExpr_X {
 			continue
 		}
@@ -70,7 +70,7 @@ func reflecttypeassert(pass *analysis.Pass) (any, error) {
 		// assignment, x, ok := v.Interface().(T), so that the
 		// rewrite preserves the "commaOK" semantics; a single-valued
 		// assertion panics on failure whereas TypeAssert does not.
-		curRhs := astutil.UnparenEnclosingCursor(curAssert)
+		curRhs := curAssert.UnparenEnclosing()
 		if curRhs.ParentEdgeKind() != edge.AssignStmt_Rhs {
 			continue
 		}

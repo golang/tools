@@ -1,0 +1,33 @@
+display subtypes of a type
+
+Usage:
+  gopls [flags] sub-types [sub-types-flags] [<target>]
+
+Lists the subtypes (types satisfying the target interface) of a named type.
+
+Each result includes its location, relation ("implemented-by"), qualified
+type name, and kind ("interface" or "concrete"). If there are no results,
+"no subtypes found" is printed instead (with -json, the list of types is
+empty). If -limit truncates the results, a final line reports how many were
+shown out of the total (with -json, see the "total" field).
+
+The target may be specified by symbol name (resolved via -pkg / -pos) or
+by a file position with -pos (omitting <target>).
+
+Examples:
+	$ gopls sub-types io.Writer
+	$ gopls sub-types -pkg example.com/a I
+	$ gopls sub-types -pos helper/helper.go:8:6
+	$ gopls sub-types -context=1 io.Writer
+
+sub-types-flags:
+  -context=int
+    	number of lines of surrounding code context to print around each result (inclusive of the result's line, so 1 prints just the matching line)
+  -json
+    	emit output in JSON format
+  -limit=int
+    	maximum number of results to return (0 means no limit)
+  -pkg=string
+    	scopes the query to a specific package, resolving ambiguities in versioned package paths (for example, gopkg.in/yaml.v3) or vanity domains.
+  -pos=location
+    	targets a file span; if no target query is provided, this must be a single position. Run 'gopls help location' for accepted location syntax.

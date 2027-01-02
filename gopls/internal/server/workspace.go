@@ -117,9 +117,15 @@ func (s *server) DidChangeConfiguration(ctx context.Context, _ *protocol.DidChan
 		return nil
 	}
 
+	// A folder may have more than one view; add each folder only once.
 	var newFolders []*cache.Folder
+	added := make(map[protocol.DocumentURI]bool)
 	for _, view := range views {
 		folder := view.Folder()
+		if added[folder.Dir] {
+			continue
+		}
+		added[folder.Dir] = true
 		opts := folderOpts[folder.Dir]
 		newFolder, err := s.newFolder(ctx, folder.Dir, folder.Name, opts)
 		if err != nil {

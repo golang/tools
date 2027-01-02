@@ -1,0 +1,20 @@
+Verifies that resolving a target that is the Error method of the predeclared
+error type does not produce a crash. Error is not itself in the Universe scope,
+but as a method of a Universe type its Pkg() is nil.
+
+-- flags --
+-ignore_extra_diags
+
+-- go.mod --
+module mod.test/builtinpkg
+
+go 1.25
+
+-- a/a.go --
+package a
+
+type T struct{ error }
+
+var E error
+
+//@resolvetarget("T.Error", "mod.test/builtinpkg/a")

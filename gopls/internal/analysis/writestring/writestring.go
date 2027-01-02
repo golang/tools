@@ -21,6 +21,7 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -38,8 +39,7 @@ var Analyzer = &analysis.Analyzer{
 func run(pass *analysis.Pass) (any, error) {
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	for curCall := range inspect.Root().Preorder((*ast.CallExpr)(nil)) {
-		call := curCall.Node().(*ast.CallExpr)
+	for call, curCall := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		info := pass.TypesInfo
 		callee := typeutil.Callee(info, call)
 		if callee == nil || callee.Name() != "WriteString" {

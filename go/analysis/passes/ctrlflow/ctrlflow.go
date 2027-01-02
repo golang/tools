@@ -114,7 +114,8 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.FuncDecl)(nil),
 		(*ast.FuncLit)(nil),
 	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		n := cur.Node()
 		switch n := n.(type) {
 		case *ast.FuncDecl:
 			// Type information may be incomplete.
@@ -126,7 +127,7 @@ func run(pass *analysis.Pass) (any, error) {
 			funcLits[n] = new(litInfo)
 			lits = append(lits, n)
 		}
-	})
+	}
 
 	c := &CFGs{
 		defs:      pass.TypesInfo.Defs,

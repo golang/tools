@@ -30,9 +30,10 @@ import (
 	"golang.org/x/tools/gopls/internal/cache"
 	"golang.org/x/tools/gopls/internal/cache/parsego"
 	"golang.org/x/tools/gopls/internal/fuzzy"
-	"golang.org/x/tools/gopls/internal/util/cursorutil"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typeparams"
 	"golang.org/x/tools/internal/typesinternal"
 	"golang.org/x/tools/internal/versions"
@@ -58,8 +59,7 @@ func Diagnose(curFile inspector.Cursor, start, end token.Pos, pkg *types.Package
 	for c := range cur.Enclosing((*ast.CompositeLit)(nil)) {
 		lits = append(lits, c.Node().(*ast.CompositeLit))
 	}
-	for c := range cur.Preorder((*ast.CompositeLit)(nil)) {
-		expr := c.Node().(*ast.CompositeLit)
+	for expr := range cursorutil.PreorderFor[*ast.CompositeLit](cur) {
 		// Avoid double-counting when cur.Node() is itself a [ast.CompositeLit].
 		if expr == cur.Node() {
 			continue
@@ -121,7 +121,7 @@ nextComp:
 		// will be filled as C: C{} unless its own fields are accessed.
 		fieldCount := fillableFields(tStruct)
 
-		var seen map[*types.Var]bool
+		var seen set.Set[*types.Var]
 
 	nextElem:
 		for _, el := range expr.Elts {
@@ -172,11 +172,10 @@ nextComp:
 			}
 
 			for i, field := range fields {
-				if !seen[field] {
-					if seen == nil {
-						seen = make(map[*types.Var]bool)
-					}
-					seen[field] = true
+				if seen == nil {
+					seen = make(set.Set[*types.Var])
+				}
+				if seen.Insert(field) {
 					fieldCount += fillableFields(typs[i]) - 1
 				}
 			}

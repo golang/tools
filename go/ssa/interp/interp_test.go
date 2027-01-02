@@ -112,6 +112,7 @@ var gorootTestTests = []string{
 var testdataTests = []string{
 	"boundmeth.go",
 	"complit.go",
+	"complit_go128.go",
 	"convert.go",
 	"coverage.go",
 	"deepequal.go",
@@ -123,6 +124,7 @@ var testdataTests = []string{
 	"fixedbugs/issue55115.go",
 	"fixedbugs/issue66783.go",
 	"fixedbugs/issue69929.go",
+	"fixedbugs/issue83062.go",
 	"forvarlifetime_go122.go",
 	"issue79414a.go",
 	"issue79414b.go",
@@ -358,7 +360,7 @@ func TestGorootTest(t *testing.T) {
 func TestTypeparamTest(t *testing.T) {
 	testenv.NeedsGOROOTDir(t, "test")
 
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		// See ssa/TestTypeparamTest.
 		t.Skip("Consistent flakes on wasm (e.g. https://go.dev/issues/64726)")
 	}

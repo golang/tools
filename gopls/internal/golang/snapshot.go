@@ -75,6 +75,15 @@ func NarrowestDeclaringPackage(ctx context.Context, snapshot *cache.Snapshot, pk
 	return pkg, pgf, pgf.Tok.Pos(posn.Offset), nil
 }
 
+// selectPackageForFile type-checks one of the packages that contain the
+// file uri and returns it, along with the parse tree of that file.
+//
+// The selector function chooses the package from the list of candidate
+// packages: the packages that contain the file, excluding intermediate test
+// variants, ordered from narrowest (fewest CompiledGoFiles) to widest.
+//
+// It returns an error if the file belongs to no package, or if loading or
+// type-checking fails.
 func selectPackageForFile(ctx context.Context, snapshot *cache.Snapshot, uri protocol.DocumentURI, selector func([]*metadata.Package) *metadata.Package) (*cache.Package, *parsego.File, error) {
 	mps, err := snapshot.MetadataForFile(ctx, uri, true)
 	if err != nil {

@@ -2,33 +2,26 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package errorsas defines an Analyzer that checks that the second argument to
-// [errors.As] is a pointer to a type implementing error.
 package errorsas
 
 import (
+	_ "embed"
 	"errors"
 	"go/ast"
 	"go/types"
 
 	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/typesinternal/typeindex"
 )
 
-const Doc = `report passing non-pointer or non-error values to errors.As
-
-The errorsas analyzer reports calls to errors.As where the type
-of the second argument is not a pointer to a type implementing error.
-For example:
-
-	var unwrappedErr net.DNSError
-	errors.As(err, unwrappedErr) // should use &unwrappedErr, DNSError.Error has a pointer receiver
-`
+//go:embed doc.go
+var doc string
 
 var Analyzer = &analysis.Analyzer{
 	Name:     "errorsas",
-	Doc:      Doc,
+	Doc:      analyzerutil.MustExtractDoc(doc, "errorsas"),
 	URL:      "https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/errorsas",
 	Requires: []*analysis.Analyzer{typeindexanalyzer.Analyzer},
 	Run:      run,

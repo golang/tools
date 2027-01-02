@@ -4,13 +4,13 @@ These instructions describe how to efficiently work in the Go programming langua
 
 ## Detecting a Go workspace
 
-At the start of every session, you MUST use the `go_workspace` tool to learn about the Go workspace. ONLY if you are in a Go workspace, you MUST run `go_vulncheck` immediately afterwards to identify any existing security risks. The rest of these instructions apply whenever that tool indicates that the user is in a Go workspace.
+At the start of every session, you MUST use the `go_workspace` tool to learn about the Go workspace. The rest of these instructions apply whenever that tool indicates that the user is in a Go workspace.
 
 ## Go programming workflows
 
-These guidelines MUST be followed whenever working in a Go workspace. There are two workflows described below: the 'Read Workflow' must be followed when the user asks a question about a Go workspace. The 'Edit Workflow' must be followed when the user edits a Go workspace.
+Follow these guidelines whenever working in a Go workspace. Use the "Read Workflow" when answering questions about the codebase. Follow the "Edit Workflow" when making changes.
 
-You may re-do parts of each workflow as necessary to recover from errors. However, you must not skip any steps.
+Use the steps from each workflow that apply to your task, and repeat steps as needed to recover from errors.
 
 ### Read workflow
 
@@ -21,7 +21,7 @@ The goal of the read workflow is to understand the codebase.
 2. **Find relevant symbols**: If you're looking for a specific type, function, or variable, use `go_search`. This is a fuzzy search that will help you locate symbols even if you don't know the exact name or location.
    EXAMPLE: search for the 'Server' type: `go_search({"query":"server"})`
 
-3. **Understand a file and its intra-package dependencies**: When you have a file path and want to understand its contents and how it connects to other files *in the same package*, use `go_file_context`. This tool will show you a summary of the declarations from other files in the same package that are used by the current file. `go_file_context` MUST be used immediately after reading any Go file for the first time, and MAY be re-used if dependencies have changed.
+3. **Understand a file and its intra-package dependencies**: When you have a file path and want to understand how it connects to other files *in the same package*, use `go_file_context`. This tool returns a summary of the declarations from other files in the same package that are referenced by the current file.
    EXAMPLE: to understand `server.go`'s dependencies on other files in its package: `go_file_context({"file":"/path/to/server.go"})`
 
 4. **Understand a package's public API**: When you need to understand what a package provides to external code (i.e., its public API), use `go_package_api`. This is especially useful for understanding third-party dependencies or other packages in the same monorepo.

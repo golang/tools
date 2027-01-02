@@ -2,11 +2,10 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package structtag defines an Analyzer that checks struct field tags
-// are well formed.
 package structtag
 
 import (
+	_ "embed"
 	"errors"
 	"go/ast"
 	"go/token"
@@ -22,21 +21,17 @@ import (
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
+	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
-const Doc = `check that struct field tags conform to reflect.StructTag.Get
-
-Also report certain struct tags (json, xml) used with unexported fields.
-
-Also report json tags that set the name of a field when they were
-almost certainly meant to do something else: a tag such as "-,omitempty",
-which gives the field the name "-" instead of omitting it, and the tag
-"omitempty", which gives the field the name "omitempty" instead of
-setting that option.`
+//go:embed doc.go
+var doc string
 
 var Analyzer = &analysis.Analyzer{
 	Name:             "structtag",
-	Doc:              Doc,
+	Doc:              analyzerutil.MustExtractDoc(doc, "structtag"),
 	URL:              "https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/structtag",
 	Requires:         []*analysis.Analyzer{inspect.Analyzer},
 	RunDespiteErrors: true,
@@ -46,22 +41,19 @@ var Analyzer = &analysis.Analyzer{
 func run(pass *analysis.Pass) (any, error) {
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.StructType)(nil),
-	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		styp, ok := pass.TypesInfo.Types[n.(*ast.StructType)].Type.(*types.Struct)
+	for n := range cursorutil.PreorderFor[*ast.StructType](inspect.Root()) {
+		styp, ok := pass.TypesInfo.Types[n].Type.(*types.Struct)
 		// Type information may be incomplete.
 		if !ok {
-			return
+			continue
 		}
 		var seen namesSeen
 		for i := 0; i < styp.NumFields(); i++ {
 			field := styp.Field(i)
 			tag := styp.Tag(i)
-			checkCanonicalFieldTag(pass, field, tag, &seen)
+			checkCanonicalFieldTag(pass, n, field, tag, &seen)
 		}
-	})
+	}
 	return nil, nil
 }
 
@@ -96,7 +88,8 @@ var checkTagDups = []string{"json", "xml"}
 var checkTagSpaces = map[string]bool{"json": true, "xml": true, "asn1": true}
 
 // checkCanonicalFieldTag checks a single struct field tag.
-func checkCanonicalFieldTag(pass *analysis.Pass, field *types.Var, tag string, seen *namesSeen) {
+// The field belongs to the struct type whose syntax is given.
+func checkCanonicalFieldTag(pass *analysis.Pass, syntax *ast.StructType, field *types.Var, tag string, seen *namesSeen) {
 	if strings.HasPrefix(pass.Pkg.Path(), "encoding/") {
 		// These packages know how to use their own APIs.
 		// Sometimes they are testing what happens to incorrect programs.
@@ -115,7 +108,9 @@ func checkCanonicalFieldTag(pass *analysis.Pass, field *types.Var, tag string, s
 		})
 	}
 
-	checkJSONTagName(pass, field, tag)
+	for _, key := range [...]string{"json", "xml"} {
+		checkTagName(pass, syntax, field, tag, key)
+	}
 
 	// Check for use of json or xml tags with unexported fields.
 
@@ -146,14 +141,16 @@ func checkCanonicalFieldTag(pass *analysis.Pass, field *types.Var, tag string, s
 	}
 }
 
-// checkJSONTagName reports a json tag whose name component is almost
-// certainly a mistake, because it sets the JSON object key of the field
+// checkTagName reports a json or xml tag whose name component is
+// almost certainly a mistake, because it sets the name of the field
 // when its author meant to do something else:
 //
 //   - A tag such as `json:"-,omitempty"` does not omit the field.
 //     Only the tag "-" by itself does that; "-" followed by options
 //     names the field "-", so the field is encoded and, more
 //     dangerously, can be set by decoding an object with that key.
+//     In XML the result is an element or attribute named "-",
+//     which is not well-formed.
 //
 //   - The tag `json:"omitempty"` does not set the omitempty option.
 //     Options must follow a comma, as in `json:",omitempty"`;
@@ -166,38 +163,77 @@ func checkCanonicalFieldTag(pass *analysis.Pass, field *types.Var, tag string, s
 // reported if the tag also sets that option, or if it is the name
 // of the Go field as well, since then it is evidently meant as a name.
 //
+// Each diagnostic offers to change the tag to what was probably meant.
+//
 // See go.dev/issue/74376.
-func checkJSONTagName(pass *analysis.Pass, field *types.Var, tag string) {
-	val, ok := reflect.StructTag(tag).Lookup("json")
-	if !ok || !jsonEncoded(field) {
+func checkTagName(pass *analysis.Pass, syntax *ast.StructType, field *types.Var, tag, key string) {
+	val, ok := reflect.StructTag(tag).Lookup(key)
+	if !ok || !tagNamesField(key, field) {
 		return
 	}
-	name, opts, _ := strings.Cut(val, ",")
-	var msg string
+	name, opts, found := strings.Cut(val, ",")
+	var (
+		meant string // what the author meant the tag to do
+		fixed string // the tag value that does it
+	)
 	switch {
 	case name == "-" && opts != "":
-		msg = fmt.Sprintf("struct field %s has json tag %#q, which names the field \"-\" rather than omitting it (did you mean `-`?)", field.Name(), val)
-	case name == "omitempty" && (opts != "" || val == name) &&
+		meant, fixed = "omitting it", "-"
+	case name == "omitempty" && (!found || opts != "") &&
 		!slices.Contains(strings.Split(opts, ","), name) &&
 		!strings.EqualFold(strings.ReplaceAll(field.Name(), "_", ""), name):
-		msg = fmt.Sprintf("struct field %s has json tag %#q, which names the field \"omitempty\" rather than setting the option (did you mean %#q?)", field.Name(), val, ","+val)
+		meant, fixed = "setting the option", ","+val
 	default:
 		return
 	}
-	pass.Report(analysis.Diagnostic{
-		Pos:     field.Pos(),
-		End:     field.Pos() + token.Pos(len(field.Name())),
-		Message: msg,
-	})
+	lit := tagLiteral(syntax, field)
+	if lit == nil {
+		return // can't happen: the field has a tag
+	}
+	diag := analysis.Diagnostic{
+		Pos:     lit.Pos(),
+		End:     lit.End(),
+		Message: fmt.Sprintf("struct field %s has %s tag %#q, which names the field %q rather than %s", field.Name(), key, val, name, meant),
+	}
+	// Offer a fix, unless the value is written with escapes,
+	// which would make the edit hard to get right.
+	if start, end, ok := tagValueOffsets(tag, key); ok && tag[start:end] == val {
+		rng := astutil.RangeInStringLiteral(lit, start, end)
+		diag.SuggestedFixes = []analysis.SuggestedFix{{
+			Message: fmt.Sprintf("Change %s tag to %#q", key, fixed),
+			TextEdits: []analysis.TextEdit{{
+				Pos:     rng.Pos(),
+				End:     rng.End(),
+				NewText: []byte(fixed),
+			}},
+		}}
+	}
+	pass.Report(diag)
 }
 
-// jsonEncoded reports whether encoding/json considers the field at all,
-// leaving its tag aside. It ignores unexported fields, other than
-// embedded fields of struct type, whose exported fields it promotes.
-func jsonEncoded(field *types.Var) bool {
-	if field.Exported() {
-		return true
+// tagNamesField reports whether the encoding package for the given
+// key, "json" or "xml", would use the name in a tag of the field.
+func tagNamesField(key string, field *types.Var) bool {
+	switch key {
+	case "json":
+		// encoding/json ignores unexported fields, other than
+		// embedded fields of struct type.
+		return field.Exported() || embedsStruct(field)
+	case "xml":
+		// encoding/xml ignores unexported fields too. It also
+		// ignores the name in the tag of an embedded field of
+		// struct type, whose fields it promotes whatever the tag
+		// says, unless it is "-". The tag of the XMLName field
+		// names the element for the struct itself, so its name
+		// is surely meant as one.
+		return field.Exported() && !embedsStruct(field) && field.Name() != "XMLName"
 	}
+	return false
+}
+
+// embedsStruct reports whether field is an embedded field
+// whose type is a struct or a pointer to one.
+func embedsStruct(field *types.Var) bool {
 	if !field.Anonymous() {
 		return false
 	}
@@ -207,6 +243,58 @@ func jsonEncoded(field *types.Var) bool {
 	}
 	_, ok := typ.Underlying().(*types.Struct)
 	return ok
+}
+
+// tagLiteral returns the tag of the given field of the struct type,
+// as it is written in the source.
+func tagLiteral(syntax *ast.StructType, field *types.Var) *ast.BasicLit {
+	for _, f := range syntax.Fields.List {
+		if astutil.NodeContainsPos(f, field.Pos()) {
+			return f.Tag
+		}
+	}
+	return nil
+}
+
+// tagValueOffsets returns the offsets within tag of the value of the
+// first key:"value" pair with the given key. The value is the text
+// between the quotes, which is the value that reflect.StructTag.Lookup
+// returns only if that text contains no escape sequences.
+func tagValueOffsets(tag, key string) (start, end int, ok bool) {
+	// This code is based on the StructTag.Lookup code in package reflect.
+	for i := 0; i < len(tag); {
+		// Skip leading space.
+		for i < len(tag) && tag[i] == ' ' {
+			i++
+		}
+		// Scan to colon.
+		j := i
+		for j < len(tag) && tag[j] > ' ' && tag[j] != ':' && tag[j] != '"' && tag[j] != 0x7f {
+			j++
+		}
+		if j == i || j+1 >= len(tag) || tag[j] != ':' || tag[j+1] != '"' {
+			break
+		}
+		name := tag[i:j]
+
+		// Scan quoted string to find value.
+		i = j + 2
+		j = i
+		for j < len(tag) && tag[j] != '"' {
+			if tag[j] == '\\' {
+				j++
+			}
+			j++
+		}
+		if j >= len(tag) {
+			break
+		}
+		if name == key {
+			return i, j, true
+		}
+		i = j + 1
+	}
+	return 0, 0, false
 }
 
 // checkTagDuplicates checks a single struct field tag to see if any tags are

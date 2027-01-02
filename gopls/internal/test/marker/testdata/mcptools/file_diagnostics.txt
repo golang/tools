@@ -28,7 +28,7 @@ func foo() {} //@loc(foo, "foo")
 //@mcptool("go_file_diagnostics", `{"file":"$WORKDIR/a/main.go"}`, output=unused)
 //@diag(foo, re"unused")
 -- @unused --
-2:5-2:8: [Information] function "foo" is unused
+3:6-3:9: [Information] function "foo" is unused
 Fix:
 --- $WORKDIR/a/main.go
 +++ $WORKDIR/a/main.go
@@ -59,7 +59,7 @@ var _ = fmt.Sprintf("%d", "hello") //@ diag("%d", re"%d .* wrong type string")
 //@ mcptool("go_file_diagnostics", `{"file":"$WORKDIR/b/main.go"}`, output=diagnosePrintf)
 
 -- @diagnosePrintf --
-7:17-7:20: [Warning] non-constant format string in call to fmt.Sprintf
+8:18-8:21: [Warning] non-constant format string in call to fmt.Sprintf
 Fix:
 --- $WORKDIR/b/main.go
 +++ $WORKDIR/b/main.go
@@ -74,4 +74,4 @@ Fix:
  // (diagnostic without fix)
 
 
-11:21-11:23: [Warning] fmt.Sprintf format %d has arg "hello" of wrong type string
+12:22-12:24: [Warning] fmt.Sprintf format %d has arg "hello" of wrong type string

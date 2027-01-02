@@ -21,6 +21,7 @@ import (
 	. "golang.org/x/tools/gopls/internal/test/integration"
 	"golang.org/x/tools/gopls/internal/test/integration/fake"
 	"golang.org/x/tools/gopls/internal/util/bug"
+	"golang.org/x/tools/internal/collection/set"
 	"golang.org/x/tools/internal/modindex"
 	"golang.org/x/tools/internal/testenv"
 )
@@ -811,9 +812,9 @@ func _() {
 	WithOptions(Settings{
 		"completionBudget": "1ns", // must be non-zero as 0 => infinity
 	}).Run(t, src, func(t *testing.T, env *Env) {
-		wantFields := make(map[string]bool)
+		wantFields := make(set.Set[string])
 		for c := 'a'; c <= 'z'; c++ {
-			wantFields[string(c)] = true
+			wantFields.Insert(string(c))
 		}
 
 		env.OpenFile("p/p.go")
@@ -821,10 +822,10 @@ func _() {
 		env.EditBuffer("p/p.go", fake.NewEdit(0, 0, 0, 0, fmt.Sprintf("// current time: %v\n", time.Now())))
 		loc := env.RegexpSearch("p/p.go", `s\.()`)
 		completions := env.Completion(loc)
-		gotFields := make(map[string]bool)
+		gotFields := make(set.Set[string])
 		for _, item := range completions.Items {
 			if item.Kind == protocol.FieldCompletion {
-				gotFields[item.Label] = true
+				gotFields.Insert(item.Label)
 			}
 		}
 
@@ -1687,13 +1688,41 @@ package main
 func main() {
 	_ = notypeinfo.(type)
 }
+-- defer.go --
+package main
+
+func f() {
+	defer func() {
+		notypeinfo.foo
+		.
+		.
+	}
+-- defertime.go --
+package main
+
+func g() {
+	defer func() {
+		time.Now
+		.
+		.
+	}
 `
 	Run(t, src, func(t *testing.T, env *Env) {
 		env.OpenFile("main.go")
+		env.OpenFile("defer.go")
+		env.OpenFile("defertime.go")
 		env.Await(env.DoneWithOpen())
+		// These used to trigger bug.Reportf ("unexpected surrounding").
 		loc := env.RegexpSearch("main.go", `notypeinfo\.\(ty()pe\)`)
-		// this used to panic.
 		env.Completion(loc)
+		loc = env.RegexpSearch("defer.go", `notypeinfo()\.foo`)
+		if got := env.Completion(loc); len(got.Items) != 0 {
+			t.Errorf("got %d completions for defer.go, want 0: %v", len(got.Items), got.Items)
+		}
+		loc = env.RegexpSearch("defertime.go", `time()\.Now`)
+		if got := env.Completion(loc); len(got.Items) != 0 {
+			t.Errorf("got %d completions for defertime.go, want 0: %v", len(got.Items), got.Items)
+		}
 	})
 }
 

@@ -10,6 +10,7 @@ import (
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/versions"
 )
 
@@ -24,9 +25,7 @@ var AnyAnalyzer = &analysis.Analyzer{
 // The any pass replaces interface{} with go1.18's 'any'.
 func runAny(pass *analysis.Pass) (any, error) {
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_18) {
-		for curIface := range curFile.Preorder((*ast.InterfaceType)(nil)) {
-			iface := curIface.Node().(*ast.InterfaceType)
-
+		for iface, curIface := range cursorutil.PreorderFor[*ast.InterfaceType](curFile) {
 			if iface.Methods.NumFields() == 0 {
 				// Check that 'any' is not shadowed.
 				if lookup(pass.TypesInfo, curIface, "any") == builtinAny {

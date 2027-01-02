@@ -10,7 +10,7 @@
 // space-efficient than equivalent operations on sets based on the Go
 // map type.  The IsEmpty, Min, Max, Clear and TakeMin operations
 // require constant time.
-package intsets // import "golang.org/x/tools/container/intsets"
+package intsets
 
 // TODO(adonovan):
 // - Add InsertAll(...int), RemoveAll(...int)

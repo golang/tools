@@ -205,12 +205,16 @@ type FormField struct {
 	Type any `json:"type"`
 
 	// Required specifies whether an answer is required for this field.
+	//
+	// The user may leave an optional field (where `required` is false)
+	// unanswered, in which case the client must answer it with a null value.
+	// See [InteractiveParams.FormAnswers].
 	Required bool `json:"required"`
 
 	// Default specifies an optional initial value for the answer.
 	//
 	// If Type is FormFieldTypeEnum, this value must be present in the enum's
-	// Values slice.
+	// Entries slice.
 	Default any `json:"default,omitempty"`
 
 	// Error provides a validation message from the language server.
@@ -224,7 +228,8 @@ type FormAnswer struct {
 	// The ID of the FormField being answered.
 	ID string `json:"id"`
 
-	// The user's answer value.
+	// The user's answer value, or null if the user provided no answer for an
+	// optional field.
 	Value any `json:"value"`
 }
 
@@ -324,9 +329,12 @@ type InteractiveParams struct {
 	// `id` rather than their array index. The list must not contain duplicate IDs,
 	// and each answer's ID must correspond to a field ID defined in `formFields`.
 	//
-	// The client must include answers for all required fields (where `required`
-	// is true). Answers for optional fields (where `required` is false)
-	// may be omitted if no answer was provided, or included if an answer is available.
+	// The client must include an answer for every field in `formFields`. If the
+	// user provides no answer for an optional field (where `required` is false),
+	// the client must include an answer whose value is null. This allows the
+	// server to distinguish a question the user chose not to answer (answer
+	// present with a null value) from a question that has not been presented to
+	// the user (answer absent from `formAnswers`).
 	//
 	// Note: This is a non-standard protocol extension. See microsoft/language-server-protocol#1164.
 	FormAnswers []FormAnswer `json:"formAnswers,omitempty"`

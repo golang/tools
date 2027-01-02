@@ -23,6 +23,7 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/settings"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/typeparams"
 	"golang.org/x/tools/internal/typesinternal"
@@ -92,8 +93,7 @@ var allInlayHints = map[settings.InlayHint]inlayHintFunc{
 }
 
 func parameterNames(info *types.Info, pgf *parsego.File, qual types.Qualifier, cur inspector.Cursor, add func(protocol.InlayHint)) {
-	for curCall := range cur.Preorder((*ast.CallExpr)(nil)) {
-		callExpr := curCall.Node().(*ast.CallExpr)
+	for callExpr := range cursorutil.PreorderFor[*ast.CallExpr](cur) {
 		t := info.TypeOf(callExpr.Fun)
 		if t == nil {
 			continue
@@ -148,8 +148,7 @@ func ignoredError(info *types.Info, pgf *parsego.File, qual types.Qualifier, cur
 	}
 
 outer:
-	for curCall := range cur.Preorder((*ast.ExprStmt)(nil)) {
-		stmt := curCall.Node().(*ast.ExprStmt)
+	for stmt := range cursorutil.PreorderFor[*ast.ExprStmt](cur) {
 		call, ok := stmt.X.(*ast.CallExpr)
 		if !ok {
 			continue // not a call stmt
@@ -219,8 +218,7 @@ func funcTypeParams(info *types.Info, pgf *parsego.File, qual types.Qualifier, c
 		return nil
 	}
 
-	for curCall := range cur.Preorder((*ast.CallExpr)(nil)) {
-		call := curCall.Node().(*ast.CallExpr)
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](cur) {
 		var (
 			id            *ast.Ident
 			startInlayPos token.Pos
@@ -293,8 +291,7 @@ func assignVariableTypes(info *types.Info, pgf *parsego.File, qual types.Qualifi
 }
 
 func rangeVariableTypes(info *types.Info, pgf *parsego.File, qual types.Qualifier, cur inspector.Cursor, add func(protocol.InlayHint)) {
-	for curRange := range cur.Preorder((*ast.RangeStmt)(nil)) {
-		rStmt := curRange.Node().(*ast.RangeStmt)
+	for rStmt := range cursorutil.PreorderFor[*ast.RangeStmt](cur) {
 		variableType(info, pgf, qual, rStmt.Key, add)
 		variableType(info, pgf, qual, rStmt.Value, add)
 	}
@@ -318,8 +315,7 @@ func variableType(info *types.Info, pgf *parsego.File, qual types.Qualifier, e a
 }
 
 func constantValues(info *types.Info, pgf *parsego.File, qual types.Qualifier, cur inspector.Cursor, add func(protocol.InlayHint)) {
-	for curDecl := range cur.Preorder((*ast.GenDecl)(nil)) {
-		genDecl := curDecl.Node().(*ast.GenDecl)
+	for genDecl := range cursorutil.PreorderFor[*ast.GenDecl](cur) {
 		if genDecl.Tok != token.CONST {
 			continue
 		}
@@ -369,8 +365,7 @@ func constantValues(info *types.Info, pgf *parsego.File, qual types.Qualifier, c
 }
 
 func compositeLiteralFields(info *types.Info, pgf *parsego.File, qual types.Qualifier, cur inspector.Cursor, add func(protocol.InlayHint)) {
-	for curCompLit := range cur.Preorder((*ast.CompositeLit)(nil)) {
-		compLit := curCompLit.Node().(*ast.CompositeLit)
+	for compLit := range cursorutil.PreorderFor[*ast.CompositeLit](cur) {
 		typ := info.TypeOf(compLit)
 		if typ == nil {
 			continue
@@ -445,8 +440,7 @@ func compositeLiteralFields(info *types.Info, pgf *parsego.File, qual types.Qual
 }
 
 func compositeLiteralTypes(info *types.Info, pgf *parsego.File, qual types.Qualifier, cur inspector.Cursor, add func(protocol.InlayHint)) {
-	for curCompLit := range cur.Preorder((*ast.CompositeLit)(nil)) {
-		compLit := curCompLit.Node().(*ast.CompositeLit)
+	for compLit := range cursorutil.PreorderFor[*ast.CompositeLit](cur) {
 		typ := info.TypeOf(compLit)
 		if typ == nil {
 			continue

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"sync"
 
+	"golang.org/x/mod/module"
 	"golang.org/x/tools/go/types/objectpath"
 	"golang.org/x/tools/gopls/internal/cache/metadata"
 	"golang.org/x/tools/gopls/internal/cache/methodsets"
@@ -41,6 +43,7 @@ import (
 	"golang.org/x/tools/gopls/internal/util/pathutil"
 	"golang.org/x/tools/gopls/internal/util/persistent"
 	"golang.org/x/tools/gopls/internal/vulncheck"
+	"golang.org/x/tools/internal/collection/set"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/event/label"
 	"golang.org/x/tools/internal/gocommand"
@@ -150,10 +153,13 @@ type Snapshot struct {
 	workspacePackages immutable.Map[PackageID, PackagePath]
 
 	// shouldLoad tracks packages that need to be reloaded, mapping a PackageID
-	// to the package paths that should be used to reload it
+	// to the package paths that should be used to reload it: its PkgPath,
+	// followed by its ForTest path if it is a test variant (equal to its
+	// PkgPath for an in-package test variant).
 	//
 	// When we try to load a package, we clear it from the shouldLoad map
 	// regardless of whether the load succeeded, to prevent endless loads.
+	// Concurrent workspace reloads consuming shouldLoad are serialized by view.reloadSema.
 	shouldLoad *persistent.Map[PackageID, []PackagePath]
 
 	// unloadableFiles keeps track of files that we've failed to load.
@@ -162,23 +168,29 @@ type Snapshot struct {
 	// when the workspace is reinitialized: both can make the file loadable.
 	unloadableFiles *persistent.Set[protocol.DocumentURI]
 
-	// TODO(rfindley): rename the handles below to "promises". A promise is
-	// different from a handle (we mutate the package handle.)
+	// nonloadablePaths keeps track of package paths that
+	// [Snapshot.MetadataForPath] failed to load. Cleared when the workspace is
+	// reinitialized (e.g. go.mod/go.work edits) or a Go file undergoes a
+	// metadata-affecting change.
+	nonloadablePaths *persistent.Set[PackagePath]
 
-	// parseModHandles keeps track of any parseModHandles for the snapshot.
-	// The handles need not refer to only the view's go.mod file.
-	parseModHandles *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[parseModResult]
+	// parseModPromises keeps track of any parseModPromises for the snapshot.
+	// The promises need not refer to only the view's go.mod file.
+	parseModPromises *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[parseModResult]
 
-	// parseWorkHandles keeps track of any parseWorkHandles for the snapshot.
-	// The handles need not refer to only the view's go.work file.
-	parseWorkHandles *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[parseWorkResult]
+	// parseWorkPromises keeps track of any parseWorkPromises for the snapshot.
+	// The promises need not refer to only the view's go.work file.
+	parseWorkPromises *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[parseWorkResult]
 
-	// Preserve go.mod-related handles to avoid garbage-collecting the results
-	// of various calls to the go command. The handles need not refer to only
+	// parseVetPromises keeps track of any parseVetPromises for the snapshot.
+	parseVetPromises *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[parseVetResult]
+
+	// Preserve go.mod-related promises to avoid garbage-collecting the results
+	// of various calls to the go command. The promises need not refer to only
 	// the view's go.mod file.
-	modTidyHandles *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[modTidyResult]
-	modWhyHandles  *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[modWhyResult]
-	modVulnHandles *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[modVulnResult]
+	modTidyPromises *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[modTidyResult]
+	modWhyPromises  *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[modWhyResult]
+	modVulnPromises *persistent.Map[protocol.DocumentURI, *memoize.Promise] // *memoize.Promise[modVulnResult]
 
 	// moduleUpgrades tracks known upgrades for module paths in each modfile.
 	// Each modfile has a map of module name to upgrade version.
@@ -189,7 +201,7 @@ type Snapshot struct {
 
 	// compilerOptDetails is the set of directories whose packages
 	// and tests need compiler optimization details in the diagnostics.
-	compilerOptDetails map[protocol.DocumentURI]unit
+	compilerOptDetails set.Set[protocol.DocumentURI]
 
 	// Concurrent type checking:
 	// typeCheckMu guards the ongoing type checking batch, and reference count of
@@ -236,12 +248,14 @@ func (s *Snapshot) decref() {
 	if s.refcount == 0 {
 		s.packages.Destroy()
 		s.files.destroy()
-		s.parseModHandles.Destroy()
-		s.parseWorkHandles.Destroy()
-		s.modTidyHandles.Destroy()
-		s.modVulnHandles.Destroy()
-		s.modWhyHandles.Destroy()
+		s.parseModPromises.Destroy()
+		s.parseWorkPromises.Destroy()
+		s.parseVetPromises.Destroy()
+		s.modTidyPromises.Destroy()
+		s.modVulnPromises.Destroy()
+		s.modWhyPromises.Destroy()
 		s.unloadableFiles.Destroy()
+		s.nonloadablePaths.Destroy()
 		s.moduleUpgrades.Destroy()
 		s.vulns.Destroy()
 		s.done()
@@ -313,6 +327,10 @@ func fileKind(fh file.Handle) file.Kind {
 		if o.kind != file.UnknownKind {
 			return o.kind
 		}
+	}
+
+	if fh.URI().Base() == "go.vet" {
+		return file.Vet
 	}
 
 	fext := filepath.Ext(fh.URI().Path())
@@ -644,18 +662,106 @@ func (s *Snapshot) Tests(ctx context.Context, ids ...PackageID) ([]*testfuncs.In
 	return indexes, s.forEachPackage(ctx, ids, pre, post)
 }
 
+// ErrNoPackageMetadata is wrapped by errors returned when no loaded package
+// metadata is found for a file or package path.
+var ErrNoPackageMetadata = errors.New("no package metadata")
+
 // NarrowestMetadataForFile returns metadata for the narrowest package
 // (the one with the fewest files) that encloses the specified file.
 // The result may be a test variant, but never an intermediate test variant.
+//
+// If no package metadata is found, it returns an error wrapping
+// [ErrNoPackageMetadata].
 func (snapshot *Snapshot) NarrowestMetadataForFile(ctx context.Context, uri protocol.DocumentURI) (*metadata.Package, error) {
 	mps, err := snapshot.MetadataForFile(ctx, uri, true)
 	if err != nil {
 		return nil, err
 	}
 	if len(mps) == 0 {
-		return nil, fmt.Errorf("no package metadata for file %s", uri)
+		return nil, fmt.Errorf("%w for file %s", ErrNoPackageMetadata, uri)
 	}
 	return mps[0], nil
+}
+
+// NarrowestMetadataForPath returns metadata for the narrowest package
+// (the one with the fewest files) with the given package path, loading it on
+// demand via [Snapshot.MetadataForPath] if not yet loaded.
+// The result may be a test variant, but never an intermediate test variant.
+//
+// If no package metadata is found, it returns an error wrapping
+// [ErrNoPackageMetadata].
+func (s *Snapshot) NarrowestMetadataForPath(ctx context.Context, pkgPath PackagePath) (*metadata.Package, error) {
+	mps, err := s.MetadataForPath(ctx, pkgPath)
+	if err != nil {
+		return nil, err
+	}
+	for _, mp := range mps {
+		if !mp.IsIntermediateTestVariant() {
+			return mp, nil
+		}
+	}
+	return nil, fmt.Errorf("%w for package path %s", ErrNoPackageMetadata, pkgPath)
+}
+
+// MetadataForPath returns a new slice containing metadata for each package
+// with the given package path, ordered as in [metadata.Graph.ForPackagePath]
+// (non-test packages before test packages, and fewer CompiledGoFiles first).
+// The result may include tests and intermediate test variants.
+//
+// If no loaded package has pkgPath and pkgPath has not previously failed to
+// load, MetadataForPath attempts an offline load without tests (for example,
+// from the standard library or a module required or replaced by the workspace).
+// Callers that want only the already-loaded metadata graph without triggering
+// loads should query [metadata.Graph.ForPackagePath] (or NarrowestForPath /
+// WidestForPath) directly.
+//
+// It returns a nil slice and nil error if no package metadata is found.
+func (s *Snapshot) MetadataForPath(ctx context.Context, pkgPath PackagePath) ([]*metadata.Package, error) {
+	if err := s.awaitLoaded(ctx); err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	mps := s.meta.ForPackagePath[pkgPath]
+	nonloadable := s.nonloadablePaths.Contains(pkgPath)
+	s.mu.Unlock()
+
+	if len(mps) == 0 && !nonloadable && isLoadablePackagePath(pkgPath) {
+		if err := s.load(ctx, NoNetwork, externalPackageLoadScope(pkgPath)); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if !errors.Is(err, errNoPackages) {
+				event.Error(ctx, "MetadataForPath", err)
+			}
+		}
+
+		s.mu.Lock()
+		mps = s.meta.ForPackagePath[pkgPath]
+		if len(mps) == 0 {
+			s.nonloadablePaths.Add(pkgPath)
+		}
+		s.mu.Unlock()
+	}
+
+	return slices.Clone(mps), nil
+}
+
+// isLoadablePackagePath reports whether pkgPath is a valid, single package path
+// safe to pass to go/packages for on-demand loading.
+func isLoadablePackagePath(pkgPath PackagePath) bool {
+	p := string(pkgPath)
+	if p == "" || build.IsLocalImport(p) || filepath.IsAbs(p) || strings.Contains(p, "...") || module.CheckImportPath(p) != nil {
+		return false
+	}
+	// Reject reserved go-list patterns (which pass module.CheckImportPath and
+	// would expand the entire stdlib, workspace, or dependency graph) and the
+	// non-importable builtin pseudo-package.
+	switch p {
+	case "all", "std", "cmd", "tool", "work", "builtin":
+		return false
+	}
+	return true
 }
 
 // MetadataForFile returns a new slice containing metadata for each
@@ -664,7 +770,8 @@ func (snapshot *Snapshot) NarrowestMetadataForFile(ctx context.Context, uri prot
 // and secondarily by IsIntermediateTestVariant (false < true).
 // The result may include tests and intermediate test variants of
 // importable packages. If removeIntermediateTestVariants is provided,
-// intermediate test variants will be excluded.
+// intermediate test variants will be excluded; otherwise, restoring them
+// may require a reload of the workspace.
 // It returns an error if the context was cancelled.
 func (s *Snapshot) MetadataForFile(ctx context.Context, uri protocol.DocumentURI, removeIntermediateTestVariants bool) ([]*metadata.Package, error) {
 	if s.view.typ == AdHocView {
@@ -684,9 +791,22 @@ func (s *Snapshot) MetadataForFile(ctx context.Context, uri protocol.DocumentURI
 	// Start with the set of package associations derived from the last load.
 	pkgs := s.meta.ForFile[uri]
 
-	shouldLoad := false // whether any packages containing uri are marked 'shouldLoad'
-	for _, pkg := range pkgs {
-		if p, _ := s.shouldLoad.Get(pkg.ID); len(p) > 0 {
+	shouldLoad := false // whether a load of uri would restore packages marked 'shouldLoad'
+	if len(pkgs) > 0 && !moreiters.Empty(s.shouldLoad.Keys()) {
+		if slices.ContainsFunc(pkgs, func(pkg *metadata.Package) bool {
+			if !slices.Contains(pkg.GoFiles, uri) {
+				return false
+			}
+			p, _ := s.shouldLoad.Get(pkg.ID)
+			return len(p) > 0
+		}) {
+			// Only reload if a file-scoped load will load uri as Go in the
+			// package (matching clearShouldLoad), skipping non-Go overlays and
+			// standalone files; the GoFiles check above excludes assembly.
+			shouldLoad = s.fileLoadsAsGoLocked(uri)
+		} else if inPackage, _ := s.markedTestVariantsLocked(uri, pkgs); inPackage {
+			// A load of an importer may have restored the package containing uri as
+			// a dependency, without its in-package test variant (golang/go#83277).
 			shouldLoad = true
 		}
 	}
@@ -698,7 +818,8 @@ func (s *Snapshot) MetadataForFile(ctx context.Context, uri protocol.DocumentURI
 
 	// Reload if loading is likely to improve the package associations for uri:
 	//  - uri is not contained in any valid packages
-	//  - ...or one of the packages containing uri is marked 'shouldLoad'
+	//  - ...or one of the packages containing uri, or the in-package test
+	//    variant of one, is marked 'shouldLoad'
 	//  - ...but uri is not unloadable
 	if (shouldLoad || len(pkgs) == 0) && !unloadable {
 		scope := fileLoadScope(uri)
@@ -723,10 +844,24 @@ func (s *Snapshot) MetadataForFile(ctx context.Context, uri protocol.DocumentURI
 
 		// We must clear scopes after loading.
 		//
-		// TODO(rfindley): unlike reloadWorkspace, this is simply marking loaded
+		// TODO(rfindley): unlike reloadWorkspace, this is mostly marking loaded
 		// packages as loaded. We could do this from snapshot.load and avoid
 		// raciness.
 		s.clearShouldLoad(scope)
+	}
+
+	// Only a workspace reload restores the intermediate test variants of the
+	// package containing uri for the tests of other packages. (An ad-hoc view
+	// has already reloaded the workspace above.)
+	if !removeIntermediateTestVariants && s.view.typ != AdHocView {
+		s.mu.Lock()
+		_, intermediate := s.markedTestVariantsLocked(uri, s.meta.ForFile[uri])
+		s.mu.Unlock()
+		if intermediate {
+			if err := s.awaitLoaded(ctx); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	// Retrieve the metadata.
@@ -812,9 +947,9 @@ func (s *Snapshot) ReverseDependencies(ctx context.Context, id PackageID, transi
 
 // See Session.FileWatchingGlobPatterns for a description of gopls' file
 // watching heuristic.
-func (s *Snapshot) fileWatchingGlobPatterns() map[protocol.RelativePattern]unit {
+func (s *Snapshot) fileWatchingGlobPatterns() set.Set[protocol.RelativePattern] {
 	// Always watch files that may change the view definition.
-	patterns := make(map[protocol.RelativePattern]unit)
+	patterns := make(set.Set[protocol.RelativePattern])
 
 	// If GOWORK is outside the folder, ensure we are watching it.
 	if s.view.gowork != "" && !s.view.folder.Dir.Encloses(s.view.gowork) {
@@ -822,15 +957,15 @@ func (s *Snapshot) fileWatchingGlobPatterns() map[protocol.RelativePattern]unit 
 			BaseURI: s.view.gowork.Dir(),
 			Pattern: path.Base(string(s.view.gowork)),
 		}
-		patterns[workPattern] = unit{}
+		patterns.Insert(workPattern)
 	}
 
 	for _, glob := range s.Options().WorkspaceFiles {
-		patterns[protocol.RelativePattern{Pattern: glob}] = unit{}
+		patterns.Insert(protocol.RelativePattern{Pattern: glob})
 	}
 
 	var extensions strings.Builder
-	extensions.WriteString("go,mod,sum,work")
+	extensions.WriteString("go,mod,sum,work,vet")
 	for _, ext := range s.Options().TemplateExtensions {
 		extensions.WriteString(",")
 		extensions.WriteString(ext)
@@ -842,7 +977,7 @@ func (s *Snapshot) fileWatchingGlobPatterns() map[protocol.RelativePattern]unit 
 		if s.view.typ == GoWorkView {
 			workVendorDir := filepath.Join(s.view.gowork.DirPath(), "vendor")
 			workVendorURI := protocol.URIFromPath(workVendorDir)
-			patterns[protocol.RelativePattern{BaseURI: workVendorURI, Pattern: watchGoFiles}] = unit{}
+			patterns.Insert(protocol.RelativePattern{BaseURI: workVendorURI, Pattern: watchGoFiles})
 		}
 
 		// In module mode, watch directories containing active modules, and collect
@@ -858,12 +993,12 @@ func (s *Snapshot) fileWatchingGlobPatterns() map[protocol.RelativePattern]unit 
 			//
 			// Note that glob patterns should use '/' on Windows:
 			// https://code.visualstudio.com/docs/editor/glob-patterns
-			patterns[protocol.RelativePattern{BaseURI: modFile.Dir(), Pattern: watchGoFiles}] = unit{}
+			patterns.Insert(protocol.RelativePattern{BaseURI: modFile.Dir(), Pattern: watchGoFiles})
 		}
 	} else {
 		// In non-module modes (GOPATH or AdHoc), we just watch the workspace root.
 		dirs = []string{s.view.root.Path()}
-		patterns[protocol.RelativePattern{Pattern: watchGoFiles}] = unit{}
+		patterns.Insert(protocol.RelativePattern{Pattern: watchGoFiles})
 	}
 
 	if s.watchSubdirs() {
@@ -892,14 +1027,14 @@ func (s *Snapshot) fileWatchingGlobPatterns() map[protocol.RelativePattern]unit 
 	return patterns
 }
 
-func (s *Snapshot) addKnownSubdirs(patterns map[protocol.RelativePattern]unit, wsDirs []string) {
+func (s *Snapshot) addKnownSubdirs(patterns set.Set[protocol.RelativePattern], wsDirs []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	for dir := range s.files.getDirs().All() {
 		for _, wsDir := range wsDirs {
 			if pathutil.InDir(wsDir, dir) {
-				patterns[protocol.RelativePattern{Pattern: filepath.ToSlash(dir)}] = unit{}
+				patterns.Insert(protocol.RelativePattern{Pattern: filepath.ToSlash(dir)})
 			}
 		}
 	}
@@ -1025,7 +1160,7 @@ func (s *Snapshot) GoModForFile(uri protocol.DocumentURI) protocol.DocumentURI {
 	return moduleForURI(s.view.workspaceModFiles, uri)
 }
 
-func moduleForURI(modFiles map[protocol.DocumentURI]struct{}, uri protocol.DocumentURI) protocol.DocumentURI {
+func moduleForURI(modFiles set.Set[protocol.DocumentURI], uri protocol.DocumentURI) protocol.DocumentURI {
 	var match protocol.DocumentURI
 	for modURI := range modFiles {
 		if !modURI.Dir().Encloses(uri) {
@@ -1055,6 +1190,11 @@ func (s *Snapshot) clearShouldLoad(scopes ...loadScope) {
 	for _, scope := range scopes {
 		switch scope := scope.(type) {
 		case packageLoadScope:
+			// A package-path load (from reloadWorkspace) queries scopePath with
+			// its tests (and reloadWorkspace also includes each marked variant's
+			// ForTest path), so clear every mark naming scopePath as either its
+			// PkgPath or ForTest path—even if loading failed or the package was
+			// removed.
 			scopePath := PackagePath(scope)
 			var toDelete []PackageID
 			for id, pkgPaths := range s.shouldLoad.All() {
@@ -1066,12 +1206,127 @@ func (s *Snapshot) clearShouldLoad(scopes ...loadScope) {
 				s.shouldLoad.Delete(id)
 			}
 		case fileLoadScope:
+			// A file-scoped load (from MetadataForFile) queries "file=<uri>",
+			// which loads the packages containing uri as a Go file and, for
+			// ordinary packages, their in-package test variants—not external
+			// test packages or intermediate test variants for other packages.
+			// Skip files that load does not treat as Go in a package (assembly,
+			// non-Go overlays, standalone files) so they do not drop marks
+			// without restoring the package.
+			//
+			// TODO(golang/go#83939): re-evaluate this early exit when tracking
+			// external test (_test) package reloads separately from shouldLoad.
+			if moreiters.Empty(s.shouldLoad.Keys()) {
+				continue
+			}
 			uri := protocol.DocumentURI(scope)
-			for _, pkg := range s.meta.ForFile[uri] {
-				s.shouldLoad.Delete(pkg.ID)
+			pkgs := s.meta.ForFile[uri]
+			var toDelete []PackageID
+			var paths []PackagePath
+			for _, pkg := range pkgs {
+				if !slices.Contains(pkg.GoFiles, uri) {
+					continue
+				}
+				toDelete = append(toDelete, pkg.ID)
+				if pkg.ForTest == "" && !slices.Contains(paths, pkg.PkgPath) {
+					paths = append(paths, pkg.PkgPath)
+				}
+			}
+			if len(toDelete) == 0 || !s.fileLoadsAsGoLocked(uri) {
+				continue
+			}
+			// A load of a file of an ordinary package also loads its
+			// in-package test variant. Clear the variant's mark even if the
+			// load did not restore it, for example because its last
+			// _test.go file was deleted; otherwise MetadataForFile would
+			// load uri again on every call.
+			if len(paths) > 0 {
+				for id, pkgPaths := range s.shouldLoad.All() {
+					if isInPackageTestVariantMark(pkgPaths) && slices.Contains(paths, pkgPaths[0]) {
+						toDelete = append(toDelete, id)
+					}
+				}
+			}
+			for _, id := range toDelete {
+				s.shouldLoad.Delete(id)
 			}
 		}
 	}
+}
+
+// markedTestVariantsLocked reports whether a test variant of an ordinary
+// package in pkgs that contains uri is marked 'shouldLoad': its in-package
+// test variant, which a load of uri restores, or one of its intermediate
+// test variants, which only a workspace reload restores.
+//
+// s.mu must be held.
+func (s *Snapshot) markedTestVariantsLocked(uri protocol.DocumentURI, pkgs []*metadata.Package) (inPackage, intermediate bool) {
+	if moreiters.Empty(s.shouldLoad.Keys()) {
+		return false, false
+	}
+	paths := s.ordinaryPkgPathsLocked(uri, pkgs)
+	if len(paths) == 0 {
+		return false, false
+	}
+	for _, pkgPaths := range s.shouldLoad.All() {
+		if len(pkgPaths) != 2 || !slices.Contains(paths, pkgPaths[0]) {
+			continue // not a test variant of one of paths
+		}
+		switch {
+		case isInPackageTestVariantMark(pkgPaths):
+			inPackage = true
+		case pkgPaths[0] != pkgPaths[1]+"_test": // not an external test package
+			intermediate = true
+		}
+		if inPackage && intermediate {
+			break
+		}
+	}
+	return inPackage, intermediate
+}
+
+// isInPackageTestVariantMark reports whether pkgPaths, a value of
+// Snapshot.shouldLoad, marks an in-package test variant.
+func isInPackageTestVariantMark(pkgPaths []PackagePath) bool {
+	return len(pkgPaths) == 2 && pkgPaths[0] == pkgPaths[1]
+}
+
+// fileLoadsAsGoLocked reports whether a fileLoadScope load of uri loads it as
+// Go source in a package (see [Snapshot.load]), excluding non-Go overlays and
+// standalone files that would not restore a package or its tests. Callers must
+// also check that uri is in a package's GoFiles to exclude assembly files.
+//
+// s.mu must be held.
+func (s *Snapshot) fileLoadsAsGoLocked(uri protocol.DocumentURI) bool {
+	if fh, ok := s.files.get(uri); ok {
+		if s.FileKind(fh) != file.Go {
+			return false // e.g. an overlay with another language ID
+		}
+		if content, err := fh.Content(); err == nil && isStandaloneFile(content, s.Options().StandaloneTags) {
+			return false // loaded alone, as command-line-arguments
+		}
+	}
+	return true
+}
+
+// ordinaryPkgPathsLocked returns the distinct package paths of the
+// ordinary packages (not test variants) in pkgs that contain uri as a Go
+// file. A load of uri loads each such package with its in-package test
+// variant, unless the file is not loaded as Go source in a package (see
+// [Snapshot.load]); then it returns nil.
+//
+// s.mu must be held.
+func (s *Snapshot) ordinaryPkgPathsLocked(uri protocol.DocumentURI, pkgs []*metadata.Package) []PackagePath {
+	var paths []PackagePath
+	for _, pkg := range pkgs {
+		if pkg.ForTest == "" && slices.Contains(pkg.GoFiles, uri) && !slices.Contains(paths, pkg.PkgPath) {
+			paths = append(paths, pkg.PkgPath)
+		}
+	}
+	if len(paths) > 0 && !s.fileLoadsAsGoLocked(uri) {
+		return nil
+	}
+	return paths
 }
 
 // ReadFile returns a File for the given URI. If the file is unknown it is added
@@ -1202,23 +1457,47 @@ func (s *Snapshot) reloadWorkspace(ctx context.Context) {
 		return
 	}
 
+	// Fast path: return immediately if there are no invalidated packages to load.
+	s.mu.Lock()
+	empty := moreiters.Empty(s.shouldLoad.Keys())
+	s.mu.Unlock()
+	if empty {
+		return
+	}
+
+	// Acquire reloadSema (effectively a mutex with context cancellation) to
+	// serialize workspace reloads across concurrent goroutines in the view.
+	select {
+	case <-ctx.Done():
+		return
+	case s.view.reloadSema <- struct{}{}:
+	}
+	defer func() {
+		<-s.view.reloadSema
+	}()
+
+	if ctx.Err() != nil {
+		return
+	}
+
 	var scopes []loadScope
-	var seen map[PackagePath]bool
+	var seen set.Set[PackagePath]
 	s.mu.Lock()
 	for _, pkgPaths := range s.shouldLoad.All() {
 		for _, pkgPath := range pkgPaths {
 			if seen == nil {
-				seen = make(map[PackagePath]bool)
+				seen = make(set.Set[PackagePath])
 			}
-			if seen[pkgPath] {
+			if !seen.Insert(pkgPath) {
 				continue
 			}
-			seen[pkgPath] = true
 			scopes = append(scopes, packageLoadScope(pkgPath))
 		}
 	}
 	s.mu.Unlock()
 
+	// If another goroutine finished reloading while we waited on reloadSema,
+	// shouldLoad was cleared and scopes is empty.
 	if len(scopes) == 0 {
 		return
 	}
@@ -1230,9 +1509,11 @@ func (s *Snapshot) reloadWorkspace(ctx context.Context) {
 
 	err := s.load(ctx, NoNetwork, scopes...)
 
-	// Unless the context was canceled, set "shouldLoad" to false for all
-	// of the metadata we attempted to load.
-	if !errors.Is(err, context.Canceled) {
+	// Unless the context was canceled or its deadline expired (for example,
+	// a time budget imposed by the caller), set "shouldLoad" to false for
+	// all of the metadata we attempted to load. Otherwise the load did not
+	// complete, so leave the packages marked for a later reload.
+	if ctx.Err() == nil {
 		s.clearShouldLoad(scopes...)
 		if err != nil {
 			event.Error(ctx, "reloading workspace", err, s.Labels()...)
@@ -1285,17 +1566,17 @@ searchOverlays:
 		return nil, nil
 	}
 
-	loadedModFiles := make(map[protocol.DocumentURI]struct{}) // all mod files, including dependencies
-	ignoredFiles := make(map[protocol.DocumentURI]bool)       // files reported in packages.Package.IgnoredFiles
+	loadedModFiles := make(set.Set[protocol.DocumentURI]) // all mod files, including dependencies
+	ignoredFiles := make(set.Set[protocol.DocumentURI])   // files reported in packages.Package.IgnoredFiles
 
 	g := s.MetadataGraph()
 	for _, meta := range g.Packages {
 		if meta.Module != nil && meta.Module.GoMod != "" {
 			gomod := protocol.URIFromPath(meta.Module.GoMod)
-			loadedModFiles[gomod] = struct{}{}
+			loadedModFiles.Insert(gomod)
 		}
 		for _, ignored := range meta.IgnoredFiles {
-			ignoredFiles[ignored] = true
+			ignoredFiles.Insert(ignored)
 		}
 	}
 
@@ -1319,8 +1600,8 @@ searchOverlays:
 			// the file is outside of a workspace folder. The latter covers cases
 			// where the file is inside a workspace module, but perhaps no packages
 			// were loaded for that module.
-			_, loadedMod := loadedModFiles[goMod]
-			_, workspaceMod := s.view.workspaceModFiles[goMod]
+			loadedMod := loadedModFiles.Contains(goMod)
+			workspaceMod := s.view.workspaceModFiles.Contains(goMod)
 			// If we have a relevant go.mod file, check whether the file is orphaned
 			// due to its go.mod file being inactive. We could also offer a
 			// prescriptive diagnostic in the case that there is no go.mod file, but
@@ -1405,7 +1686,7 @@ https://github.com/golang/tools/blob/master/gopls/doc/workspace.md.`, modDir, fi
 		}
 
 		if msg == "" {
-			if ignoredFiles[fh.URI()] {
+			if ignoredFiles.Contains(fh.URI()) {
 				// TODO(rfindley): use the constraint package to check if the file
 				// _actually_ satisfies the current build context.
 				hasConstraint := !moreiters.Empty(buildConstraints(pgf.File))
@@ -1530,13 +1811,15 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		factyAnalysisKeys: s.factyAnalysisKeys.Clone(),
 		files:             s.files.clone(changedFiles),
 		workspacePackages: s.workspacePackages,
-		shouldLoad:        s.shouldLoad.Clone(),      // not cloneWithout: shouldLoad is cleared on loads
-		unloadableFiles:   s.unloadableFiles.Clone(), // not cloneWithout: typing in a file doesn't necessarily make it loadable
-		parseModHandles:   cloneWithout(s.parseModHandles, changedFiles, &needsDiagnosis),
-		parseWorkHandles:  cloneWithout(s.parseWorkHandles, changedFiles, &needsDiagnosis),
-		modTidyHandles:    cloneWithout(s.modTidyHandles, changedFiles, &needsDiagnosis),
-		modWhyHandles:     cloneWithout(s.modWhyHandles, changedFiles, &needsDiagnosis),
-		modVulnHandles:    cloneWithout(s.modVulnHandles, changedFiles, &needsDiagnosis),
+		shouldLoad:        s.shouldLoad.Clone(),       // not cloneWithout: shouldLoad is cleared on loads
+		unloadableFiles:   s.unloadableFiles.Clone(),  // not cloneWithout: typing in a file doesn't necessarily make it loadable
+		nonloadablePaths:  s.nonloadablePaths.Clone(), // cleared on reinit or metadata-affecting edits
+		parseModPromises:  cloneWithout(s.parseModPromises, changedFiles, &needsDiagnosis),
+		parseWorkPromises: cloneWithout(s.parseWorkPromises, changedFiles, &needsDiagnosis),
+		parseVetPromises:  cloneWithout(s.parseVetPromises, changedFiles, &needsDiagnosis),
+		modTidyPromises:   cloneWithout(s.modTidyPromises, changedFiles, &needsDiagnosis),
+		modWhyPromises:    cloneWithout(s.modWhyPromises, changedFiles, &needsDiagnosis),
+		modVulnPromises:   cloneWithout(s.modVulnPromises, changedFiles, &needsDiagnosis),
 		moduleUpgrades:    cloneWith(s.moduleUpgrades, changed.ModuleUpgrades),
 		vulns:             cloneWith(s.vulns, changed.Vulns),
 	}
@@ -1544,15 +1827,15 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 	// Compute the new set of packages for which we want compiler
 	// optimization details, after applying changed.CompilerOptDetails.
 	if len(s.compilerOptDetails) > 0 || len(changed.CompilerOptDetails) > 0 {
-		newCompilerOptDetails := make(map[protocol.DocumentURI]unit)
+		newCompilerOptDetails := make(set.Set[protocol.DocumentURI])
 		for dir := range s.compilerOptDetails {
 			if _, ok := changed.CompilerOptDetails[dir]; !ok {
-				newCompilerOptDetails[dir] = unit{} // no change
+				newCompilerOptDetails.Insert(dir) // no change
 			}
 		}
 		for dir, want := range changed.CompilerOptDetails {
 			if want {
-				newCompilerOptDetails[dir] = unit{}
+				newCompilerOptDetails.Insert(dir)
 			}
 		}
 		if len(newCompilerOptDetails) > 0 {
@@ -1620,7 +1903,7 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 
 	// Reinitialize if any workspace mod file has changed on disk.
 	for uri, newFH := range changedFiles {
-		if _, ok := result.view.workspaceModFiles[uri]; ok && changedOnDisk(oldFiles[uri], newFH) {
+		if result.view.workspaceModFiles.Contains(uri) && changedOnDisk(oldFiles[uri], newFH) {
 			reinit = true
 		}
 	}
@@ -1636,7 +1919,7 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		}
 		if base == "go.sum" {
 			modURI := protocol.URIFromPath(filepath.Join(dir, "go.mod"))
-			if _, active := result.view.workspaceModFiles[modURI]; active {
+			if result.view.workspaceModFiles.Contains(modURI) {
 				reinit = true
 			}
 		}
@@ -1653,6 +1936,7 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		// that follows this change completes. Files that are still unloadable
 		// are marked again by the next load that includes them.
 		result.unloadableFiles.Clear()
+		result.nonloadablePaths.Clear()
 	}
 
 	// directIDs keeps track of package IDs that have directly changed.
@@ -1678,10 +1962,13 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		_, oldOpen := oldFH.(*overlay)
 		_, newOpen := newFH.(*overlay)
 
+		oldExists := oldFH != nil && fileExists(oldFH)
+		newExists := fileExists(newFH)
+
 		// TODO(rfindley): consolidate with 'metadataChanges' logic below, which
 		// also considers existential changes.
-		anyFileOpenedOrClosed = anyFileOpenedOrClosed || (oldOpen != newOpen)
-		anyPkgFileChanged = anyPkgFileChanged || (oldFH == nil || !fileExists(oldFH)) && fileExists(newFH)
+		anyFileOpenedOrClosed = anyFileOpenedOrClosed || oldOpen != newOpen
+		anyPkgFileChanged = anyPkgFileChanged || !oldExists && newExists
 
 		// If uri is a Go file, check if it has changed in a way that would
 		// invalidate metadata. Note that we can't use s.view.FileKind here,
@@ -1694,6 +1981,7 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		if invalidateMetadata {
 			// If this is a metadata-affecting change, perhaps a reload will succeed.
 			result.unloadableFiles.Remove(uri)
+			result.nonloadablePaths.Clear()
 			needsDiagnosis = true
 		}
 
@@ -1707,14 +1995,29 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 			directIDs[id] = directIDs[id] || invalidateMetadata // may insert 'false'
 		}
 
-		// Invalidate the previous modTidyHandle if any of the files have been
-		// saved or if any of the metadata has been invalidated.
+		// contentChanged reports whether the content of
+		// the file changed, including by creation or deletion.
+		contentChanged := func() bool {
+			return oldExists != newExists || oldExists && oldFH.Identity() != newFH.Identity()
+		}
+
+		// A go.vet file may be newly created on disk (not yet in
+		// parseVetPromises), so trigger re-diagnosis whenever one changes.
+		if fileKind(newFH) == file.Vet && contentChanged() {
+			needsDiagnosis = true
+		}
+
+		// Invalidate the previous modTidyPromise if any of the metadata has
+		// been invalidated, or if the content of a go.mod or go.sum file
+		// (such as that of a replaced module, or a new nested module) has
+		// changed. Other non-Go files (such as .s files) cannot affect
+		// the results.
 		//
-		// TODO(rfindley): this seems like too-aggressive invalidation of mod
-		// results. We should instead thread through overlays to the Go command
-		// invocation and only run this if invalidateMetadata (and perhaps then
-		// still do it less frequently).
-		if invalidateMetadata || fileWasSaved(oldFH, newFH) {
+		// The go mod tidy and go mod why commands are passed the snapshot's
+		// unsaved buffers using -overlay (see GoCommandInvocation), so their
+		// results depend only on the snapshot's file contents, not on
+		// whether those contents have been saved.
+		if invalidateMetadata || (isGoMod(uri) || uri.Base() == "go.sum") && contentChanged() {
 			// Only invalidate mod tidy results for the most relevant modfile in the
 			// workspace. This is a potentially lossy optimization for workspaces
 			// with many modules (such as google-cloud-go, which has 145 modules as
@@ -1727,26 +2030,37 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 			// ignores GOWORK, so the two modules would have to be related by a chain
 			// of replace directives.
 			//
-			// We could improve accuracy by inspecting replace directives, using
-			// overlays in go mod tidy, and/or checking for metadata changes from the
-			// on-disk content.
+			// We could improve accuracy by inspecting replace directives.
 			//
-			// Note that we iterate the modTidyHandles map here, rather than e.g.
+			// Note that we iterate the modTidyPromises map here, rather than e.g.
 			// using nearestModFile, because we don't have access to an accurate
 			// FileSource at this point in the snapshot clone.
+			//
+			// Invalidating a mod tidy result requires that the view be
+			// re-diagnosed, even if no package was invalidated: for example,
+			// a change to the go.mod file of a replaced module whose
+			// directory contains no Go files (go.dev/cl/847425).
+			//
+			// TODO(adonovan): this heuristic is incomplete and won't catch
+			// a change to a module replaced from outside the main module.
+			// A content-addressed cache of go.{mod,sum} files and the
+			// workspace import graph would make invalidation precise.
 			const onlyInvalidateMostRelevant = true
 			if onlyInvalidateMostRelevant {
-				deleteMostRelevantModFile(result.modTidyHandles, uri)
+				if deleteMostRelevantModFile(result.modTidyPromises, uri) {
+					needsDiagnosis = true
+				}
 			} else {
-				result.modTidyHandles.Clear()
+				result.modTidyPromises.Clear()
+				needsDiagnosis = true
 			}
 
 			// TODO(rfindley): should we apply the above heuristic to mod vuln or mod
-			// why handles as well?
+			// why promises as well?
 			//
 			// TODO(rfindley): no tests fail if I delete the line below.
-			result.modWhyHandles.Clear()
-			result.modVulnHandles.Clear()
+			result.modWhyPromises.Clear()
+			result.modVulnPromises.Clear()
 		}
 	}
 
@@ -1850,9 +2164,11 @@ func (s *Snapshot) clone(ctx, bgCtx context.Context, changed StateChange, done f
 		// requiring reloading in the shouldLoad map.
 		if invalidateMetadata && !metadata.IsCommandLineArguments(mp.ID) {
 			needsReload := []PackagePath{mp.PkgPath}
-			if mp.ForTest != "" && mp.ForTest != mp.PkgPath {
+			if mp.ForTest != "" && !metadata.IsCommandLineArguments(PackageID(mp.ForTest)) {
 				// When reloading test variants, always reload their ForTest package as
 				// well. Otherwise, we may miss test variants in the resulting load.
+				// (For an in-package test variant, ForTest is its own PkgPath, which
+				// tells its mark apart from that of the ordinary package.)
 				//
 				// TODO(rfindley): is this actually sufficient? Is it possible that
 				// other test variants may be invalidated? Either way, we should
@@ -1914,7 +2230,9 @@ func cloneWith[K constraints.Ordered, V any](m *persistent.Map[K, V], changes ma
 // changed that happens not to be present in the map, but that's OK: the goal
 // of this function is to guarantee that IF the nearest mod file is present in
 // the map, it is invalidated.
-func deleteMostRelevantModFile(m *persistent.Map[protocol.DocumentURI, *memoize.Promise], changed protocol.DocumentURI) {
+//
+// It reports whether an entry was deleted.
+func deleteMostRelevantModFile(m *persistent.Map[protocol.DocumentURI, *memoize.Promise], changed protocol.DocumentURI) bool {
 	var mostRelevant protocol.DocumentURI
 	changedFile := changed.Path()
 
@@ -1925,9 +2243,7 @@ func deleteMostRelevantModFile(m *persistent.Map[protocol.DocumentURI, *memoize.
 			}
 		}
 	}
-	if mostRelevant != "" {
-		m.Delete(mostRelevant)
-	}
+	return mostRelevant != "" && m.Delete(mostRelevant)
 }
 
 // invalidatedPackageIDs returns all packages invalidated by a change to uri.
@@ -1938,12 +2254,12 @@ func deleteMostRelevantModFile(m *persistent.Map[protocol.DocumentURI, *memoize.
 // If packageFileChanged is set, the file is either a new file, or has a new
 // package name. In this case, all known packages in the directory will be
 // invalidated.
-func invalidatedPackageIDs(uri protocol.DocumentURI, known map[protocol.DocumentURI][]*metadata.Package, packageFileChanged bool) map[PackageID]struct{} {
-	invalidated := make(map[PackageID]struct{})
+func invalidatedPackageIDs(uri protocol.DocumentURI, known map[protocol.DocumentURI][]*metadata.Package, packageFileChanged bool) set.Set[PackageID] {
+	invalidated := make(set.Set[PackageID])
 
 	// At a minimum, we invalidate packages known to contain uri.
 	for _, pkg := range known[uri] {
-		invalidated[pkg.ID] = struct{}{}
+		invalidated.Insert(pkg.ID)
 	}
 
 	// If the file didn't move to a new package, we should only invalidate the
@@ -1984,38 +2300,12 @@ func invalidatedPackageIDs(uri protocol.DocumentURI, known map[protocol.Document
 			}
 			if os.SameFile(fi, knownFI) {
 				for _, pkg := range pkgs {
-					invalidated[pkg.ID] = struct{}{}
+					invalidated.Insert(pkg.ID)
 				}
 			}
 		}
 	}
 	return invalidated
-}
-
-// fileWasSaved reports whether the FileHandle passed in has been saved. It
-// accomplishes this by checking to see if the original and current FileHandles
-// are both overlays, and if the current FileHandle is saved while the original
-// FileHandle was not saved.
-func fileWasSaved(originalFH, currentFH file.Handle) bool {
-	if originalFH == nil || currentFH == nil {
-		return true // should not happen for valid file handles
-	}
-
-	// If the file identity has not changed, the content has not changed.
-	// Therefore, the "saved" state (from the perspective of go mod tidy)
-	// has not changed.
-	if originalFH.Identity() == currentFH.Identity() {
-		return false
-	}
-	c, ok := currentFH.(*overlay)
-	if !ok || c == nil {
-		return true
-	}
-	o, ok := originalFH.(*overlay)
-	if !ok || o == nil {
-		return c.saved
-	}
-	return !o.saved && c.saved
 }
 
 // metadataChanges detects features of the change from oldFH->newFH that may
@@ -2074,9 +2364,7 @@ func metadataChanges(ctx context.Context, lockedSnapshot *Snapshot, oldFH, newFH
 	newImports := validImportPaths(newHead.File.Imports)
 
 	for path := range newImports {
-		if _, ok := oldImports[path]; ok {
-			delete(oldImports, path)
-		} else {
+		if !oldImports.Delete(path) {
 			invalidate = true // a new, potentially valid import was added
 		}
 	}
@@ -2121,11 +2409,11 @@ func magicCommentsChanged(original *ast.File, current *ast.File) bool {
 }
 
 // validImportPaths extracts the set of valid import paths from imports.
-func validImportPaths(imports []*ast.ImportSpec) map[string]struct{} {
-	m := make(map[string]struct{})
+func validImportPaths(imports []*ast.ImportSpec) set.Set[string] {
+	m := make(set.Set[string])
 	for _, spec := range imports {
 		if path := spec.Path.Value; validImportPath(path) {
-			m[path] = struct{}{}
+			m.Insert(path)
 		}
 	}
 	return m
@@ -2206,8 +2494,7 @@ func (s *Snapshot) setBuiltin(path string) {
 // WantCompilerOptDetails reports whether to compute compiler
 // optimization details for packages and tests in the given directory.
 func (s *Snapshot) WantCompilerOptDetails(dir protocol.DocumentURI) bool {
-	_, ok := s.compilerOptDetails[dir]
-	return ok
+	return s.compilerOptDetails.Contains(dir)
 }
 
 // A CodeLensSourceFunc is a function that reports CodeLenses (range-associated

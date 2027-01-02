@@ -1,10 +1,36 @@
 display selected identifier's implementation
 
 Usage:
-  gopls [flags] implementation <position>
+  gopls [flags] implementation [implementation-flags] [<target>]
 
-Example:
+Lists the implementations of an interface type or method, or the
+interfaces implemented by a concrete type or method.
 
-	$ # 1-indexed location (:line:column or :#offset) of the target identifier
-	$ gopls implementation helper/helper.go:8:6
-	$ gopls implementation helper/helper.go:#53
+Each result is printed as its location. If there are no results,
+"no implementations found" is printed instead (with -json, the list of
+implementations is empty). If -limit truncates the results, a final line
+reports how many were shown out of the total (with -json, see the "total"
+field).
+
+The target may be specified by symbol name (resolved via -pkg / -pos) or
+by a file position with -pos (omitting <target>).
+
+Examples:
+	$ gopls implementation io.Writer
+	$ gopls implementation example.com/a.T.String
+	$ gopls implementation -pkg example.com/a T.String
+	$ gopls implementation -pos helper/helper.go:8:6
+	$ gopls implementation -pos helper/helper.go:#53
+	$ gopls implementation -context=1 io.Writer
+
+implementation-flags:
+  -context=int
+    	number of lines of surrounding code context to print around each result (inclusive of the result's line, so 1 prints just the matching line)
+  -json
+    	emit output in JSON format
+  -limit=int
+    	maximum number of results to return (0 means no limit)
+  -pkg=string
+    	scopes the query to a specific package, resolving ambiguities in versioned package paths (for example, gopkg.in/yaml.v3) or vanity domains.
+  -pos=location
+    	targets a file span; if no target query is provided, this must be a single position. Run 'gopls help location' for accepted location syntax.

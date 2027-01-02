@@ -45,8 +45,8 @@ func (t *refreshTimer) stop() {
 	if t.timer != nil {
 		t.timer.Stop()
 		t.timer = nil
-		t.refreshFn = nil // release resources
 	}
+	t.refreshFn = nil // release resources
 }
 
 // schedule schedules the refresh function to run at some point in the future,
@@ -106,17 +106,23 @@ func (c *sharedModCache) dirCache(dir string) *imports.DirInfoCache {
 // module cache.
 func (c *sharedModCache) refreshDir(ctx context.Context, dir string, logf func(string, ...any)) {
 	cache := c.dirCache(dir)
+	ctx = context.WithoutCancel(ctx)
+	refresh := func() {
+		_, done := event.Start(ctx, "cache.sharedModCache.refreshDir", label.Directory.Of(dir))
+		defer done()
+		imports.ScanModuleCache(dir, cache, logf)
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	timer, ok := c.timers[dir]
 	if !ok {
-		timer = newRefreshTimer(func() {
-			_, done := event.Start(ctx, "cache.sharedModCache.refreshDir", label.Directory.Of(dir))
-			defer done()
-			imports.ScanModuleCache(dir, cache, logf)
-		})
+		timer = newRefreshTimer(refresh)
 		c.timers[dir] = timer
+	} else {
+		timer.mu.Lock()
+		timer.refreshFn = refresh
+		timer.mu.Unlock()
 	}
 
 	timer.schedule()
@@ -148,10 +154,9 @@ func newImportsState(backgroundCtx context.Context, modCache *sharedModCache, en
 	return s
 }
 
-// modcacheState holds a modindex.Index and controls its updates
+// modcacheState holds a modindex.Index and controls its updates.
 type modcacheState struct {
-	gomodcache   string
-	refreshTimer *refreshTimer
+	gomodcache string
 
 	// (index, indexErr) is zero in the initial state.
 	// Thereafter they hold the memoized result pair for getIndex.
@@ -160,13 +165,15 @@ type modcacheState struct {
 	indexErr error
 }
 
-// newModcacheState constructs a new modcacheState for goimports.
-// The returned state is automatically updated until [modcacheState.stopTimer] is called.
+// newModcacheState constructs a new modcacheState for goimports
+// and starts a background update of the module cache index.
 func newModcacheState(gomodcache string) *modcacheState {
 	s := &modcacheState{
 		gomodcache: gomodcache,
 	}
-	s.refreshTimer = newRefreshTimer(s.refreshIndex)
+	// Do not wait for refreshIndex during View.shutdown (which holds
+	// Session.viewMu): modindex.Update is not cancellable and can take
+	// many seconds on a large or cold GOMODCACHE.
 	go s.refreshIndex()
 	return s
 }
@@ -199,10 +206,6 @@ func (s *modcacheState) refreshIndex() {
 		s.index, s.indexErr = index, nil // success
 	}
 	s.mu.Unlock()
-}
-
-func (s *modcacheState) stopTimer() {
-	s.refreshTimer.stop()
 }
 
 // stopTimer stops scheduled refreshes of this imports state.

@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
 //go:embed doc.go
@@ -32,16 +33,12 @@ var Analyzer = &analysis.Analyzer{
 func run(pass *analysis.Pass) (any, error) {
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.CallExpr)(nil),
-	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		call := n.(*ast.CallExpr)
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		b, ok := typeutil.Callee(pass.TypesInfo, call).(*types.Builtin)
 		if ok && b.Name() == "append" && len(call.Args) == 1 {
 			pass.ReportRangef(call, "append with no values")
 		}
-	})
+	}
 
 	return nil, nil
 }

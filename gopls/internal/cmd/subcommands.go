@@ -6,6 +6,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"text/tabwriter"
@@ -17,12 +18,17 @@ type subcommands []command
 
 func (s subcommands) DetailedHelp(f *flag.FlagSet) {
 	w := tabwriter.NewWriter(f.Output(), 0, 0, 2, ' ', 0)
-	defer w.Flush()
 	fmt.Fprint(w, "\nSubcommand:\n")
 	for _, c := range s {
 		fmt.Fprintf(w, "  %s\t%s\n", c.Name(), c.ShortHelp())
 	}
-	printFlagDefaults(f)
+	w.Flush()
+	var hasFlags bool
+	f.VisitAll(func(*flag.Flag) { hasFlags = true })
+	if hasFlags {
+		fmt.Fprintf(f.Output(), "\n%s-flags:\n", f.Name())
+		printFlagDefaults(f)
+	}
 }
 
 func (s subcommands) Usage() string { return "<subcommand> [arg]..." }
@@ -35,7 +41,14 @@ func (s subcommands) Run(ctx context.Context, args ...string) error {
 	for _, c := range s {
 		if c.Name() == command {
 			fs := parseFlags(c, args)
-			return c.Run(ctx, fs.Args()...)
+			countSubcommand(c)
+			err := c.Run(ctx, fs.Args()...)
+			if _, ok := errors.AsType[*subcommandLineError](err); !ok {
+				if _, ok := errors.AsType[commandLineError](err); ok {
+					return &subcommandLineError{cmd: c, err: err}
+				}
+			}
+			return err
 		}
 	}
 	return commandLineErrorf("unknown subcommand %v", command)

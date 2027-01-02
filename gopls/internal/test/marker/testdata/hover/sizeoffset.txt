@@ -52,6 +52,50 @@ type sizeclass struct { //@ hover("sizeclass", "sizeclass", sizeclass)
 	a [5]*int
 }
 
+type wasteful2 struct { //@ hover("wasteful2", "wasteful2", wasteful2)
+	a bool
+	b int64
+	c bool
+}
+
+type wastefulThreshold struct { //@ hover("wastefulThreshold", "wastefulThreshold", wastefulThreshold)
+	a bool
+	b [3]int64
+	c bool
+}
+
+type alignOrder struct { //@ hover("alignOrder", "alignOrder", alignOrder)
+	a [9]byte
+	b int64
+	c [7]byte
+}
+
+type trailingZero struct { //@ hover("trailingZero", "trailingZero", trailingZero)
+	a int64
+	b struct{}
+}
+
+type trailingAlignedZero struct { //@ hover("trailingAlignedZero", "trailingAlignedZero", trailingAlignedZero)
+	a int32
+	b [0]int64
+}
+
+type leadingZero struct { //@ hover("leadingZero", "leadingZero", leadingZero)
+	a struct{}
+	b int64
+}
+
+type allZero struct { //@ hover("allZero", "allZero", allZero)
+	a struct{}
+	b [0]int64
+}
+
+type trailingZeroPadded struct { //@ hover("trailingZeroPadded", "trailingZeroPadded", trailingZeroPadded)
+	a int64
+	b byte
+	c struct{}
+}
+
 -- @T --
 ```go
 type T struct { // size=48 (0x30)
@@ -64,9 +108,53 @@ type T struct { // size=48 (0x30)
 ---
 
 [`a.T` on pkg.go.dev](https://pkg.go.dev/example.com#T)
+-- @alignOrder --
+```go
+type alignOrder struct { // size=32 (0x20) (25% wasted)
+	a [9]byte
+	b int64
+	c [7]byte
+}
+```
+-- @allZero --
+```go
+type allZero struct { // size=0
+	a struct{}
+	b [0]int64
+}
+```
+-- @leadingZero --
+```go
+type leadingZero struct { // size=8
+	a struct{}
+	b int64
+}
+```
+-- @trailingAlignedZero --
+```go
+type trailingAlignedZero struct { // size=16 (0x10) (50% wasted)
+	a int32
+	b [0]int64
+}
+```
+-- @trailingZero --
+```go
+type trailingZero struct { // size=16 (0x10) (50% wasted)
+	a int64
+	b struct{}
+}
+```
+-- @trailingZeroPadded --
+```go
+type trailingZeroPadded struct { // size=16 (0x10)
+	a int64
+	b byte
+	c struct{}
+}
+```
 -- @wasteful --
 ```go
-type wasteful struct { // size=48 (0x30) (29% wasted)
+type wasteful struct { // size=48 (0x30)
 	a bool
 	b [2]string
 	c bool
@@ -99,6 +187,22 @@ field U U // size=24 (0x18), offset=8
 ---
 
 [`(a.T).U` on pkg.go.dev](https://pkg.go.dev/example.com#T.U)
+-- @wasteful2 --
+```go
+type wasteful2 struct { // size=24 (0x18) (33% wasted)
+	a bool
+	b int64
+	c bool
+}
+```
+-- @wastefulThreshold --
+```go
+type wastefulThreshold struct { // size=40 (0x28) (20% wasted), class=48 (0x30)
+	a bool
+	b [3]int64
+	c bool
+}
+```
 -- @y --
 ```go
 field y int // size=8, offset=32 (0x20)

@@ -119,4 +119,4 @@
 // of trying to determine corresponding elements across the four
 // domains of source locations, ast.Nodes, types.Objects,
 // ssa.Values/Instructions.
-package ssa // import "golang.org/x/tools/go/ssa"
+package ssa

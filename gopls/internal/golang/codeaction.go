@@ -28,9 +28,10 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/protocol/command"
 	"golang.org/x/tools/gopls/internal/settings"
-	"golang.org/x/tools/gopls/internal/util/cursorutil"
+	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/analysis/intconv"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/imports"
 	"golang.org/x/tools/internal/typesinternal"
@@ -55,11 +56,13 @@ func CodeActions(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, 
 		return nil, err
 	}
 
+	hasParseErr := hasParseError(pgf, start, end)
+
 	// Scan to see if any enabled producer needs type information.
 	var enabledMemo [len(codeActionProducers)]bool
 	needTypes := false
 	for i, p := range codeActionProducers {
-		if enabled(p.kind) {
+		if (!p.noParseError || !hasParseErr) && enabled(p.kind) {
 			enabledMemo[i] = true
 			if p.needPkg {
 				needTypes = true
@@ -120,6 +123,45 @@ func CodeActions(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, 
 
 	// Return code actions in the order their providers are listed.
 	return actions, nil
+}
+
+// hasParseError reports whether any top-level declaration overlapping
+// [start, end] (or [start, end] itself if outside any declaration) contains
+// a syntax error. Code-rewriting refactorings are suppressed in ranges that
+// failed to parse cleanly.
+func hasParseError(pgf *parsego.File, start, end token.Pos) bool {
+	if pgf.ParseErr == nil {
+		return false
+	}
+	if pgf.Fixed() {
+		// parsego modified the source or AST during recovery, so pgf.Src and
+		// pgf.Mapper may no longer correspond to the real buffer and
+		// pgf.ParseErr offsets may not align with pgf.Tok.
+		return true
+	}
+
+	// Expand [start, end] to cover any overlapping top-level declarations.
+	checkRange := astutil.RangeOf(start, end)
+	for _, decl := range pgf.File.Decls {
+		if !decl.Pos().IsValid() {
+			continue
+		}
+		overlaps := decl.Pos() < end && start < decl.End()
+		if start == end {
+			overlaps = decl.Pos() <= start && start <= decl.End()
+		}
+		if overlaps {
+			checkRange.Start = min(checkRange.Start, decl.Pos())
+			checkRange.EndPos = max(checkRange.EndPos, decl.End())
+		}
+	}
+
+	for _, err := range pgf.ParseErr {
+		if pos, pErr := safetoken.Pos(pgf.Tok, err.Pos.Offset); pErr == nil && checkRange.ContainsPos(pos) {
+			return true
+		}
+	}
+	return false
 }
 
 // A codeActionsRequest is passed to each function
@@ -229,9 +271,10 @@ func (req *codeActionsRequest) lazyInit[P interface {
 // of a particular kind.
 // The function is only called if that kind is enabled.
 type codeActionProducer struct {
-	kind    protocol.CodeActionKind
-	fn      func(ctx context.Context, req *codeActionsRequest) error
-	needPkg bool // fn needs type information (req.pkg)
+	kind         protocol.CodeActionKind
+	fn           func(ctx context.Context, req *codeActionsRequest) error
+	needPkg      bool // fn needs type information (req.pkg)
+	noParseError bool // skip if enclosing declaration has syntax errors
 }
 
 // Code Actions are returned in the order their producers are listed below.
@@ -246,30 +289,29 @@ var codeActionProducers = [...]codeActionProducer{
 	{kind: settings.GoSplitPackage, fn: goSplitPackage, needPkg: true},
 	{kind: settings.GoTest, fn: goTest, needPkg: true},
 	{kind: settings.GoToggleCompilerOptDetails, fn: toggleCompilerOptDetails},
-	{kind: settings.RefactorExtractFunction, fn: refactorExtractFunction},
-	{kind: settings.RefactorExtractMethod, fn: refactorExtractMethod},
+	{kind: settings.RefactorExtractFunction, fn: refactorExtractFunction, noParseError: true},
+	{kind: settings.RefactorExtractMethod, fn: refactorExtractMethod, noParseError: true},
 	{kind: settings.RefactorExtractToNewFile, fn: refactorExtractToNewFile},
-	{kind: settings.RefactorExtractConstant, fn: refactorExtractVariable, needPkg: true},
-	{kind: settings.RefactorExtractVariable, fn: refactorExtractVariable, needPkg: true},
-	{kind: settings.RefactorExtractConstantAll, fn: refactorExtractVariableAll, needPkg: true},
-	{kind: settings.RefactorExtractVariableAll, fn: refactorExtractVariableAll, needPkg: true},
-	{kind: settings.RefactorInlineCall, fn: refactorInlineCall, needPkg: true},
-	{kind: settings.RefactorInlineVariable, fn: refactorInlineVariable, needPkg: true},
-	{kind: settings.RefactorMoveType, fn: refactorMoveType, needPkg: true},
-	{kind: settings.RefactorMoveDeclaration, fn: refactorMoveDeclaration, needPkg: true},
-	{kind: settings.RefactorRewriteChangeQuote, fn: refactorRewriteChangeQuote},
-	{kind: settings.RefactorRewriteFillStruct, fn: refactorRewriteFillStruct, needPkg: true},
-	{kind: settings.RefactorRewriteFillSwitch, fn: refactorRewriteFillSwitch, needPkg: true},
-	{kind: settings.RefactorRewriteImplementInterface, fn: refactorRewriteImplementInterface, needPkg: true},
-	{kind: settings.RefactorRewriteInvertIf, fn: refactorRewriteInvertIf},
-	{kind: settings.RefactorRewriteJoinLines, fn: refactorRewriteJoinLines, needPkg: true},
-	{kind: settings.RefactorRewriteRemoveUnusedParam, fn: refactorRewriteRemoveUnusedParam, needPkg: true},
-	{kind: settings.RefactorRewriteMoveParamLeft, fn: refactorRewriteMoveParamLeft, needPkg: true},
-	{kind: settings.RefactorRewriteMoveParamRight, fn: refactorRewriteMoveParamRight, needPkg: true},
-	{kind: settings.RefactorRewriteSplitLines, fn: refactorRewriteSplitLines, needPkg: true},
-	{kind: settings.RefactorRewriteEliminateDotImport, fn: refactorRewriteEliminateDotImport, needPkg: true},
-	{kind: settings.RefactorRewriteAddTags, fn: refactorRewriteAddStructTags, needPkg: true},
-	{kind: settings.RefactorRewriteRemoveTags, fn: refactorRewriteRemoveStructTags, needPkg: true},
+	{kind: settings.RefactorExtractConstant, fn: refactorExtractVariable, needPkg: true, noParseError: true},
+	{kind: settings.RefactorExtractVariable, fn: refactorExtractVariable, needPkg: true, noParseError: true},
+	{kind: settings.RefactorExtractConstantAll, fn: refactorExtractVariableAll, needPkg: true, noParseError: true},
+	{kind: settings.RefactorExtractVariableAll, fn: refactorExtractVariableAll, needPkg: true, noParseError: true},
+	{kind: settings.RefactorInlineCall, fn: refactorInlineCall, needPkg: true, noParseError: true},
+	{kind: settings.RefactorInlineVariable, fn: refactorInlineVariable, needPkg: true, noParseError: true},
+	{kind: settings.RefactorMoveDeclaration, fn: refactorMoveDeclaration, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteChangeQuote, fn: refactorRewriteChangeQuote, noParseError: true},
+	{kind: settings.RefactorRewriteFillStruct, fn: refactorRewriteFillStruct, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteFillSwitch, fn: refactorRewriteFillSwitch, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteImplementInterface, fn: refactorRewriteImplementInterface, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteInvertIf, fn: refactorRewriteInvertIf, noParseError: true},
+	{kind: settings.RefactorRewriteJoinLines, fn: refactorRewriteJoinLines, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteRemoveUnusedParam, fn: refactorRewriteRemoveUnusedParam, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteMoveParamLeft, fn: refactorRewriteMoveParamLeft, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteMoveParamRight, fn: refactorRewriteMoveParamRight, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteSplitLines, fn: refactorRewriteSplitLines, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteEliminateDotImport, fn: refactorRewriteEliminateDotImport, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteAddTags, fn: refactorRewriteAddStructTags, needPkg: true, noParseError: true},
+	{kind: settings.RefactorRewriteRemoveTags, fn: refactorRewriteRemoveStructTags, needPkg: true, noParseError: true},
 	{kind: settings.GoplsDragonSlayer, fn: goplsDragonSlayer},
 	{kind: settings.GoplsDocFeatures, fn: goplsDocFeatures}, // offer this one last (#72742)
 
@@ -772,9 +814,7 @@ func refactorRewriteEliminateDotImport(ctx context.Context, req *codeActionsRequ
 
 	// Go through each use of the dot imported package, checking its scope for
 	// shadowing and calculating an edit to qualify the identifier.
-	for curId := range req.pgf.Cursor().Preorder((*ast.Ident)(nil)) {
-		ident := curId.Node().(*ast.Ident)
-
+	for ident, curId := range cursorutil.PreorderFor[*ast.Ident](req.pgf.Cursor()) {
 		// Only keep identifiers that use a symbol from the
 		// dot imported package.
 		use := req.pkg.TypesInfo().Uses[ident]
@@ -905,8 +945,7 @@ func selectionContainsStruct(cursor inspector.Cursor, start, end token.Pos, remo
 	}
 
 	// Handles case where selection contains struct but may contain other nodes, including other structs.
-	for c := range cur.Preorder((*ast.StructType)(nil)) {
-		node := c.Node().(*ast.StructType)
+	for node := range cursorutil.PreorderFor[*ast.StructType](cur) {
 		// Check that at least one field is located within the selection. If we are removing tags, that field
 		// must also have a struct tag, otherwise we do not provide the code action.
 		if selectionContainsStructField(node, start, end, removeTags) {
@@ -1221,29 +1260,20 @@ func toggleCompilerOptDetails(ctx context.Context, req *codeActionsRequest) erro
 	return nil
 }
 
-func refactorMoveType(_ context.Context, req *codeActionsRequest) error {
-	if !req.snapshot.Options().MoveType {
-		return nil
-	}
-	curSel, _ := req.pgf.Cursor().FindByPos(req.start, req.end)
-	if specCur, ok := selectionContainsTypeSpec(curSel); ok {
-		spec := specCur.Node().(*ast.TypeSpec)
-		cmd := command.NewMoveTypeCommand(fmt.Sprintf("Move type %s", spec.Name.Name), command.MoveTypeArgs{Location: req.loc})
-		req.addCommandAction(cmd, false)
-	}
-	return nil
-}
-
 func refactorMoveDeclaration(_ context.Context, req *codeActionsRequest) error {
-	if !req.snapshot.Options().MoveDeclaration {
-		return nil
-	}
 	if !supportsDialog(req.snapshot.Options().ClientOptions, moveDeclarationQuestions) {
 		return nil
 	}
-	curSel, _ := req.pgf.Cursor().FindByPos(req.start, req.end)
-	if cur, name, _ := moveDeclTarget(req.pkg.TypesInfo(), curSel); cur.Valid() {
-		cmd := command.NewMoveDeclarationCommand(fmt.Sprintf("Move declaration %s", name), command.MoveDeclarationArgs{Location: req.loc})
+	if names, _ := moveDeclTargets(req.pkg.TypesInfo(), req.pgf, req.start, req.end); len(names) > 0 {
+		title := fmt.Sprintf("Move declaration %s", names[0])
+		if len(names) > 1 {
+			const max = 3 // maximum number of names to show in the title
+			if more := len(names) - max; more > 0 {
+				names = append(names[:max], fmt.Sprintf("and %d more", more))
+			}
+			title = fmt.Sprintf("Move declarations %s", strings.Join(names, ", "))
+		}
+		cmd := command.NewMoveDeclarationCommand(title, command.MoveDeclarationArgs{Locations: []protocol.Location{req.loc}})
 		req.addCommandAction(cmd, false)
 	}
 	return nil

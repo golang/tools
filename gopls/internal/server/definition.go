@@ -11,6 +11,7 @@ import (
 	"golang.org/x/tools/gopls/internal/file"
 	"golang.org/x/tools/gopls/internal/goasm"
 	"golang.org/x/tools/gopls/internal/golang"
+	"golang.org/x/tools/gopls/internal/govet"
 	"golang.org/x/tools/gopls/internal/label"
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/telemetry"
@@ -40,6 +41,8 @@ func (s *server) Definition(ctx context.Context, params *protocol.DefinitionPara
 		return golang.Definition(ctx, snapshot, fh, params.Range)
 	case file.Asm:
 		return goasm.Definition(ctx, snapshot, fh, params.Range)
+	case file.Vet:
+		return govet.Definition(ctx, snapshot, fh, params.Range)
 	default:
 		return nil, fmt.Errorf("can't find definitions for file type %s", kind)
 	}

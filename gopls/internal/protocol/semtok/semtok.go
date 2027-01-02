@@ -88,7 +88,7 @@ const (
 	ModDefaultLibrary Modifier = "defaultLibrary" // for predeclared symbols
 	ModDefinition     Modifier = "definition"     // for the declaring identifier of a symbol
 	ModReadonly       Modifier = "readonly"       // for constants (TokVariable)
-	ModStatic         Modifier = "static"         // for package-level variables
+	ModStatic         Modifier = "static"         // for package-level variables and constants
 	// The section below defines the rest of the modifiers in standard modifiers
 	// that gopls does not use.
 	//
@@ -121,7 +121,8 @@ const (
 	ModSlice     Modifier = "slice"
 	ModString    Modifier = "string"
 	ModStruct    Modifier = "struct"
-	ModShadowing Modifier = "shadowing" // shadowing definition
+	ModShadowing Modifier = "shadowing" // for the declaration and each use of a shadowing symbol
+	ModReceiver  Modifier = "receiver"  // for method receivers (TokParameter)
 )
 
 // Modifiers is a slice of modifiers gopls will return as its server capabilities.
@@ -145,6 +146,7 @@ var Modifiers = []Modifier{
 	ModString,
 	ModStruct,
 	ModShadowing,
+	ModReceiver,
 }
 
 // Encode returns the LSP encoding of a sequence of tokens.

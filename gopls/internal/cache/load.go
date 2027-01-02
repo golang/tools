@@ -25,6 +25,7 @@ import (
 	"golang.org/x/tools/gopls/internal/util/bug"
 	"golang.org/x/tools/gopls/internal/util/immutable"
 	"golang.org/x/tools/gopls/internal/util/pathutil"
+	"golang.org/x/tools/internal/collection/set"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/packagesinternal"
 	"golang.org/x/tools/internal/typesinternal"
@@ -53,6 +54,7 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 
 	var query []string
 	var standalone bool // whether this is a load of a standalone Go file
+	var external bool   // whether this is an on-demand load of an external package (without tests)
 
 	// Keep track of module query -> module path so that we can later correlate query
 	// errors with errors.
@@ -64,6 +66,13 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 			// The only time we pass package paths is when we're doing a
 			// partial workspace load. In those cases, the paths came back from
 			// go list and should already be GOPATH-vendorized when appropriate.
+			query = append(query, string(scope))
+
+		case externalPackageLoadScope:
+			if len(scopes) > 1 {
+				panic(fmt.Sprintf("internal error: load called with multiple scopes when an external package scope is present (%s)", scope))
+			}
+			external = true
 			query = append(query, string(scope))
 
 		case fileLoadScope:
@@ -129,6 +138,12 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 	defer cancel()
 
 	cfg := s.config(ctx, allowNetwork)
+	if external {
+		// External packages (stdlib and module dependencies) should match how
+		// they are loaded when imported: without test variants, whose test-only
+		// dependencies may not be in the workspace's go.mod.
+		cfg.Tests = false
+	}
 	pkgs, err := packages.Load(cfg, query...)
 
 	// If the context was canceled, return early. Otherwise, we might be
@@ -195,6 +210,7 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 	moduleErrs := make(map[string][]packages.Error) // module path -> errors
 	filterFunc := s.view.filterFunc()
 	newMetadata := make(map[PackageID]*metadata.Package)
+	loadedRoots := make(set.Set[PackageID], len(pkgs))
 	for _, pkg := range pkgs {
 		if pkg.Module != nil && strings.Contains(pkg.Module.Path, "command-line-arguments") {
 			// golang/go#61543: modules containing "command-line-arguments" cause
@@ -249,16 +265,19 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 		if isTestMain(pkg) {
 			continue
 		}
-		// Skip filtered packages. They may be added anyway if they're
-		// dependencies of non-filtered packages.
+		// Skip filtered packages, except for explicit on-demand external loads
+		// (e.g. vendored deps or an in-workspace GOMODCACHE), which would
+		// likewise be added if imported by a workspace package.
 		//
 		// TODO(rfindley): why exclude metadata arbitrarily here? It should be safe
 		// to capture all metadata.
 		// TODO(rfindley): what about compiled go files?
-		if allFilesExcluded(pkg.GoFiles, filterFunc) {
+		if !external && allFilesExcluded(pkg.GoFiles, filterFunc) {
 			continue
 		}
-		buildMetadata(newMetadata, cfg.Dir, standalone, pkg)
+		if mp := buildMetadata(newMetadata, cfg.Dir, standalone, pkg); mp != nil {
+			loadedRoots.Insert(mp.ID)
+		}
 	}
 
 	s.mu.Lock()
@@ -273,19 +292,17 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 	// Compute the minimal metadata updates (for Clone)
 	// required to preserve the above invariant.
 	var files []protocol.DocumentURI // files to preload
-	seenFiles := make(map[protocol.DocumentURI]bool)
+	seenFiles := make(set.Set[protocol.DocumentURI])
 	updates := make(map[PackageID]*metadata.Package)
 	for _, mp := range newMetadata {
 		if existing := s.meta.Packages[mp.ID]; existing == nil {
 			// Record any new files we should pre-load.
 			for _, uri := range mp.CompiledGoFiles {
-				if !seenFiles[uri] {
-					seenFiles[uri] = true
+				if seenFiles.Insert(uri) {
 					files = append(files, uri)
 				}
 			}
 			updates[mp.ID] = mp
-			s.shouldLoad.Delete(mp.ID)
 		}
 	}
 
@@ -295,6 +312,15 @@ func (s *Snapshot) load(ctx context.Context, allowNetwork AllowNetwork, scopes .
 
 	meta := s.meta.Update(updates)
 	workspacePackages := computeWorkspacePackagesLocked(ctx, s, meta)
+	// Keep shouldLoad marks for workspace packages only pulled in transitively
+	// as dependencies (without tests), so a newly added first test file is not
+	// missed (golang/go#83939). Clear non-workspace dependencies as well so
+	// reinitialization does not leave them queued for reloadWorkspace.
+	for id := range newMetadata {
+		if _, isWorkspace := workspacePackages.Value(id); (!external && loadedRoots.Contains(id)) || !isWorkspace {
+			s.shouldLoad.Delete(id)
+		}
+	}
 	s.meta = meta
 	s.workspacePackages = workspacePackages
 
@@ -677,10 +703,10 @@ func isWorkspacePackageLocked(ctx context.Context, s *Snapshot, meta *metadata.G
 	//
 	// Workspace packages must contain at least one non-filtered file.
 	filterFunc := s.view.filterFunc()
-	uris := make(map[protocol.DocumentURI]unit) // filtered package URIs
+	uris := make(set.Set[protocol.DocumentURI]) // filtered package URIs
 	for _, uri := range slices.Concat(pkg.CompiledGoFiles, pkg.GoFiles) {
 		if !strings.Contains(string(uri), "/vendor/") && !filterFunc(uri) {
-			uris[uri] = struct{}{}
+			uris.Insert(uri)
 		}
 	}
 	if len(uris) == 0 {
@@ -728,8 +754,7 @@ func isWorkspacePackageLocked(ctx context.Context, s *Snapshot, meta *metadata.G
 				return false
 			}
 		}
-		_, ok := s.view.workspaceModFiles[modURI]
-		return ok
+		return s.view.workspaceModFiles.Contains(modURI)
 	}
 
 	return true // an ad-hoc package or GOPATH package
@@ -740,12 +765,12 @@ func isWorkspacePackageLocked(ctx context.Context, s *Snapshot, meta *metadata.G
 //
 // s.mu must be held while calling this function.
 func containsOpenFileLocked(s *Snapshot, mp *metadata.Package) bool {
-	uris := map[protocol.DocumentURI]struct{}{}
+	uris := make(set.Set[protocol.DocumentURI])
 	for _, uri := range mp.CompiledGoFiles {
-		uris[uri] = struct{}{}
+		uris.Insert(uri)
 	}
 	for _, uri := range mp.GoFiles {
-		uris[uri] = struct{}{}
+		uris.Insert(uri)
 	}
 
 	for uri := range uris {

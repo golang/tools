@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/typesinternal"
@@ -69,9 +70,7 @@ func stringscutprefix(pass *analysis.Pass) (any, error) {
 	}
 
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_20) {
-		for curIfStmt := range curFile.Preorder((*ast.IfStmt)(nil)) {
-			ifStmt := curIfStmt.Node().(*ast.IfStmt)
-
+		for ifStmt, curIfStmt := range cursorutil.PreorderFor[*ast.IfStmt](curFile) {
 			// pattern1
 			if call, ok := ifStmt.Cond.(*ast.CallExpr); ok && ifStmt.Init == nil && len(ifStmt.Body.List) > 0 {
 				if len(call.Args) != 2 {
@@ -89,8 +88,7 @@ func stringscutprefix(pass *analysis.Pass) (any, error) {
 				// Replace the first occurrence of strings.TrimPrefix(s, pre) in the first statement only,
 				// but not later statements in case s or pre are modified by intervening logic (ditto Suffix).
 				firstStmt := curIfStmt.Child(ifStmt.Body).Child(ifStmt.Body.List[0])
-				for curCall := range firstStmt.Preorder((*ast.CallExpr)(nil)) {
-					call1 := curCall.Node().(*ast.CallExpr)
+				for call1 := range cursorutil.PreorderFor[*ast.CallExpr](firstStmt) {
 					if len(call1.Args) != 2 {
 						continue
 					}

@@ -97,6 +97,8 @@ func (uri DocumentURI) Base() string {
 }
 
 // Dir returns the URI for the directory containing the receiver.
+//
+// DocumentURI("").Dir() returns "".
 func (uri DocumentURI) Dir() DocumentURI {
 	// This function could be more efficiently implemented by avoiding any call
 	// to Path(), but at least consolidates URI manipulation.
@@ -105,7 +107,12 @@ func (uri DocumentURI) Dir() DocumentURI {
 
 // DirPath returns the file path to the directory containing this URI, which
 // must be a file URI.
+//
+// DocumentURI("").DirPath() returns "".
 func (uri DocumentURI) DirPath() string {
+	if uri == "" {
+		return ""
+	}
 	return filepath.Dir(uri.Path())
 }
 

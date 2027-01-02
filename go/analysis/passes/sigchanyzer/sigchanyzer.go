@@ -20,6 +20,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -42,13 +43,9 @@ func run(pass *analysis.Pass) (any, error) {
 
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.CallExpr)(nil),
-	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		call := n.(*ast.CallExpr)
+	for call := range cursorutil.PreorderFor[*ast.CallExpr](inspect.Root()) {
 		if !isSignalNotify(pass.TypesInfo, call) {
-			return
+			continue
 		}
 		var chanDecl *ast.CallExpr
 		switch arg := call.Args[0].(type) {
@@ -60,12 +57,12 @@ func run(pass *analysis.Pass) (any, error) {
 			// Only signal.Notify(make(chan os.Signal), os.Interrupt) is safe,
 			// conservatively treat others as not safe, see golang/go#45043
 			if isBuiltinMake(pass.TypesInfo, arg) {
-				return
+				continue
 			}
 			chanDecl = arg
 		}
 		if chanDecl == nil || len(chanDecl.Args) != 1 {
-			return
+			continue
 		}
 
 		// Make a copy of the channel's declaration to avoid
@@ -80,7 +77,7 @@ func run(pass *analysis.Pass) (any, error) {
 
 		var buf bytes.Buffer
 		if err := format.Node(&buf, token.NewFileSet(), chanDeclCopy); err != nil {
-			return
+			continue
 		}
 		pass.Report(analysis.Diagnostic{
 			Pos:     call.Pos(),
@@ -95,7 +92,7 @@ func run(pass *analysis.Pass) (any, error) {
 				}},
 			}},
 		})
-	})
+	}
 	return nil, nil
 }
 

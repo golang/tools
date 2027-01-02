@@ -16,6 +16,8 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
 //go:embed doc.go
@@ -39,47 +41,43 @@ var Analyzer = &analysis.Analyzer{
 
 func run(pass *analysis.Pass) (any, error) {
 	// Gather information whether file is generated or not
-	generated := make(map[*token.File]bool)
+	generated := make(set.Set[*token.File])
 	for _, file := range pass.Files {
 		if ast.IsGenerated(file) {
-			generated[pass.Fset.File(file.FileStart)] = true
+			generated.Insert(pass.Fset.File(file.FileStart))
 		}
 	}
 
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
-	nodeFilter := []ast.Node{
-		(*ast.SliceExpr)(nil),
-	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		if _, ok := generated[pass.Fset.File(n.Pos())]; ok {
-			return // skip checking if it's generated code
+	for expr := range cursorutil.PreorderFor[*ast.SliceExpr](inspect.Root()) {
+		if generated.Contains(pass.Fset.File(expr.Pos())) {
+			continue // skip checking if it's generated code
 		}
 
-		expr := n.(*ast.SliceExpr)
 		// - 3-index slices always require the 2nd and 3rd index
 		if expr.Max != nil {
-			return
+			continue
 		}
 		s, ok := expr.X.(*ast.Ident)
 		// the array/slice object is a single, resolved identifier
 		if !ok || s.Obj == nil {
-			return
+			continue
 		}
 		call, ok := expr.High.(*ast.CallExpr)
 		// the high expression is a function call with a single argument
 		if !ok || len(call.Args) != 1 || call.Ellipsis.IsValid() {
-			return
+			continue
 		}
 		fun, ok := call.Fun.(*ast.Ident)
 		// the function called is "len" and it is not locally defined; and
 		// because we don't have dot imports, it must be the predefined len()
 		if !ok || fun.Name != "len" || fun.Obj != nil {
-			return
+			continue
 		}
 		arg, ok := call.Args[0].(*ast.Ident)
 		// the len argument is the array/slice object
 		if !ok || arg.Obj != s.Obj {
-			return
+			continue
 		}
 		var b bytes.Buffer
 		printer.Fprint(&b, pass.Fset, expr.High) // ignore error
@@ -96,6 +94,6 @@ func run(pass *analysis.Pass) (any, error) {
 				}},
 			}},
 		})
-	})
+	}
 	return nil, nil
 }

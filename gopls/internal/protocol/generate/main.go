@@ -122,6 +122,7 @@ func processinline() {
 	writeserver()
 	writeprotocol()
 	writejsons()
+	writemethods()
 
 	checkTables()
 }
@@ -277,6 +278,32 @@ func (e *UnmarshalError) Error() string {
 	formatTo("tsjson.go", out.Bytes())
 }
 
+func writemethods() {
+	out := new(bytes.Buffer)
+	fmt.Fprintln(out, fileHdr)
+	out.WriteString(`import "reflect"
+
+// MethodInfo describes an LSP method on [Server].
+type MethodInfo struct {
+	Method       string       // LSP method name, e.g. "textDocument/definition"
+	Name         string       // Go method name on Server, e.g. "Definition"
+	Params       reflect.Type // parameter struct type, or nil if none
+	Notification bool         // true for notifications, false for requests
+	Short        string       // one-line description
+	Doc          string       // LSP specification URL, if any
+}
+
+// ServerMethods returns metadata for every method on [Server], sorted by Method.
+func ServerMethods() []MethodInfo {
+	return []MethodInfo{
+`)
+	for _, k := range smethods.keys() {
+		out.WriteString(smethods[k])
+	}
+	out.WriteString("\t}\n}\n")
+	formatTo("tsmethods.go", out.Bytes())
+}
+
 // formatTo formats the Go source and writes it to *outputdir/basename.
 func formatTo(basename string, src []byte) {
 	formatted, err := format.Source(src)
@@ -294,25 +321,13 @@ func formatTo(basename string, src []byte) {
 
 // create the common file header for the output files
 func fileHeader(model *Model) string {
-	fname := filepath.Join(*repodir, ".git", "HEAD")
-	buf, err := os.ReadFile(fname)
+	// Ask git rather than reading .git/HEAD directly,
+	// as the latter fails for reftable repos, worktrees, etc.
+	out, err := exec.Command("git", "-C", *repodir, "rev-parse", "HEAD").Output()
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("git rev-parse HEAD: %v", err)
 	}
-	buf = bytes.TrimSpace(buf)
-	var githash string
-	if len(buf) == 40 {
-		githash = string(buf[:40])
-	} else if bytes.HasPrefix(buf, []byte("ref: ")) {
-		fname = filepath.Join(*repodir, ".git", string(buf[5:]))
-		buf, err = os.ReadFile(fname)
-		if err != nil {
-			log.Fatal(err)
-		}
-		githash = string(buf[:40])
-	} else {
-		log.Fatalf("githash cannot be recovered from %s", fname)
-	}
+	githash := strings.TrimSpace(string(out))
 
 	format := `// Copyright 2023 The Go Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -409,23 +424,28 @@ func (t *Type) UnmarshalJSON(data []byte) error {
 // which table entries were not used
 func checkTables() {
 	for k := range disambiguate {
-		if !usedDisambiguate[k] {
+		if !usedDisambiguate.Contains(k) {
 			log.Printf("disambiguate[%v] unused", k)
 		}
 	}
 	for k := range renameProp {
-		if !usedRenameProp[k] {
+		if !usedRenameProp.Contains(k) {
 			log.Printf("renameProp {%q, %q} unused", k[0], k[1])
 		}
 	}
 	for k := range goplsStar {
-		if !usedGoplsStar[k] {
+		if !usedGoplsStar.Contains(k) {
 			log.Printf("goplsStar {%q, %q} unused", k[0], k[1])
 		}
 	}
 	for k := range goplsType {
-		if !usedGoplsType[k] {
+		if !usedGoplsType.Contains(k) {
 			log.Printf("unused goplsType[%q]->%s", k, goplsType[k])
+		}
+	}
+	for k := range methodShortDocs {
+		if !usedMethodShortDocs.Contains(k) {
+			log.Printf("unused methodShortDocs[%q]", k)
 		}
 	}
 }

@@ -55,18 +55,18 @@ func _() {
 
 -- @diagnostics --
 File `$WORKDIR/b/b2.go` has the following diagnostics:
-1:0-1:0: [Error] expected 'package', found 'const'
+2:1-2:1: [Error] expected 'package', found 'const'
 
 File `$WORKDIR/main.go` has the following diagnostics:
-7:5-7:9: [Error] func main must have no arguments and no return values
-8:9-8:12: [Error] cannot use b.B (untyped int constant 1) as string value in argument to a.Print
+8:6-8:10: [Error] func main must have no arguments and no return values
+9:10-9:13: [Error] cannot use b.B (untyped int constant 1) as string value in argument to a.Print
 
 -- @diagnostics_c --
 File `$WORKDIR/b/b2.go` has the following diagnostics:
-1:0-1:0: [Error] expected 'package', found 'const'
+2:1-2:1: [Error] expected 'package', found 'const'
 
 File `$WORKDIR/c/c.go` has the following diagnostics:
-3:7-3:18: [Hint] interface{} can be replaced by any
+4:8-4:19: [Hint] interface{} can be replaced by any
 Fix:
 --- $WORKDIR/c/c.go
 +++ $WORKDIR/c/c.go
@@ -83,6 +83,6 @@ Fix:
 
 
 File `$WORKDIR/main.go` has the following diagnostics:
-7:5-7:9: [Error] func main must have no arguments and no return values
-8:9-8:12: [Error] cannot use b.B (untyped int constant 1) as string value in argument to a.Print
+8:6-8:10: [Error] func main must have no arguments and no return values
+9:10-9:13: [Error] cannot use b.B (untyped int constant 1) as string value in argument to a.Print
 

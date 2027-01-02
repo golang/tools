@@ -73,7 +73,8 @@ func ForPackage(inspect *inspector.Inspector, info *types.Info) Features {
 
 	var direct Features
 
-	inspect.Preorder(nodeFilter, func(node ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		node := cur.Node()
 		switch n := node.(type) {
 		case *ast.FuncType:
 			if tparams := n.TypeParams; tparams != nil {
@@ -89,7 +90,7 @@ func ForPackage(inspect *inspector.Inspector, info *types.Info) Features {
 				direct |= GenericTypeDecls
 			}
 		}
-	})
+	}
 
 	for _, inst := range info.Instances {
 		switch types.Unalias(inst.Type).(type) {

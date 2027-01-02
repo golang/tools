@@ -2,12 +2,11 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package copylock defines an Analyzer that checks for locks
-// erroneously passed by value.
 package copylock
 
 import (
 	"bytes"
+	_ "embed"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -16,21 +15,19 @@ import (
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
+	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/typeparams"
 	"golang.org/x/tools/internal/typesinternal"
 	"golang.org/x/tools/internal/versions"
 )
 
-const Doc = `check for locks erroneously passed by value
-
-Inadvertently copying a value containing a lock, such as sync.Mutex or
-sync.WaitGroup, may cause both copies to malfunction. Generally such
-values should be referred to through a pointer.`
+//go:embed doc.go
+var doc string
 
 var Analyzer = &analysis.Analyzer{
 	Name:             "copylocks",
-	Doc:              Doc,
+	Doc:              analyzerutil.MustExtractDoc(doc, "copylock"),
 	URL:              "https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/copylock",
 	Requires:         []*analysis.Analyzer{inspect.Analyzer},
 	RunDespiteErrors: true,
@@ -52,11 +49,8 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.RangeStmt)(nil),
 		(*ast.ReturnStmt)(nil),
 	}
-	inspect.WithStack(nodeFilter, func(node ast.Node, push bool, stack []ast.Node) bool {
-		if !push {
-			return false
-		}
-		switch node := node.(type) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		switch node := cur.Node().(type) {
 		case *ast.File:
 			goversion = versions.FileVersion(pass.TypesInfo, node)
 		case *ast.RangeStmt:
@@ -68,7 +62,7 @@ func run(pass *analysis.Pass) (any, error) {
 		case *ast.CallExpr:
 			checkCopyLocksCallExpr(pass, node)
 		case *ast.AssignStmt:
-			checkCopyLocksAssign(pass, node, goversion, parent(stack))
+			checkCopyLocksAssign(pass, node, goversion, cur.Parent().Node())
 		case *ast.GenDecl:
 			checkCopyLocksGenDecl(pass, node)
 		case *ast.CompositeLit:
@@ -76,8 +70,7 @@ func run(pass *analysis.Pass) (any, error) {
 		case *ast.ReturnStmt:
 			checkCopyLocksReturnStmt(pass, node)
 		}
-		return true
-	})
+	}
 	return nil, nil
 }
 
@@ -290,11 +283,7 @@ func lockPath(tpkg *types.Package, typ types.Type, seen map[types.Type]bool) typ
 	seen[typ] = true
 
 	if tpar, ok := types.Unalias(typ).(*types.TypeParam); ok {
-		terms, err := typeparams.StructuralTerms(tpar)
-		if err != nil {
-			return nil // invalid type
-		}
-		for _, term := range terms {
+		for term := range typeparams.TypeSetOf(tpar).Terms() {
 			subpath := lockPath(tpkg, term.Type(), seen)
 			if len(subpath) > 0 {
 				if term.Tilde() {
@@ -367,14 +356,6 @@ func lockPath(tpkg *types.Package, typ types.Type, seen map[types.Type]bool) typ
 		}
 	}
 
-	return nil
-}
-
-// parent returns the second from the last node on stack if it exists.
-func parent(stack []ast.Node) ast.Node {
-	if len(stack) >= 2 {
-		return stack[len(stack)-2]
-	}
 	return nil
 }
 

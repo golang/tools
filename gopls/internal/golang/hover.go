@@ -21,7 +21,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -40,10 +39,11 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/settings"
 	"golang.org/x/tools/gopls/internal/util/bug"
-	"golang.org/x/tools/gopls/internal/util/cursorutil"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/gopls/internal/util/tokeninternal"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/stdlib"
 	"golang.org/x/tools/internal/typeparams"
@@ -115,15 +115,19 @@ type hoverResult struct {
 	footer string
 }
 
+// PkgURLFunc forms URLs of package or symbol documentation,
+// matching [Web.PkgURL] bound to a specific view.
+type PkgURLFunc func(path PackagePath, fragment string) protocol.URI
+
 // Hover implements the "textDocument/hover" RPC for Go files.
 // It may return nil even on success.
 //
 // If pkgURL is non-nil, it should be used to generate doc links.
-func Hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng protocol.Range, pkgURL func(path PackagePath, fragment string) protocol.URI) (*protocol.Hover, error) {
+func Hover(ctx context.Context, snapshot *cache.Snapshot, pkgURL PkgURLFunc, fh file.Handle, rng protocol.Range) (*protocol.Hover, error) {
 	ctx, done := event.Start(ctx, "golang.Hover")
 	defer done()
 
-	rng, h, err := hover(ctx, snapshot, fh, rng)
+	rng, h, err := hover(ctx, snapshot, fh, rng, true)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +144,42 @@ func Hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng pr
 			Value: hover,
 		},
 		Range: rng,
+	}, nil
+}
+
+// HoverObject returns formatted hover content for obj, declared in pkg
+// (for example, when hovering a Go symbol referenced from a non-Go file
+// such as an assembly or go.vet file). It may return nil even on success.
+//
+// If pkgURL is non-nil, it should be used to generate doc links.
+func HoverObject(ctx context.Context, snapshot *cache.Snapshot, pkgURL PkgURLFunc, pkg *cache.Package, obj types.Object) (*protocol.MarkupContent, error) {
+	var h *hoverResult
+	if isBuiltin(obj) {
+		var err error
+		h, err = hoverBuiltin(ctx, snapshot, obj)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		pgf, err := pkg.FileEnclosing(obj.Pos())
+		if err != nil {
+			return nil, err
+		}
+		_, h, err = hoverAt(ctx, snapshot, pkg, pgf, astutil.RangeOf(obj.Pos(), obj.Pos()), nil, false)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if h == nil {
+		return nil, nil
+	}
+	hover, err := formatHover(h, snapshot.Options(), pkgURL)
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.MarkupContent{
+		Kind:  snapshot.Options().PreferredContentFormat,
+		Value: hover,
 	}, nil
 }
 
@@ -175,7 +215,7 @@ func findRhsTypeDecl(ctx context.Context, snapshot *cache.Snapshot, pkg *cache.P
 // hover information.
 //
 // TODO(adonovan): strength-reduce file.Handle to protocol.DocumentURI.
-func hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng protocol.Range) (protocol.Range, *hoverResult, error) {
+func hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng protocol.Range, sizeInfo bool) (protocol.Range, *hoverResult, error) {
 	// Check for hover inside the builtin file before attempting type checking
 	// below. NarrowestPackageForFile may or may not succeed, depending on
 	// whether this is a GOROOT view, but even if it does succeed the resulting
@@ -286,6 +326,10 @@ func hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng pr
 		posRange = astutil.RangeOf(pos, pos)
 	}
 
+	return hoverAt(ctx, snapshot, pkg, pgf, posRange, hoverRange, sizeInfo)
+}
+
+func hoverAt(ctx context.Context, snapshot *cache.Snapshot, pkg *cache.Package, pgf *parsego.File, posRange astutil.Range, hoverRange *protocol.Range, sizeInfo bool) (protocol.Range, *hoverResult, error) {
 	// Find cursor for selection.
 	cur, ok := pgf.Cursor().FindByPos(posRange.Pos(), posRange.End())
 	if !ok {
@@ -329,7 +373,7 @@ func hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng pr
 		// fall through to rest of function
 	case ast.Expr:
 		tv, ok := pkg.TypesInfo().Types[node]
-		if !ok {
+		if !ok || tv.Type == types.Typ[types.Invalid] {
 			return protocol.Range{}, nil, nil
 		}
 		if tv.Value != nil {
@@ -489,7 +533,7 @@ func hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng pr
 	//
 	var sizeOffset string
 
-	if ident.Pos() == obj.Pos() {
+	if sizeInfo && ident.Pos() == obj.Pos() {
 		// This is the declaring identifier.
 
 		// format returns the decimal and hex representation of x.
@@ -580,15 +624,15 @@ func hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng pr
 		// For an interface type, explicit methods will have
 		// already been displayed when the node was formatted
 		// above. Don't list these again.
-		var skip map[string]bool
+		var skip set.Set[string]
 		if iface, ok := spec1.Type.(*ast.InterfaceType); ok {
 			if iface.Methods.List != nil {
 				for _, m := range iface.Methods.List {
 					if len(m.Names) == 1 {
 						if skip == nil {
-							skip = make(map[string]bool)
+							skip = make(set.Set[string])
 						}
-						skip[m.Names[0].Name] = true
+						skip.Insert(m.Names[0].Name)
 					}
 				}
 			}
@@ -603,7 +647,7 @@ func hover(ctx context.Context, snapshot *cache.Snapshot, fh file.Handle, rng pr
 			if !accessibleTo(m.Obj(), pkg.Types()) {
 				continue // inaccessible
 			}
-			if skip[m.Obj().Name()] {
+			if skip.Contains(m.Obj().Name()) {
 				continue // redundant with format.Node above
 			}
 			if b.Len() > 0 {
@@ -1038,9 +1082,9 @@ func hoverPackageName(ctx context.Context, snapshot *cache.Snapshot, pkg *cache.
 // the value of the rune under the cursor.
 func hoverConstantExpr(pgf *parsego.File, expr ast.Expr, tv types.TypeAndValue, posRange astutil.Range) (protocol.Range, *hoverResult, error) {
 	var (
-		value      string    // if non-empty, a constant value to format in hover
-		r          rune      // if non-zero, format a description of this rune in hover
-		start, end token.Pos // hover span
+		value      string         // if non-empty, a constant value to format in hover
+		r          rune      = -1 // if >= 0, format a description of this rune in hover
+		start, end token.Pos      // hover span
 	)
 	if lit, ok := expr.(*ast.BasicLit); ok {
 		switch tv.Value.Kind() {
@@ -1056,16 +1100,14 @@ func hoverConstantExpr(pgf *parsego.File, expr ast.Expr, tv types.TypeAndValue, 
 		case constant.Int:
 			switch lit.Kind {
 			case token.CHAR:
-				s, err := strconv.Unquote(lit.Value)
-				if err != nil {
-					// If the conversion fails, it's because of an invalid syntax, therefore
-					// there is no rune to be found.
+				// Use strconv.UnquoteChar because strconv.Unquote does not decode
+				// non-ASCII byte escapes as UTF-8 (https://go.dev/issue/82205).
+				rr, _, tail, err := strconv.UnquoteChar(lit.Value[1:], '\'')
+				if err != nil || tail != "'" {
 					return protocol.Range{}, nil, nil
 				}
-				r, _ = utf8.DecodeRuneInString(s)
-				if r == utf8.RuneError {
-					return protocol.Range{}, nil, fmt.Errorf("rune error")
-				}
+
+				r = rr
 				start, end = lit.Pos(), lit.End()
 			case token.INT:
 				// Short literals (e.g. 99 decimal, 07 octal) are uninteresting.
@@ -1095,32 +1137,16 @@ func hoverConstantExpr(pgf *parsego.File, expr ast.Expr, tv types.TypeAndValue, 
 				}
 			}
 		case constant.String:
-			index, err := astutil.OffsetInStringLiteral(lit, posRange.Pos())
-			if err != nil {
-				return protocol.Range{}, nil, err
-			}
-			// pos is the point in the literal where the current rune starts.
-			pos, err := astutil.PosInStringLiteral(lit, index)
-			if err != nil {
-				return protocol.Range{}, nil, err
-			}
-
-			rest, err := pgf.PosText(pos, lit.End())
-			if err != nil {
-				return protocol.Range{}, nil, err
-			}
-
 			// Is the selected character denoted by an escape sequence?
-			if bytes.HasPrefix(rest, []byte(`\`)) {
-				rr, _, tail, err := strconv.UnquoteChar(string(rest), lit.Value[0])
-				if err != nil {
-					return protocol.Range{}, nil, err
+			if s, e, rr, multibyte, ok := escapeAt(lit, posRange.Pos()); ok {
+				start, end = s, e
+
+				if multibyte || rr < utf8.RuneSelf {
+					r = rr
+				} else {
+					// A hex or octal escape >= 0x80 denotes a single byte, not a rune.
+					value = fmt.Sprintf("byte 0x%02X (%d)", rr, rr)
 				}
-
-				rawSize := len(rest) - len(tail)
-
-				start, end = pos, pos+token.Pos(rawSize)
-				r = rr
 			}
 		default:
 			panic("unexpected constant.Kind")
@@ -1139,7 +1165,7 @@ func hoverConstantExpr(pgf *parsego.File, expr ast.Expr, tv types.TypeAndValue, 
 		start, end = expr.Pos(), expr.End()
 	}
 
-	if value == "" && r == 0 { // nothing to format
+	if value == "" && r < 0 { // nothing to format
 		return protocol.Range{}, nil, nil
 	}
 
@@ -1152,7 +1178,7 @@ func hoverConstantExpr(pgf *parsego.File, expr ast.Expr, tv types.TypeAndValue, 
 	if value != "" {
 		b.WriteString(value)
 	}
-	if r != 0 {
+	if r >= 0 {
 		runeName := runenames.Name(r)
 		if len(runeName) > 0 && runeName[0] == '<' {
 			// Check if the rune looks like an HTML tag. If so, trim the surrounding <>
@@ -1172,6 +1198,35 @@ func hoverConstantExpr(pgf *parsego.File, expr ast.Expr, tv types.TypeAndValue, 
 		Synopsis:          hover,
 		FullDocumentation: hover,
 	}, nil
+}
+
+// escapeAt returns the source extent and value of the escape sequence
+// containing pos in the string literal lit, if any.
+// A position on the opening quote is treated as the first character.
+// If multibyte is false, r is a single byte value (from a hex or
+// octal escape) rather than a Unicode code point; see [strconv.UnquoteChar].
+func escapeAt(lit *ast.BasicLit, pos token.Pos) (start, end token.Pos, r rune, multibyte, ok bool) {
+	if len(lit.Value) < 2 || lit.Value[0] != '"' {
+		return // raw string literals have no escape sequences
+	}
+	// The scanner strips carriage returns only from raw string
+	// literals, so lit.Value is exactly the source text.
+	s := lit.Value[1 : len(lit.Value)-1]
+	for i := lit.Pos() + 1; s != ""; {
+		rr, mb, rest, err := strconv.UnquoteChar(s, '"')
+		if err != nil {
+			break // malformed
+		}
+		j := i + token.Pos(len(s)-len(rest)) // i:j is Pos range of what UnquoteChar ate
+		if pos < j {
+			if s[0] != '\\' {
+				break // pos is not within an escape
+			}
+			return i, j, rr, mb, true
+		}
+		i, s = j, rest
+	}
+	return
 }
 
 func hoverReturnStatement(pgf *parsego.File, curReturn inspector.Cursor) (protocol.Range, *hoverResult, error) {
@@ -1201,10 +1256,12 @@ func hoverReturnStatement(pgf *parsego.File, curReturn inspector.Cursor) (protoc
 	var cfg printer.Config
 	fset := token.NewFileSet()
 	buf.WriteString("returns (")
-	for i, field := range funcType.Results.List {
-		if i > 0 {
+	first := true
+	for _, field := range astutil.Fields(funcType.Results) {
+		if !first {
 			buf.WriteString(", ")
 		}
+		first = false
 		cfg.Fprint(&buf, fset, field.Type) // ignore error
 	}
 	buf.WriteByte(')')
@@ -1506,7 +1563,7 @@ func objectString(obj types.Object, qual types.Qualifier, declPos token.Pos, fil
 		if recv := sig.Recv(); recv != nil {
 			buf.WriteByte('(')
 			if _, ok := recv.Type().(*types.Interface); ok {
-				// gcimporter creates abstract methods of
+				// exportdata.Decode creates abstract methods of
 				// named interfaces using the interface type
 				// (not the named type) as the receiver.
 				// Don't print it in full.
@@ -1704,7 +1761,7 @@ func parseFull(ctx context.Context, snapshot *cache.Snapshot, fset *token.FileSe
 }
 
 // If pkgURL is non-nil, it should be used to generate doc links.
-func formatHover(h *hoverResult, options *settings.Options, pkgURL func(path PackagePath, fragment string) protocol.URI) (string, error) {
+func formatHover(h *hoverResult, options *settings.Options, pkgURL PkgURLFunc) (string, error) {
 	markdown := options.PreferredContentFormat == protocol.Markdown
 	maybeFenced := func(s string) string {
 		if s != "" && markdown {
@@ -1871,7 +1928,7 @@ func StdSymbolOf(obj types.Object) *stdlib.Symbol {
 }
 
 // If pkgURL is non-nil, it should be used to generate doc links.
-func formatLink(h *hoverResult, options *settings.Options, pkgURL func(path PackagePath, fragment string) protocol.URI) string {
+func formatLink(h *hoverResult, options *settings.Options, pkgURL PkgURLFunc) string {
 	if options.LinksInHover == settings.LinksInHover_None || h.LinkPath == "" {
 		return ""
 	}
@@ -2091,15 +2148,26 @@ func computeSizeOffsetInfo(pkg *cache.Package, curIdent inspector.Cursor, obj ty
 		if tStruct, ok := obj.Type().Underlying().(*types.Struct); ok && is[*types.TypeName](obj) && size > 0 {
 			fields := slices.Collect(tStruct.Fields())
 			if len(fields) > 0 {
-				// Sort into descending (most compact) order
-				// and recompute size of entire struct.
-				sort.Slice(fields, func(i, j int) bool {
-					return sizes.Sizeof(fields[i].Type()) >
-						sizes.Sizeof(fields[j].Type())
+				// Sort fields into the most compact order (zero-sized first, then descending
+				// by alignment and size) and recompute the size of the entire struct.
+				slices.SortFunc(fields, func(a, b *types.Var) int {
+					sizeA := sizes.Sizeof(a.Type())
+					sizeB := sizes.Sizeof(b.Type())
+					if d := boolCompare(sizeA != 0, sizeB != 0); d != 0 {
+						return d // zero < nonzero
+					}
+
+					alignA := sizes.Alignof(a.Type())
+					alignB := sizes.Alignof(b.Type())
+					if alignA != alignB {
+						return cmp.Compare(alignB, alignA)
+					}
+					return cmp.Compare(sizeB, sizeA)
 				})
-				offsets := sizes.Offsetsof(fields)
-				compactSize := offsets[len(offsets)-1] + sizes.Sizeof(fields[len(fields)-1].Type())
-				wasted = 100 * (size - compactSize) / size
+				compactSize := sizes.Sizeof(types.NewStruct(fields, nil))
+				if compactSize < size {
+					wasted = 100 * (size - compactSize) / size
+				}
 			}
 		}
 	}

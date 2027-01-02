@@ -784,6 +784,170 @@ func main() {
 	})
 }
 
+// Test for go.dev/issue/82027: go mod tidy diagnostics reflect unsaved
+// edits, and are unaffected by saving.
+//
+// Previously, go mod tidy read Go files from disk, so its results
+// depended on whether (and when) buffers were saved.
+func TestModTidyUnsavedEdits_Issue82027(t *testing.T) {
+	t.Parallel()
+	const files = `
+-- go.mod --
+module mod.com
+
+go 1.14
+-- main.go --
+package main
+
+import "github.com/ardanlabs/conf"
+
+func main() {
+	_ = conf.ErrHelpWanted
+}
+`
+	WithOptions(
+		ProxyFiles(ardanLabsProxy),
+		CacheFiles(ardanLabsProxy),
+	).Run(t, files, func(t *testing.T, env *Env) {
+		// Add the requirement (and go.sum) using the "go get" quick fix.
+		env.OpenFile("go.mod")
+		env.OpenFile("main.go")
+		var d protocol.PublishDiagnosticsParams
+		env.AfterChange(
+			Diagnostics(
+				env.AtRegexp("main.go", `"github.com/ardanlabs/conf"`),
+				WithMessage("no required module provides package")),
+			ReadDiagnostics("main.go", &d),
+		)
+		env.ApplyQuickFixes("main.go", d.Diagnostics)
+		env.SaveBuffer("go.mod")
+		env.AfterChange(
+			NoDiagnostics(ForFile("main.go")),
+			NoDiagnostics(ForFile("go.mod")),
+		)
+
+		// Remove the import and its use in the buffer only.
+		// The requirement is reported as unused, even though
+		// the on-disk main.go still imports conf.
+		env.RegexpReplace("main.go", `import "github.com/ardanlabs/conf"`, "")
+		env.RegexpReplace("main.go", `_ = conf.ErrHelpWanted`, "")
+		unused := Diagnostics(
+			env.AtRegexp("go.mod", "require github.com/ardanlabs/conf"),
+			WithMessage("not used in this module"))
+		env.AfterChange(
+			NoDiagnostics(ForFile("main.go")),
+			unused,
+		)
+
+		// Saving the buffer doesn't change anything.
+		env.SaveBufferWithoutActions("main.go")
+		env.AfterChange(unused)
+
+		// Restore the import and its use in the buffer only.
+		// The requirement is no longer reported as unused, even
+		// though the on-disk main.go doesn't import conf.
+		env.RegexpReplace("main.go", `package main`, `package main; import "github.com/ardanlabs/conf"`)
+		env.RegexpReplace("main.go", `func main\(\) {`, "func main() { _ = conf.ErrHelpWanted")
+		env.AfterChange(
+			NoDiagnostics(ForFile("main.go")),
+			NoDiagnostics(ForFile("go.mod")),
+		)
+	})
+}
+
+// Test that go mod tidy diagnostics reflect unsaved edits to the go.mod
+// file of a replaced module (go.dev/issue/82027, go.dev/issue/53881).
+//
+// The replaced module's package is in subdirectory a/sub so that no Go
+// file shares a directory with a/go.mod. Otherwise the same-directory
+// heuristic of invalidatedPackageIDs would invalidate package example.com/a
+// and trigger re-diagnosis even if invalidating the tidy result did not.
+func TestModTidyUnsavedReplacedGoMod(t *testing.T) {
+	t.Parallel()
+	testModTidyUnsavedReplacedGoMod(t)
+}
+
+// TestModTidyUnsavedReplacedGoMod_StaleDiagnosis is a regression test
+// for golang/go#82162, in which the diagnosis of a view's stale snapshot
+// completed in the window between the session cloning the snapshot and
+// the server cancelling the diagnosis, causing the server to forget
+// that the view needed to be diagnosed again.
+//
+// The SlowDidModifyFilesEnvvar test knob widens that window, making the
+// race (formerly a rare flake of TestModTidyUnsavedReplacedGoMod)
+// reliably reproducible.
+func TestModTidyUnsavedReplacedGoMod_StaleDiagnosis(t *testing.T) {
+	t.Parallel()
+	testModTidyUnsavedReplacedGoMod(t, EnvVars{server.SlowDidModifyFilesEnvvar: "1"})
+}
+
+func testModTidyUnsavedReplacedGoMod(t *testing.T, opts ...RunOption) {
+	const files = `
+-- go.mod --
+module mod.com
+
+go 1.14
+
+require (
+	example.com/a v0.0.0
+	example.com/b v0.0.0
+)
+
+replace (
+	example.com/a => ./a
+	example.com/b => ./b
+)
+
+-- main.go --
+package main
+
+import _ "example.com/a/sub"
+
+func main() {}
+
+-- a/go.mod --
+module example.com/a
+
+go 1.14
+
+require example.com/b v0.0.0
+
+-- a/sub/a.go --
+package sub
+
+import _ "example.com/b"
+
+-- b/go.mod --
+module example.com/b
+
+go 1.14
+
+-- b/b.go --
+package b
+`
+	WithOptions(opts...).Run(t, files, func(t *testing.T, env *Env) {
+		// Module a requires b, so the main module's
+		// requirement on b is redundant.
+		env.OpenFile("go.mod")
+		unusedB := Diagnostics(
+			env.AtRegexp("go.mod", `example.com/b v0.0.0`),
+			WithMessage("not used in this module"))
+		env.AfterChange(unusedB)
+
+		// Remove a's requirement on b, in the buffer only.
+		// Now the main module must require b.
+		env.OpenFile("a/go.mod")
+		env.RegexpReplace("a/go.mod", `require example.com/b v0.0.0`, "")
+		env.AfterChange(
+			NoDiagnostics(ForFile("go.mod"), WithMessage("not used in this module")),
+		)
+
+		// Restore it, again in the buffer only.
+		env.RegexpReplace("a/go.mod", `go 1.14`, "go 1.14\n\nrequire example.com/b v0.0.0")
+		env.AfterChange(unusedB)
+	})
+}
+
 // Test for golang/go#38207.
 func TestNewModule_Issue38207(t *testing.T) {
 	t.Parallel()
@@ -1674,6 +1838,39 @@ func main() {
 	})
 }
 
+func TestNonExistingDir(t *testing.T) {
+	t.Parallel()
+	const mod = `
+-- go.work --
+go 1.24
+
+use (
+	.
+	./nonexistent
+)
+-- go.mod --
+module mod.com
+-- main.go --
+package main
+`
+	WithOptions(
+		Settings{
+			"subdirWatchPatterns": "on",
+		},
+	).Run(t, mod, func(t *testing.T, env *Env) {
+		env.OnceMet(
+			InitialWorkspaceLoad,
+			Diagnostics(ForFile("go.work"), WithMessage("directory ./nonexistent does not contain a module")),
+		)
+		// Gopls should read the non-existing file nonexistent/go.mod
+		// without registering a directory watch for it.
+		env.OpenFile("main.go")
+		env.AfterChange(
+			NoFileWatchMatching("/nonexistent$"),
+		)
+	})
+}
+
 // Confirms that circular imports are tested and reported.
 func TestCircularImports(t *testing.T) {
 	t.Parallel()
@@ -2335,5 +2532,69 @@ func _() {}
 			t.Fatal(err)
 		}
 		env.Await(NoErrorLogs())
+	})
+}
+
+func TestDiagnosticsDelayOnOpen(t *testing.T) {
+	const files = `
+-- go.mod --
+module mod.com
+
+go 1.21
+-- a.go --
+package a
+
+import "fmt"
+
+func f() {
+	fmt.Printf("%d", "wrong")
+}
+`
+	// Use a very large diagnosticsDelay to verify that opening a file caps the
+	// delay before running Phase 2 analysis diagnostics (such as printf).
+	WithOptions(
+		Settings{
+			"diagnosticsDelay": "1h",
+		},
+	).Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("a.go")
+		env.AfterChange(
+			Diagnostics(env.AtRegexp("a.go", "%d"), WithMessage("format %d")),
+		)
+	})
+}
+
+// Test for go.dev/issue/82961: "declared and not used" was reported twice
+// when the file is also compiled into the test variant of the package,
+// because the type-error analyzer's diagnostic was merged into only
+// one of the two (otherwise identical) type checker diagnostics.
+func TestIssue82961(t *testing.T) {
+	const files = `
+-- go.mod --
+module example.com/dup
+
+go 1.22
+-- a.go --
+package main
+
+func f1() (int, error) {
+	return 0, nil
+}
+func f() {
+	x, err := f1()
+}
+-- a_test.go --
+package main
+`
+	Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("a.go")
+		var d protocol.PublishDiagnosticsParams
+		env.AfterChange(ReadDiagnostics("a.go", &d))
+		if len(d.Diagnostics) != 2 {
+			for _, diag := range d.Diagnostics {
+				t.Logf("%v: %q tags=%v", diag.Range, diag.Message, diag.Tags)
+			}
+			t.Errorf("got %d diagnostics, want 2", len(d.Diagnostics))
+		}
 	})
 }

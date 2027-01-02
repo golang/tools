@@ -9,6 +9,8 @@ module example.com
 
 //@mcptool("go_rename_symbol", `{"file":"$WORKDIR/a/a.go","symbol":"Foo", "new_name": "Bar"}`, output=aFoo)
 //@mcptool("go_rename_symbol", `{"file":"$WORKDIR/a/a.go","symbol":"NonExistent", "new_name": "Bar"}`, output=aErr)
+//@mcptool("go_rename_symbol", `{"file":"$WORKDIR/b/b.go","symbol":"Baz", "new_name": "Qux"}`, output=bBaz)
+//@mcptool("go_rename_symbol", `{"file":"$WORKDIR/b/b.go","symbol":"c.Name", "new_name": "NewName"}`, output=bName)
 
 -- a/a.go --
 package a
@@ -18,6 +20,67 @@ func Foo() {}
 func callFoo() {
     Foo()
 }
+
+-- b/b.go --
+package b
+
+import "example.com/c"
+
+var _ = Baz + c.Name
+
+-- b/baz.go --
+package b
+
+const Baz = "baz"
+
+-- c/c.go --
+package c
+
+const Name = "name"
+
+-- @bBaz --
+The following changes are necessary to rename the symbol:
+--- $WORKDIR/b/b.go
++++ $WORKDIR/b/b.go
+@@ -2,5 +2,5 @@
+ 
+ import "example.com/c"
+ 
+-var _ = Baz + c.Name
++var _ = Qux + c.Name
+ 
+
+--- $WORKDIR/b/baz.go
++++ $WORKDIR/b/baz.go
+@@ -1,4 +1,4 @@
+ package b
+ 
+-const Baz = "baz"
++const Qux = "baz"
+ 
+
+
+-- @bName --
+The following changes are necessary to rename the symbol:
+--- $WORKDIR/b/b.go
++++ $WORKDIR/b/b.go
+@@ -2,5 +2,5 @@
+ 
+ import "example.com/c"
+ 
+-var _ = Baz + c.Name
++var _ = Baz + c.NewName
+ 
+
+--- $WORKDIR/c/c.go
++++ $WORKDIR/c/c.go
+@@ -1,4 +1,4 @@
+ package c
+ 
+-const Name = "name"
++const NewName = "name"
+ 
+
 
 -- @aFoo --
 The following changes are necessary to rename the symbol:

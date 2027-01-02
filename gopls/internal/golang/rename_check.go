@@ -97,10 +97,9 @@ func (r *renamer) errorf(pos token.Pos, format string, args ...any) {
 
 // check performs safety checks of the renaming of the 'from' object to r.to.
 func (r *renamer) check(from types.Object) {
-	if r.objsToUpdate[from] {
+	if !r.objsToUpdate.Insert(from) {
 		return
 	}
-	r.objsToUpdate[from] = true
 
 	// NB: order of conditions is important.
 	if from_, ok := from.(*types.PkgName); ok {
@@ -481,10 +480,12 @@ func (r *renamer) checkStructField(from *types.Var) {
 	// 	type T int       // this and
 	// 	var s struct {T} // this must change too.
 	if from.Anonymous() {
-		if named, ok := from.Type().(*types.Named); ok {
-			r.check(named.Obj())
-		} else if named, ok := types.Unalias(typesinternal.Unpointer(from.Type())).(*types.Named); ok {
-			r.check(named.Obj())
+		t := from.Type()
+		if ptr, ok := t.(*types.Pointer); ok {
+			t = ptr.Elem()
+		}
+		if t, ok := t.(typesinternal.NamedOrAlias); ok {
+			r.check(t.Obj())
 		}
 	}
 

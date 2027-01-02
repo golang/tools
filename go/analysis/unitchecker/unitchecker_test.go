@@ -119,6 +119,22 @@ package e
 func _() {
 	undefined()
 }
+
+-- f/f.go --
+//go:build tagtest
+
+package f
+
+func _() {
+	MyFunc123()
+}
+
+func MyFunc123() {}
+
+-- f/notf.go --
+//go:build !tagtest
+
+package f
 `
 	// Expand archive into tmp tree.
 	fs, err := txtar.FS(txtar.Parse([]byte(src)))
@@ -279,5 +295,18 @@ func _() {
 		// There should be no log.Prefix (e.g. "vet: " or "unitchecker.test:")
 		// after the newline; see go.dev/issue/34142.
 		substring(t, "stderr", stderr, "\ne/e.go:4:2: undefined: undefined")
+	})
+	t.Run("f-tags", func(t *testing.T) {
+		// Without the tag, package f is empty: no diagnostics.
+		code, _, stderr := vet(t, "golang.org/fake/f")
+		exitcode(t, code, 0)
+		if strings.Contains(stderr, "MyFunc123") {
+			t.Errorf("unexpected diagnostic without -tags: %s", stderr)
+		}
+
+		// With the tag, f/f.go is built, and its call is reported.
+		code, _, stderr = vet(t, "-tags=tagtest", "golang.org/fake/f")
+		exitcode(t, code, 1)
+		substring(t, "stderr", stderr, "f/f.go:6:11: call of MyFunc123")
 	})
 }

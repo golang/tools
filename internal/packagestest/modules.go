@@ -168,7 +168,9 @@ func (modules) Finalize(exported *Exported) error {
 	exported.Config.Env = append(exported.Config.Env,
 		"GO111MODULE=on",
 		"GOPATH="+filepath.Join(exported.temp, "modcache"),
-		"GOMODCACHE=",
+		// Set explicitly: an empty GOMODCACHE would make the go command use
+		// the one in the user's go env file ('go env -w GOMODCACHE=...').
+		"GOMODCACHE="+modCache(exported),
 		"GOPROXY="+proxydir.ToURL(modProxyDir),
 		"GOSUMDB=off",
 	)

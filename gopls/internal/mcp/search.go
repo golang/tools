@@ -35,7 +35,7 @@ func (h *handler) searchHandler(ctx context.Context, req *mcp.CallToolRequest, p
 	var b strings.Builder
 	fmt.Fprintf(&b, "Top symbol matches:\n")
 	for _, sym := range syms {
-		fmt.Fprintf(&b, "\t%s (%s in `%s`)\n", sym.Name, kindName(sym.Kind), sym.Location.URI.Path())
+		fmt.Fprintf(&b, "\t%s (%s in `%s:%d`)\n", sym.Name, kindName(sym.Kind), sym.Location.URI.Path(), sym.Location.Range.Start.Line+1)
 	}
 	return textResult(b.String()), nil, nil
 }

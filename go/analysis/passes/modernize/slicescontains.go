@@ -17,6 +17,7 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/typeparams"
 	"golang.org/x/tools/internal/typesinternal"
@@ -399,9 +400,7 @@ func slicescontains(pass *analysis.Pass) (any, error) {
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_21) {
 		file := curFile.Node().(*ast.File)
 
-		for curRange := range curFile.Preorder((*ast.RangeStmt)(nil)) {
-			rng := curRange.Node().(*ast.RangeStmt)
-
+		for rng, curRange := range cursorutil.PreorderFor[*ast.RangeStmt](curFile) {
 			if is[*ast.Ident](rng.Key) &&
 				rng.Tok == token.DEFINE &&
 				len(rng.Body.List) == 1 &&

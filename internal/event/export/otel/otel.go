@@ -175,10 +175,10 @@ func (e *Exporter) post(path string, payload any) error {
 func (e *Exporter) buildResource() otlpResource {
 	attrs := []otlpAttribute{
 		{Key: "service.name", Value: otlpAttributeValue{StringValue: &e.serviceName}},
-		{Key: "process.runtime.version", Value: otlpAttributeValue{StringValue: varOf(runtime.Version())}},
-		{Key: "process.pid", Value: otlpAttributeValue{StringValue: varOf(strconv.Itoa(os.Getpid()))}},
-		{Key: "host.arch", Value: otlpAttributeValue{StringValue: varOf(runtime.GOARCH)}},
-		{Key: "os.type", Value: otlpAttributeValue{StringValue: varOf(runtime.GOOS)}},
+		{Key: "process.runtime.version", Value: otlpAttributeValue{StringValue: new(runtime.Version())}},
+		{Key: "process.pid", Value: otlpAttributeValue{StringValue: new(strconv.Itoa(os.Getpid()))}},
+		{Key: "host.arch", Value: otlpAttributeValue{StringValue: new(runtime.GOARCH)}},
+		{Key: "os.type", Value: otlpAttributeValue{StringValue: new(runtime.GOOS)}},
 	}
 
 	if hostname, err := os.Hostname(); err == nil {

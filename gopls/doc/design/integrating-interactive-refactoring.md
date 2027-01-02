@@ -70,7 +70,7 @@ When a client receives a `CodeAction` containing a command that supports interac
 
 The server responds with `ExecuteCommandParams` that may include a `formFields` property. If `formFields` is present and non-empty, it indicates that the command requires user inputs. The client must not proceed with command execution, but must instead present the questions from `formFields` to the user to collect answers. The `formFields` array contains `FormField` objects, each describing a unique ID, prompt, expected type, whether it is required, and optional default value.
 
-Once the user provides answers, the client sends another `command/resolve` request to the server, populating the `formAnswers` property in the `ExecuteCommandParams` and omitting the `formFields` property. Answers are linked to their respective questions using the field's unique `id`. The list must not contain duplicate IDs, and each answer's ID must correspond to a field ID defined in `formFields`. The client must include answers for all required fields (where `required` is true). Answers for optional fields may be omitted or included as available.
+Once the user provides answers, the client sends another `command/resolve` request to the server, populating the `formAnswers` property in the `ExecuteCommandParams` and omitting the `formFields` property. Answers are linked to their respective questions using the field's unique `id`. The list must not contain duplicate IDs, and each answer's ID must correspond to a field ID defined in `formFields`. The client must include an answer for every field in `formFields`; if the user provides no answer for an optional field (where `required` is false), the client must include an answer whose value is `null`.
 
 Upon receiving `formAnswers`, the server validates the input. If the input is invalid, the server returns `ExecuteCommandParams` with `formFields` again, populating the `error` property on the fields that failed validation (identified by matching `id`). The client can then choose to re-render the UI to display these errors and allow the user to correct their input for a retry, or it may abort the operation entirely.
 
@@ -106,9 +106,12 @@ export interface InteractiveParams {
 	// `id` rather than their array index. The list must not contain duplicate IDs,
 	// and each answer's ID must correspond to a field ID defined in `formFields`.
 	//
-	// The client must include answers for all required fields (where `required`
-	// is true). Answers for optional fields (where `required` is false)
-	// may be omitted if no answer was provided, or included if an answer is available.
+	// The client must include an answer for every field in `formFields`. If the
+	// user provides no answer for an optional field (where `required` is false),
+	// the client must include an answer whose value is null. This allows the
+	// server to distinguish a question the user chose not to answer (answer
+	// present with a null value) from a question that has not been presented to
+	// the user (answer absent from `formAnswers`).
 	formAnswers?: FormAnswer[];
 }
 
@@ -125,10 +128,13 @@ export interface FormField {
 	type: FormFieldType;
 
 	// Required specifies whether an answer is required for this field.
+	// The user may leave an optional field (where `required` is false)
+	// unanswered, in which case the client must answer it with a null value.
+	// See `InteractiveParams.formAnswers`.
 	required: boolean;
 
 	// Default specifies an optional initial value for the answer.
-	// If Type is FormFieldTypeEnum, this value must be present in the enum's values array.
+	// If Type is FormFieldTypeEnum, this value must match one of the enum's entries.
 	default?: any;
 
 	// Error provides a validation message from the language server.
@@ -141,7 +147,8 @@ export interface FormAnswer {
 	// The ID of the FormField being answered.
 	id: string;
 
-	// The user's answer value.
+	// The user's answer value, or null if the user provided no answer for an
+	// optional field.
 	value: any;
 }
 
@@ -230,9 +237,6 @@ export interface FormEnumEntry {
 export interface FormFieldTypeEnum {
 	kind: 'enum';
 
-	// Name is an optional identifier for the enum type.
-	name?: string;
-
 	// Entries is the list of allowable options.
 	entries: FormEnumEntry[];
 }
@@ -251,6 +255,8 @@ export interface FormFieldTypeLazyEnum {
 	kind: 'lazyEnum';
 
 	// Source identifies the data source on the server.
+	// The client treats this as opaque data and echoes it back in the
+	// 'interactive/listEnum' request.
 	//
 	// Examples: "workspace/symbol", "database/schema", "git/tags".
 	source: string;
@@ -298,6 +304,7 @@ Request:
 ```typescript
 export interface InteractiveListEnumParams {
 	// Identifies the data source on the server (e.g., "workspace/symbol").
+	// The client treats this as opaque data and echoes it back from the form field.
 	source: string;
 
 	// Opaque configuration data provided by the server in the form field,
@@ -310,7 +317,7 @@ export interface InteractiveListEnumParams {
 ```
 
 Response:
-- Result: `FormFieldTypeEnum` containing the matching `entries` for the query.
+- Result: `FormEnumEntry[]` containing the matching entries for the query.
 - error: code and message set in case an exception happens during interactive enum fetching.
 
 ## Interaction Example
@@ -343,15 +350,15 @@ Here is a concrete example of the interaction flow for `gopls.modify_tags` (addi
      "arguments": [{ "Modification": "add" }],
      "formFields": [
        {
-         "id": "tags",
-         "description": "comma-separated list of tags to add",
+         "id": "addTags",
+         "description": "comma-separated list of tags to add; e.g.. \"json,xml\"",
          "type": { "kind": "string" },
          "required": true,
          "default": "json"
        },
        {
          "id": "transform",
-         "description": "transform rule for added tags",
+         "description": "transform rule for added tags, e.g., \"camelcase' or 'snakecase\"",
          "type": { "kind": "enum", "entries": [...] },
          "required": true,
          "default": "camelcase"
@@ -368,7 +375,7 @@ Here is a concrete example of the interaction flow for `gopls.modify_tags` (addi
      "command": "gopls.modify_tags",
      "arguments": [{ "Modification": "add" }],
      "formAnswers": [
-       { "id": "tags", "value": "json,foo" },
+       { "id": "addTags", "value": "json,foo" },
        { "id": "transform", "value": "camelcase" }
      ]
    }
@@ -384,23 +391,23 @@ Here is a concrete example of the interaction flow for `gopls.modify_tags` (addi
          "arguments": [{ "Modification": "add" }],
          "formFields": [
            {
-             "id": "tags",
-             "description": "comma-separated list of tags to add",
+             "id": "addTags",
+             "description": "comma-separated list of tags to add; e.g.. \"json,xml\"",
              "type": { "kind": "string" },
              "required": true,
              "default": "json",
-             "error": "cannot contain spaces, quotes, colons, or control characters"
+             "error": "illegal tag \"fo o\": cannot contain spaces, quotes, colons, or control characters"
            },
            {
              "id": "transform",
-             "description": "transform rule for added tags",
+             "description": "transform rule for added tags, e.g., \"camelcase' or 'snakecase\"",
              "type": { "kind": "enum", "entries": [...] },
              "required": true,
              "default": "camelcase"
            }
          ],
          "formAnswers": [
-           { "id": "tags", "value": "json,fo o" },
+           { "id": "addTags", "value": "json,fo o" },
            { "id": "transform", "value": "camelcase" }
          ]
        }
@@ -413,7 +420,7 @@ Here is a concrete example of the interaction flow for `gopls.modify_tags` (addi
          "command": "gopls.modify_tags",
          "arguments": [{ "Modification": "add" }],
          "formAnswers": [
-           { "id": "tags", "value": "json,foo" },
+           { "id": "addTags", "value": "json,foo" },
            { "id": "transform", "value": "camelcase" }
          ]
        }
@@ -424,7 +431,7 @@ Here is a concrete example of the interaction flow for `gopls.modify_tags` (addi
          "command": "gopls.modify_tags",
          "arguments": [{ "Modification": "add" }],
          "formAnswers": [
-           { "id": "tags", "value": "json,foo" },
+           { "id": "addTags", "value": "json,foo" },
            { "id": "transform", "value": "camelcase" }
          ]
        }

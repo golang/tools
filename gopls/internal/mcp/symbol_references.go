@@ -57,7 +57,9 @@ func (h *handler) symbolReferencesHandler(ctx context.Context, req *mcp.CallTool
 	return formatted, nil, err
 }
 
-// symbolLocation returns the protocol.Location of the given symbol within the file uri, or an error if it cannot be located.
+// symbolLocation returns the location of the declaration of the given symbol,
+// which is resolved in the context of the file uri. The declaration may be in
+// a different file. It returns an error if the symbol cannot be resolved.
 func symbolLocation(ctx context.Context, snapshot *cache.Snapshot, uri protocol.DocumentURI, symbol string) (protocol.Location, error) {
 	// Parse and extract names before type checking, to fail fast in the case of
 	// invalid inputs.

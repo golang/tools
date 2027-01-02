@@ -14,7 +14,6 @@ import (
 	"go/types"
 
 	"golang.org/x/tools/go/analysis"
-	goastutil "golang.org/x/tools/go/ast/astutil"
 	"golang.org/x/tools/go/ast/edge"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/go/types/typeutil"
@@ -22,6 +21,7 @@ import (
 	"golang.org/x/tools/gopls/internal/cache/parsego"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/refactor/inline"
@@ -30,38 +30,36 @@ import (
 
 // enclosingStaticCall returns the innermost function call enclosing
 // the selected range, along with the callee.
-func enclosingStaticCall(pkg *cache.Package, pgf *parsego.File, start, end token.Pos) (*ast.CallExpr, *types.Func, error) {
-	// TODO(adonovan): simplify using pgf.Cursor
-	path, _ := goastutil.PathEnclosingInterval(pgf.File, start, end)
-
-	var call *ast.CallExpr
-loop:
-	for _, n := range path {
-		switch n := n.(type) {
-		case *ast.FuncLit:
-			break loop
-		case *ast.CallExpr:
-			call = n
-			break loop
+func enclosingStaticCall(pkg *cache.Package, pgf *parsego.File, start, end token.Pos) (inspector.Cursor, *types.Func, error) {
+	cur, ok := pgf.Cursor().FindByPos(start, end)
+	if !ok {
+		return inspector.Cursor{}, nil, fmt.Errorf("no enclosing call")
+	}
+	var curCall inspector.Cursor
+	for cur := range cur.Enclosing((*ast.FuncLit)(nil), (*ast.CallExpr)(nil)) {
+		if is[*ast.CallExpr](cur.Node()) {
+			curCall = cur
 		}
+		break
 	}
-	if call == nil {
-		return nil, nil, fmt.Errorf("no enclosing call")
+	if !curCall.Valid() {
+		return inspector.Cursor{}, nil, fmt.Errorf("no enclosing call")
 	}
+	call := curCall.Node().(*ast.CallExpr)
 	if safetoken.Line(pgf.Tok, call.Lparen) != safetoken.Line(pgf.Tok, start) {
-		return nil, nil, fmt.Errorf("enclosing call is not on this line")
+		return inspector.Cursor{}, nil, fmt.Errorf("enclosing call is not on this line")
 	}
 	fn := typeutil.StaticCallee(pkg.TypesInfo(), call)
 	if fn == nil {
-		return nil, nil, fmt.Errorf("not a static call to a Go function")
+		return inspector.Cursor{}, nil, fmt.Errorf("not a static call to a Go function")
 	}
-	return call, fn, nil
+	return curCall, fn, nil
 }
 
 func inlineCall(ctx context.Context, snapshot *cache.Snapshot, callerPkg *cache.Package, callerPGF *parsego.File, start, end token.Pos) (_ *token.FileSet, _ *analysis.SuggestedFix, err error) {
 	countInlineCall.Inc()
 	// Find enclosing static call.
-	call, fn, err := enclosingStaticCall(callerPkg, callerPGF, start, end)
+	curCall, fn, err := enclosingStaticCall(callerPkg, callerPGF, start, end)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -89,8 +87,9 @@ func inlineCall(ctx context.Context, snapshot *cache.Snapshot, callerPkg *cache.
 	// The inliner assumes that input is well-typed, but that is frequently
 	// not the case within gopls. Until we are able to harden the inliner,
 	// report panics as errors to avoid crashing the server.
-	bad := func(p *cache.Package) bool { return len(p.ParseErrors())+len(p.TypeErrors()) > 0 }
-	if bad(calleePkg) || bad(callerPkg) {
+	// Recover when the inputs are not transitively error-free
+	// (golang/go#75236).
+	if transitivelyIllTyped(snapshot, callerPkg, calleePkg) {
 		defer func() {
 			if x := recover(); x != nil {
 				err = fmt.Errorf("inlining failed (%q), likely because inputs were ill-typed", x)
@@ -112,15 +111,14 @@ func inlineCall(ctx context.Context, snapshot *cache.Snapshot, callerPkg *cache.
 		Fset:      callerPkg.FileSet(),
 		Types:     callerPkg.Types(),
 		Info:      callerPkg.TypesInfo(),
-		File:      callerPGF.File,
-		Call:      call,
+		Call:      curCall,
 		CountUses: nil, // (use inefficient default implementation)
 	}
 
 	res, err := inline.Inline(caller, callee, &inline.Options{
 		Logf: logf,
 		// inlineAllCalls needs per-call recovery in its loops without aborting the whole process.
-		Recover: bad(calleePkg) || bad(callerPkg),
+		Recover: transitivelyIllTyped(snapshot, callerPkg, calleePkg),
 	})
 	if err != nil {
 		return nil, nil, err
@@ -130,6 +128,35 @@ func inlineCall(ctx context.Context, snapshot *cache.Snapshot, callerPkg *cache.
 		Message:   fmt.Sprintf("inline call of %v", callee),
 		TextEdits: res.Edits,
 	}, nil
+}
+
+// transitivelyIllTyped is a heuristic for whether any root package has
+// parse/type errors, or any package in the roots' forward dependency
+// closure has list/deps errors (golang/go#75236).
+//
+// It is only a heuristic: type errors in dependencies are not discovered
+// by re-type-checking the whole closure here (too expensive for Inline).
+// Incomplete types from such errors are handled by hardening call sites
+// such as escape. The precise predicate we want is a transitively
+// error-free / "Compiles" check; see golang/go#82159.
+func transitivelyIllTyped(snapshot *cache.Snapshot, roots ...*cache.Package) bool {
+	var ids []PackageID
+	for _, root := range roots {
+		if len(root.ParseErrors())+len(root.TypeErrors()) > 0 {
+			return true
+		}
+		mp := root.Metadata()
+		if len(mp.Errors) > 0 || len(mp.DepsErrors) > 0 {
+			return true
+		}
+		ids = append(ids, mp.ID)
+	}
+	for mp := range snapshot.MetadataGraph().ForwardReflexiveTransitiveClosure(ids...) {
+		if len(mp.Errors) > 0 || len(mp.DepsErrors) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // TODO(adonovan): change the inliner to instead accept an io.Writer.
@@ -170,8 +197,7 @@ func canInlineVariable(info *types.Info, curFile inspector.Cursor, start, end to
 	if !found {
 		root = curFile
 	}
-	for cur := range root.Preorder((*ast.Ident)(nil)) {
-		id := cur.Node().(*ast.Ident)
+	for id, cur := range cursorutil.PreorderFor[*ast.Ident](root) {
 		if info.Uses[id] == v && typesinternal.IsAssignedOrAddressTaken(info, cur) {
 			return inspector.Cursor{}, inspector.Cursor{}, false
 		}
@@ -213,11 +239,10 @@ func inlineVariableOne(pkg *cache.Package, pgf *parsego.File, start, end token.P
 		pos   = use.Pos()
 		scope = info.Scopes[pgf.File].Innermost(pos)
 	)
-	for curIdent := range curRHS.Preorder((*ast.Ident)(nil)) {
+	for id, curIdent := range cursorutil.PreorderFor[*ast.Ident](curRHS) {
 		if curIdent.ParentEdgeKind() == edge.SelectorExpr_Sel {
 			continue // ignore f in x.f
 		}
-		id := curIdent.Node().(*ast.Ident)
 		obj1 := info.Uses[id]
 		if obj1 == nil {
 			continue // undefined; or a def, not a use

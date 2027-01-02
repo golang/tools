@@ -35,11 +35,12 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.BinaryExpr)(nil),
 		(*ast.CallExpr)(nil),
 	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		n := cur.Node()
 		switch n := n.(type) {
 		case *ast.BinaryExpr:
 			if n.Op != token.EQL && n.Op != token.NEQ {
-				return
+				continue
 			}
 			if isReflectValue(pass, n.X) || isReflectValue(pass, n.Y) {
 				if n.Op == token.EQL {
@@ -54,7 +55,7 @@ func run(pass *analysis.Pass) (any, error) {
 				pass.ReportRangef(n, "avoid using reflect.DeepEqual with reflect.Value")
 			}
 		}
-	})
+	}
 	return nil, nil
 }
 

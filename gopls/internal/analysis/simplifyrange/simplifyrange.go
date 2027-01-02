@@ -13,6 +13,8 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 )
 
 //go:embed doc.go
@@ -28,20 +30,15 @@ var Analyzer = &analysis.Analyzer{
 
 func run(pass *analysis.Pass) (any, error) {
 	// Gather information whether file is generated or not
-	generated := make(map[*token.File]bool)
+	generated := make(set.Set[*token.File])
 	for _, file := range pass.Files {
 		if ast.IsGenerated(file) {
-			generated[pass.Fset.File(file.FileStart)] = true
+			generated.Insert(pass.Fset.File(file.FileStart))
 		}
 	}
 
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
-	nodeFilter := []ast.Node{
-		(*ast.RangeStmt)(nil),
-	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		rng := n.(*ast.RangeStmt)
-
+	for rng := range cursorutil.PreorderFor[*ast.RangeStmt](inspect.Root()) {
 		kblank := isBlank(rng.Key)
 		vblank := isBlank(rng.Value)
 		var start, end token.Pos
@@ -58,11 +55,11 @@ func run(pass *analysis.Pass) (any, error) {
 			start, end = rng.Key.End(), rng.Value.End()
 
 		default:
-			return
+			continue
 		}
 
-		if generated[pass.Fset.File(n.Pos())] {
-			return
+		if generated.Contains(pass.Fset.File(rng.Pos())) {
+			continue
 		}
 
 		pass.Report(analysis.Diagnostic{
@@ -77,7 +74,7 @@ func run(pass *analysis.Pass) (any, error) {
 				}},
 			}},
 		})
-	})
+	}
 	return nil, nil
 }
 

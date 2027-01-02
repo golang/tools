@@ -1,4 +1,5 @@
-This test tests the token modifier "shadowing", which requires adding it to the client capabilities
+This test tests the token modifier "shadowing", which requires adding it to the client capabilities.
+The modifier marks the declaration and each use of a shadowing symbol.
 
 -- settings.json --
 {
@@ -26,7 +27,8 @@ const true = false //@token("true", "variable", "definition readonly shadowing")
 func _() {
 	new := 3 //@token("new", "variable", "definition number shadowing")
 	len := 4 //@token("len", "variable", "definition number shadowing")
-	_, _ = new, len
+	_, _ = new, len //@token("new", "variable", "number shadowing"), token("len", "variable", "number shadowing")
+	make() //@token("make", "function", "signature shadowing")
 }
 -- top-level/f1.go --
 package p
@@ -36,12 +38,12 @@ func _() {
 	bar := 1 //@token("bar", "variable", "definition number shadowing")
 	baz := 1 //@token("baz", "variable", "definition number shadowing")
 	qux := 1 //@token("qux", "variable", "definition number shadowing")
-	_, _, _, _ = foo, bar, baz, qux
+	_, _, _, _ = foo, bar, baz, qux //@token("foo", "variable", "number shadowing"), token("qux", "variable", "number shadowing")
 }
 
 func _() {
 	other := 3 //@token("other", "variable", "definition number")
-	_ = other
+	_ = other //@token("other", "variable", "number")
 }
 
 var foo = 1
@@ -85,7 +87,7 @@ package p
 func _() {
 	{
 		foo := 3 //@token("foo", "variable", "definition number")
-		_ = foo
+		_ = foo //@token("foo", "variable", "number")
 	}
 
 	{
@@ -106,7 +108,7 @@ func _() {
 
 	switch foo := foo.(type) { //@token("foo", "variable", "definition shadowing")
 	case int:
-		_ = foo
+		_ = foo //@token("foo", "variable", "number shadowing")
 	}
 	switch bar := foo.(type) { //@token("bar", "variable", "definition shadowing")
 	case int:
@@ -114,10 +116,10 @@ func _() {
 	}
 	switch baz := foo.(type) { //@token("baz", "variable", "definition")
 	case int:
-		_ = baz
+		_ = baz //@token("baz", "variable", "number")
 		{
 			baz := 3 //@token("baz", "variable", "definition number shadowing")
-			_ = baz
+			_ = baz //@token("baz", "variable", "number shadowing")
 		}
 	}
 
@@ -142,7 +144,7 @@ import url2 "net/url"
 
 func _() {
 	url, err := url.Parse("https://go.dev") //@token("url", "variable", "definition pointer shadowing")
-	_, _ = url, err
+	_, _ = url, err //@token("url", "variable", "pointer shadowing"), token("err", "variable", "")
 
 	url2, err := url2.Parse("https://go.dev") //@token("url2", "variable", "definition pointer shadowing")
 	_, _ = url2, err
@@ -157,7 +159,7 @@ var baz = 1
 type _ func(foo int) (bar int) //@token("foo", "parameter", "definition number"), token("bar", "variable", "definition number")
 
 func f(foo int) (bar int) { //@token("foo", "parameter", "definition number shadowing"), token("bar", "variable", "definition number shadowing")
-	_ = foo
+	_ = foo //@token("foo", "parameter", "number shadowing")
 	return 0
 }
 

@@ -38,7 +38,8 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.FuncDecl)(nil),
 		(*ast.FuncLit)(nil),
 	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		n := cur.Node()
 		var body *ast.BlockStmt
 		switch n := n.(type) {
 		case *ast.FuncDecl:
@@ -47,7 +48,7 @@ func run(pass *analysis.Pass) (any, error) {
 			body = n.Body
 		}
 		if body == nil {
-			return
+			continue
 		}
 		d := &deadState{
 			pass:     pass,
@@ -58,7 +59,7 @@ func run(pass *analysis.Pass) (any, error) {
 		d.findLabels(body)
 		d.reachable = true
 		d.findDead(body)
-	})
+	}
 	return nil, nil
 }
 

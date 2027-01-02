@@ -57,8 +57,8 @@ Example:
 func (s *stats) Run(ctx context.Context, args ...string) error {
 	// stats does not work with -remote yet.
 	// Other sessions on the daemon may interfere with results.
-	// Additionally, the type assertions in below only work if progress
-	// notifications bypass jsonrpc2 serialization.
+	// Additionally, the client's progress handler only recognizes
+	// progress notifications that bypass jsonrpc2 serialization.
 	// TODO(hyangah): support remote mode by fetching server-side
 	// statistics and avoiding hangs during InitialWorkspaceLoad.
 	if s.app.Remote != "" {
@@ -99,7 +99,7 @@ func (s *stats) Run(ctx context.Context, args ...string) error {
 		return d, nil
 	}
 
-	var cli *client
+	var cli *cli
 	iwlDuration, err := do("Initializing workspace", func() (err error) {
 		cli, _, err = s.app.connect(ctx)
 		if err != nil {
@@ -130,27 +130,21 @@ func (s *stats) Run(ctx context.Context, args ...string) error {
 	})
 
 	if _, err := do("Querying memstats", func() error {
-		memStats, err := executeCommand(ctx, cli.server, &protocol.Command{
+		var err error
+		stats.MemStats, err = executeCommandResult[protocolcommand.MemStatsResult](ctx, cli.server, &protocol.Command{
 			Command: protocolcommand.MemStats.String(),
 		})
-		if err != nil {
-			return err
-		}
-		stats.MemStats = memStats.(protocolcommand.MemStatsResult)
-		return nil
+		return err
 	}); err != nil {
 		return err
 	}
 
 	if _, err := do("Querying workspace stats", func() error {
-		wsStats, err := executeCommand(ctx, cli.server, &protocol.Command{
+		var err error
+		stats.WorkspaceStats, err = executeCommandResult[protocolcommand.WorkspaceStatsResult](ctx, cli.server, &protocol.Command{
 			Command: protocolcommand.WorkspaceStats.String(),
 		})
-		if err != nil {
-			return err
-		}
-		stats.WorkspaceStats = wsStats.(protocolcommand.WorkspaceStatsResult)
-		return nil
+		return err
 	}); err != nil {
 		return err
 	}

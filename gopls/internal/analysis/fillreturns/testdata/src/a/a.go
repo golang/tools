@@ -55,6 +55,18 @@ func preventDataOverwrite() (int, string) {
 	return errors.New("foo") // want "return values"
 }
 
+func groupedNamedResults() (x, y int, err error) {
+	return errors.New("error") // want "return values"
+}
+
+func groupedNamedResultsPartial() (x, y int, err error) {
+	return 1, errors.New("foo") // want "return values"
+}
+
+func groupedNamedResultsTooMany() (x, y int) {
+	return 1, 0, nil // want "return values"
+}
+
 func closure() (string, error) {
 	_ = func() (int, error) {
 		return // want "return values"

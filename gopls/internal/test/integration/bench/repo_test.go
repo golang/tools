@@ -294,3 +294,11 @@ func cleanup() error {
 	}
 	return nil
 }
+
+// modCacheFor returns the module cache the go command uses by default with
+// the given GOPATH: pkg/mod in its first entry. Benchmarks that set GOPATH to
+// reuse its module cache set GOMODCACHE to this too, as the sandbox sets
+// GOMODCACHE explicitly. gopath must not be empty.
+func modCacheFor(gopath string) string {
+	return filepath.Join(filepath.SplitList(gopath)[0], "pkg", "mod")
+}

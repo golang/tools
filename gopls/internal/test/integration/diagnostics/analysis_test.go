@@ -6,6 +6,7 @@ package diagnostics
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"golang.org/x/tools/gopls/internal/cache"
@@ -195,5 +196,49 @@ func main() {
 	Run(t, src, func(t *testing.T, env *Env) {
 		env.OpenFile("main.go")
 		env.AfterChange(NoDiagnostics())
+	})
+}
+
+// TestUnusedVarTagPreserved checks that when a type-error analyzer
+// (unusedvariable) offers a fix for a type error, the combined
+// diagnostic retains the type checker's Unnecessary tag even though
+// the analyzer's diagnostic does not have it (because its fix, which
+// replaces x by _, is not a pure deletion).
+func TestUnusedVarTagPreserved(t *testing.T) {
+	const files = `
+-- go.mod --
+module example.com/a
+
+go 1.22
+-- a.go --
+package a
+
+func f1() (int, error) {
+	return 0, nil
+}
+
+func f() {
+	x, err := f1()
+}
+`
+	Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("a.go")
+		var d protocol.PublishDiagnosticsParams
+		env.AfterChange(
+			Diagnostics(env.AtRegexp("a.go", `x, err`), WithMessage("declared and not used: x")),
+			ReadDiagnostics("a.go", &d),
+		)
+		found := false
+		for _, diag := range d.Diagnostics {
+			if diag.Message.Value == "declared and not used: x" {
+				found = true
+				if !slices.Contains(diag.Tags, protocol.Unnecessary) {
+					t.Errorf("diagnostic %q has tags %v, want Unnecessary", diag.Message.Value, diag.Tags)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("no diagnostic for unused x")
+		}
 	})
 }

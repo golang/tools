@@ -276,6 +276,7 @@ func (r *ModuleResolver) ClearForNewScan() Resolver {
 		mains:          r.mains,
 		mainByDir:      r.mainByDir,
 		modsByModPath:  r.modsByModPath,
+		modsByDir:      r.modsByDir,
 
 		scanSema:         make(chan struct{}, 1),
 		scannedRoots:     make(map[gopathwalk.Root]bool),
@@ -310,6 +311,7 @@ func (r *ModuleResolver) ClearForNewScan() Resolver {
 //
 // TODO(rfindley): move this to a new env.go, consolidating ProcessEnv methods.
 func (e *ProcessEnv) ClearModuleInfo() {
+	e.resolverErr = nil
 	if r, ok := e.resolver.(*ModuleResolver); ok {
 		resolver, err := newModuleResolver(e, e.ModCache)
 		if err != nil {

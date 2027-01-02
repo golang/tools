@@ -9,6 +9,7 @@ a5: a free identifier in the callee is captured by a global
 a7: return type of a generic function is generic interface requiring explicit conversion.
 a8, a9: same as a7, but for parameters.
 a10: inline declares a variable whose type is a type parameter
+a11: literalization must drop the type parameter list (go.dev/issue/83683)
 -- go.mod --
 module testdata
 go 1.18
@@ -180,4 +181,35 @@ func id(x int) int     { return x }
 func _() {
 	var x, _ int = id(1), id(2)
 	panic(x) //@ inline(re"f2", a10out)
+}
+-- a/a11.go --
+package a
+
+func max[T ~int](a, b T) T {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func _() {
+	_ = max[int](1, 2) //@ inline(re"max", a11out)
+}
+-- a11out --
+package a
+
+func max[T ~int](a, b T) T {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func _() {
+	_ = func() int {
+		if int(1) > int(2) {
+			return int(1)
+		}
+		return int(2)
+	}() //@ inline(re"max", a11out)
 }

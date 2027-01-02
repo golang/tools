@@ -30,7 +30,9 @@ package checker
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/gob"
+	"errors"
 	"fmt"
 	"go/types"
 	"io"
@@ -47,13 +49,14 @@ import (
 	"golang.org/x/tools/go/analysis/internal"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/internal/analysis/driverutil"
+	"golang.org/x/tools/internal/astutil"
 )
 
 // Options specifies options that control the analysis driver.
 type Options struct {
 	// These options correspond to existing flags exposed by multichecker:
 	Sequential  bool      // disable parallelism
-	SanityCheck bool      // check fact encoding is ok and deterministic
+	SanityCheck bool      // check fact encoding is ok and deterministic, and syntax is not mutated
 	FactLog     io.Writer // if non-nil, log each exported fact to it
 
 	// TODO(adonovan): expose ReadFile so that an Overlay specified
@@ -205,8 +208,25 @@ func Analyze(analyzers []*analysis.Analyzer, pkgs []*packages.Package, opts *Opt
 		}
 	}
 
+	// Optionally check that analyzers do not mutate
+	// the syntax trees of the initial packages.
+	var pre [][]byte // hash of each package's syntax
+	if opts.SanityCheck {
+		for _, pkg := range pkgs {
+			pre = append(pre, hashSyntax(pkg))
+		}
+	}
+
 	// Execute the graph in parallel.
 	execAll(roots)
+
+	if opts.SanityCheck {
+		for i, pkg := range pkgs {
+			if !bytes.Equal(pre[i], hashSyntax(pkg)) {
+				return nil, fmt.Errorf("syntax trees of package %s were mutated during analysis", pkg)
+			}
+		}
+	}
 
 	// Ensure that only root Results are visible to caller.
 	// (The others are considered temporary intermediaries.)
@@ -219,6 +239,15 @@ func Analyze(analyzers []*analysis.Analyzer, pkgs []*packages.Package, opts *Opt
 	}
 
 	return &Graph{Roots: roots}, nil
+}
+
+// hashSyntax returns a hash of the package's syntax trees.
+func hashSyntax(pkg *packages.Package) []byte {
+	var hash []byte
+	for _, file := range pkg.Syntax {
+		hash = append(hash, astutil.DeepHash(file)...)
+	}
+	return hash
 }
 
 func init() {
@@ -396,16 +425,6 @@ func inheritFacts(act, dep *Action) {
 			continue
 		}
 
-		// Optionally serialize/deserialize fact
-		// to verify that it works across address spaces.
-		if act.opts.SanityCheck {
-			encodedFact, err := codeFact(fact)
-			if err != nil {
-				log.Panicf("internal error: encoding of %T fact failed in %v: %v", fact, act, err)
-			}
-			fact = encodedFact
-		}
-
 		if false {
 			log.Printf("%v: inherited %T fact for %s: %s", act, fact, key.obj, fact)
 		}
@@ -449,23 +468,33 @@ func inheritFacts(act, dep *Action) {
 
 // codeFact encodes then decodes a fact,
 // just to exercise that logic.
+//
+// If the fact's type has declared itself unserializable (see
+// [unserializable]), codeFact returns the fact itself, unchanged.
 func codeFact(fact analysis.Fact) (analysis.Fact, error) {
 	// We encode facts one at a time.
 	// A real modular driver would emit all facts
 	// into one encoder to improve gob efficiency.
 	var buf bytes.Buffer
 	if err := gob.NewEncoder(&buf).Encode(fact); err != nil {
+		if unserializable(fact) {
+			return fact, nil
+		}
 		return nil, err
 	}
 
 	// Encode it twice and assert that we get the same bits.
-	// This helps detect nondeterministic Gob encoding (e.g. of maps).
+	// This helps detect nondeterministic Gob encoding,
+	// e.g. of maps, or of custom GobEncode methods.
+	// (Note that gob's encoding of interface values is non-
+	// deterministic because type IDs depend on registry state,
+	// but that doesn't vary between these two Encode calls.)
 	var buf2 bytes.Buffer
 	if err := gob.NewEncoder(&buf2).Encode(fact); err != nil {
 		return nil, err
 	}
 	if !bytes.Equal(buf.Bytes(), buf2.Bytes()) {
-		return nil, fmt.Errorf("encoding of %T fact is nondeterministic", fact)
+		return nil, nondeterministicError{fact}
 	}
 
 	new := reflect.New(reflect.TypeOf(fact).Elem()).Interface().(analysis.Fact)
@@ -473,6 +502,37 @@ func codeFact(fact analysis.Fact) (analysis.Fact, error) {
 		return nil, err
 	}
 	return new, nil
+}
+
+// A nondeterministicError indicates that two encodings of the same
+// fact were not identical.
+//
+// (Note that this error is itself returned nondeterministically; and
+// test cases, which tend to be small, often don't exercise
+// nondeterminism, for example because no Fact holds a map of size 2,
+// or perhaps did and its iteration order was the same by 50% chance.)
+type nondeterministicError struct{ fact analysis.Fact }
+
+func (e nondeterministicError) Error() string {
+	return fmt.Sprintf("encoding of %T fact is nondeterministic", e.fact)
+}
+
+// unserializable reports whether the fact's type has declared itself
+// unserializable by returning [errors.ErrUnsupported] from its
+// GobEncode method or, if it has none, its MarshalBinary method.
+//
+// Such facts cannot be used by drivers that propagate facts across
+// address spaces, such as unitchecker, but may be used by drivers that
+// analyze all packages in a single address space, such as checker.
+func unserializable(fact analysis.Fact) bool {
+	var err error
+	switch fact := fact.(type) {
+	case gob.GobEncoder:
+		_, err = fact.GobEncode()
+	case encoding.BinaryMarshaler:
+		_, err = fact.MarshalBinary()
+	}
+	return errors.Is(err, errors.ErrUnsupported)
 }
 
 // exportedFrom reports whether obj may be visible to a package that imports pkg.
@@ -530,6 +590,9 @@ func (act *Action) exportObjectFact(obj types.Object, fact analysis.Fact) {
 		log.Panicf("internal error: in analysis %s of package %s: Fact.Set(%s, %T): can't set facts on objects belonging another package",
 			act.Analyzer, act.Package, obj, fact)
 	}
+	if act.opts.SanityCheck {
+		checkFactEncoding(fact, obj)
+	}
 
 	key := objectFactKey{obj, factType(fact)}
 	act.objectFacts[key] = fact // clobber any existing entry
@@ -573,6 +636,9 @@ func (act *Action) exportPackageFact(fact analysis.Fact) {
 	if act.pass.ExportPackageFact == nil {
 		log.Panicf("%s: Pass.ExportPackageFact(%T) called after Run", act, fact)
 	}
+	if act.opts.SanityCheck {
+		checkFactEncoding(fact, act.pass.Pkg)
+	}
 
 	key := packageFactKey{act.pass.Pkg, factType(fact)}
 	act.packageFacts[key] = fact // clobber any existing entry
@@ -600,6 +666,28 @@ func (act *Action) AllPackageFacts() []analysis.PackageFact {
 		facts = append(facts, analysis.PackageFact{Package: k.pkg, Fact: fact})
 	}
 	return facts
+}
+
+// checkFactEncoding asserts that each fact exported by this action
+// can be encoded, and that encoding twice produces the same data.
+//
+// A fact whose encode method has declared itself [unserializable] is
+// exempt from this check. (This is a concession, to avoid breaking
+// users who have exploited the single-address-space design of this
+// driver to stow arbitrary unserializable data in their facts.)
+func checkFactEncoding(fact analysis.Fact, desc any) {
+	if _, err := codeFact(fact); err != nil {
+		var predicate string // [fact] "has a problem"
+		if is[nondeterministicError](err) {
+			predicate = "has non-deterministic encoding"
+		} else {
+			predicate = fmt.Sprintf("cannot be serialized (%v)", err)
+		}
+		// Suggest the opt-out, preferring the method that is already defined, if any.
+		method := cond(!is[gob.GobEncoder](fact) && is[encoding.BinaryMarshaler](fact), "MarshalBinary", "GobEncode")
+		log.Panicf("%T fact on %v %s. This sanity check can be bypassed by adding a (%T).%s method that returns errors.ErrUnsupported, but the analyzer will not be usable in most drivers, which analyze each unit in a separate process.",
+			fact, desc, predicate, fact, method)
+	}
 }
 
 // forEach is a utility function for traversing the action graph. It
@@ -649,5 +737,18 @@ func analysisModuleFromPackagesModule(mod *packages.Module) *analysis.Module {
 		GoMod:     mod.GoMod,
 		GoVersion: mod.GoVersion,
 		Error:     modErr,
+	}
+}
+
+func is[T any](x any) bool {
+	_, ok := x.(T)
+	return ok
+}
+
+func cond[T any](cond bool, t, f T) T {
+	if cond {
+		return t
+	} else {
+		return f
 	}
 }

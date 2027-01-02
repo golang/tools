@@ -2,30 +2,24 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package findcall defines an Analyzer that serves as a trivial
-// example and test of the Analysis API. It reports a diagnostic for
-// every call to a function or method of the name specified by its
-// -name flag. It also exports a fact for each declaration that
-// matches the name, plus a package-level fact if the package contained
-// one or more such declarations.
 package findcall
 
 import (
+	_ "embed"
 	"fmt"
 	"go/ast"
 	"go/types"
 
 	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/internal/analysis/analyzerutil"
 )
 
-const Doc = `find calls to a particular function
-
-The findcall analysis reports calls to functions or methods
-of a particular name.`
+//go:embed doc.go
+var doc string
 
 var Analyzer = &analysis.Analyzer{
 	Name:             "findcall",
-	Doc:              Doc,
+	Doc:              analyzerutil.MustExtractDoc(doc, "findcall"),
 	URL:              "https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/findcall",
 	Run:              run,
 	RunDespiteErrors: true,

@@ -20,8 +20,10 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/gopls/internal/fuzzy"
-	"golang.org/x/tools/gopls/internal/util/cursorutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/typesinternal"
 )
@@ -100,22 +102,21 @@ outer:
 		remaining := make([]ast.Expr, len(ret.Results))
 		copy(remaining, ret.Results)
 
-		fixed := make([]ast.Expr, len(funcType.Results.List))
-
 		// For each value in the return function declaration, find the leftmost element
 		// in the return statement that has the desired type. If no such element exists,
 		// fill in the missing value with the appropriate "zero" value.
 		// Beware that type information may be incomplete.
 		var retTyps []types.Type
-		for _, ret := range funcType.Results.List {
+		for _, ret := range astutil.Fields(funcType.Results) {
 			retTyp := info.TypeOf(ret.Type)
 			if retTyp == nil {
 				return nil, nil
 			}
 			retTyps = append(retTyps, retTyp)
 		}
+		fixed := make([]ast.Expr, len(retTyps))
 
-		file, _ := cursorutil.FirstEnclosing[*ast.File](curRet)
+		file := astutil.EnclosingFile(curRet)
 		matches := MatchingIdents(retTyps, file, ret.Pos(), info, pass.Pkg)
 		qual := typesinternal.FileQualifier(file, pass.Pkg)
 		for i, retTyp := range retTyps {
@@ -264,7 +265,7 @@ func MatchingIdents(typs []types.Type, node ast.Node, pos token.Pos, info *types
 		matches[typ] = nil // create entry
 	}
 
-	seen := map[types.Object]struct{}{}
+	seen := make(set.Set[types.Object])
 	ast.Inspect(node, func(n ast.Node) bool {
 		if n == nil {
 			return false
@@ -293,10 +294,9 @@ func MatchingIdents(typs []types.Type, node ast.Node, pos token.Pos, info *types
 			return true
 		}
 		// Prevent duplicates in matches' values.
-		if _, ok = seen[obj]; ok {
+		if !seen.Insert(obj) {
 			return true
 		}
-		seen[obj] = struct{}{}
 		// Find the scope for the given position. Then, check whether the object
 		// exists within the scope.
 		innerScope := pkg.Scope().Innermost(pos)

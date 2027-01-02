@@ -64,9 +64,9 @@ func reflecttypefor(pass *analysis.Pass) (any, error) {
 		// Special cases for TypeOf((*T)(nil)).Elem(), and
 		// TypeOf([]T(nil)).Elem(), needed when T is an interface type.
 		if curCall.ParentEdgeKind() == edge.SelectorExpr_X {
-			curSel := astutil.UnparenEnclosingCursor(curCall).Parent()
+			curSel := curCall.UnparenEnclosing().Parent()
 			if curSel.ParentEdgeKind() == edge.CallExpr_Fun {
-				call2 := astutil.UnparenEnclosingCursor(curSel).Parent().Node().(*ast.CallExpr) // potentially .Elem()
+				call2 := curSel.UnparenEnclosing().Parent().Node().(*ast.CallExpr) // potentially .Elem()
 				obj := typeutil.Callee(info, call2)
 				if typesinternal.IsMethodNamed(obj, "reflect", "Type", "Elem") {
 					// reflect.TypeOf(expr).Elem()
@@ -104,6 +104,10 @@ func reflecttypefor(pass *analysis.Pass) (any, error) {
 		file := astutil.EnclosingFile(curCall)
 		if !analyzerutil.FileUsesGoVersion(pass, file, versions.Go1_22) {
 			continue // TypeFor requires go1.22
+		}
+
+		if hasCgoType(t) {
+			continue
 		}
 
 		// Format the type as valid Go syntax.

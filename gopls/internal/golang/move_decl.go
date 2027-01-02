@@ -13,30 +13,38 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/ast/edge"
 	"golang.org/x/tools/go/ast/inspector"
+	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/gopls/internal/cache"
 	"golang.org/x/tools/gopls/internal/cache/metadata"
 	"golang.org/x/tools/gopls/internal/cache/parsego"
 	"golang.org/x/tools/gopls/internal/file"
 	"golang.org/x/tools/gopls/internal/protocol"
+	"golang.org/x/tools/gopls/internal/util/safetoken"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
+	"golang.org/x/tools/internal/diff"
+	"golang.org/x/tools/internal/imports"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
 var (
-	// MoveDeclarationFileQuestion asks for the destination file for a moved declaration,
-	// preferring the client's native file picker and falling back to a plain string URI input.
+	// MoveDeclarationFileQuestion asks for the destination file for the moved declaration(s),
+	// preferring the client's native file picker and falling back to a plain string input.
 	MoveDeclarationFileQuestion = formQuestion[string, protocol.DocumentURI]{
 		ID:          "file",
-		Description: "destination file uri for the moved declaration, e.g. file:///path/to/file.go",
+		Description: "destination file uri or absolute path for the moved declaration, e.g. file:///path/to/file.go or /path/to/file.go",
 		Required:    true,
 		Types: []any{
 			protocol.FormFieldTypeFile{
@@ -47,29 +55,88 @@ var (
 				Kind: protocol.FormFieldKindString,
 			},
 		},
-		convert: func(dest string) (protocol.DocumentURI, error) {
-			destURI, err := protocol.ParseDocumentURI(dest)
-			if err != nil {
-				destURI = protocol.URIFromPath(dest)
-			}
-			if filepath.Ext(destURI.Path()) != ".go" {
-				return "", fmt.Errorf("destination file must be a go file")
-			}
-			return destURI, nil
-		},
+		convert: MoveDeclarationDest,
 	}
 
 	moveDeclarationQuestions = []question{MoveDeclarationFileQuestion}
 )
 
-// TODO(mkalil): Find a way to notify users which additional declarations will need to be moved.
-func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.Handle, destURI protocol.DocumentURI, loc protocol.Location) ([]protocol.DocumentChange, protocol.Location, error) {
-	srcPkg, srcPGF, err := NarrowestPackageForFile(ctx, snapshot, srcFH.URI())
+// MoveDeclarationDest validates and converts the destination of a moved
+// declaration, which may be a file URI or an absolute path to a Go file.
+func MoveDeclarationDest(dest string) (protocol.DocumentURI, error) {
+	path := dest
+	if strings.HasPrefix(dest, "file:") {
+		uri, err := protocol.ParseDocumentURI(dest)
+		if err != nil {
+			return "", err
+		}
+		path = uri.Path()
+	}
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("destination must be a file URI or an absolute path: %q", dest)
+	}
+	// Clean the path (e.g. remove ".." elements) explicitly.
+	destURI := protocol.URIFromPath(filepath.Clean(path))
+	if filepath.Ext(destURI.Path()) != ".go" {
+		return "", fmt.Errorf("destination file must be a go file")
+	}
+	return destURI, nil
+}
+
+// moveDest is the destination package of a move. pkg is nil if the package
+// does not exist yet, in which case the move creates it.
+type moveDest struct {
+	pkg     *cache.Package
+	pkgPath metadata.PackagePath
+	pkgName metadata.PackageName
+}
+
+// MoveDeclaration moves the declarations selected by locs, along with the
+// declarations that must move with them, to the file destURI. Each location
+// selects one or more declarations (see [moveDeclTargets]), all of which must
+// belong to one package (the narrowest one containing all their files,
+// which may be a test variant), though not necessarily to the same file.
+//
+// TODO(mkalil): Should we return/display the additional declarations moved?
+func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.Handle, destURI protocol.DocumentURI, locs []protocol.Location) ([]protocol.DocumentChange, protocol.Location, error) {
+	for _, loc := range locs {
+		if loc.URI == destURI {
+			return nil, protocol.Location{}, fmt.Errorf("cannot move declaration: source and destination are the same file (%s)", destURI.Path())
+		}
+	}
+	// The source package is the narrowest package that contains the files of
+	// all the target declarations. For example, if one target is in a test file
+	// of package p and another is in a non-test file, it is the test variant "p
+	// [p.test]".
+	srcPkg, srcPGF, err := selectPackageForFile(ctx, snapshot, srcFH.URI(), func(mps []*metadata.Package) *metadata.Package {
+		containsAllFiles := func(mp *metadata.Package) bool {
+			for _, loc := range locs {
+				if !slices.Contains(mp.CompiledGoFiles, loc.URI) {
+					return false
+				}
+			}
+			return true
+		}
+		for _, mp := range mps {
+			if containsAllFiles(mp) {
+				return mp
+			}
+		}
+		return mps[0] // no package contains every target; error reported below
+	})
 	if err != nil {
 		return nil, protocol.Location{}, err
 	}
+	// Reject destinations that the go command ignores (directories starting
+	// with ".", "_", or containing "testdata"), since the moved declarations
+	// would not belong to any package. Also reject vendor directories and src
+	// packages that do not have a module.
+	srcMod := srcPkg.Metadata().Module
+	if srcMod == nil || snapshot.IgnoredFile(destURI) || inVendorDir(srcMod, destURI) {
+		return nil, protocol.Location{}, fmt.Errorf("cannot move declaration into %s: location is ignored by the go command or vendored", destURI.Path())
+	}
 	var (
-		destPkg *cache.Package
+		dest    moveDest
 		destFH  file.Handle
 		destPGF *parsego.File
 	)
@@ -79,41 +146,64 @@ func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.H
 			return nil, protocol.Location{}, err
 		}
 		if _, err := destFH.Content(); err == nil { // destination file exists
-			destPkg, destPGF, err = NarrowestPackageForFile(ctx, snapshot, destURI)
+			dest.pkg, destPGF, err = NarrowestPackageForFile(ctx, snapshot, destURI)
 			if err != nil {
 				return nil, protocol.Location{}, err
+			}
+			if !destPGF.File.Package.IsValid() {
+				// NarrowestPackageForFile succeeds (err == nil) even if the
+				// file has a missing or malformed package clause. The
+				// destination file can have type errors that don't effect the
+				// move, but it must have a package clause.
+				return nil, protocol.Location{}, fmt.Errorf("destination file %s has no package clause", destURI.Path())
 			}
 		} else if errors.Is(err, os.ErrNotExist) { // destination file does not exist
 			// TODO(mkalil): narrowestPackageForDir always returns the non-test
 			// package, but if the dest URI is ".../_test.go", we should consider
 			// asking the user whether to use package "dest_test" or package
 			// "dest" through dynamic questions.
-			destPkg = narrowestPackageForDir(ctx, snapshot, destURI.DirPath())
-			if destPkg == nil {
-				// TODO: support destination file in a new package (new directory created, destPkg == nil).
-				return nil, protocol.Location{}, fmt.Errorf("could not resolve destination package")
-			}
+			dest.pkg = narrowestPackageForDir(ctx, snapshot, destURI.DirPath()) // if nil, will create a new package below
 		} else { // unknown error
 			return nil, protocol.Location{}, err
 		}
+
+		if dest.pkg != nil {
+			dest.pkgPath, dest.pkgName = dest.pkg.Metadata().PkgPath, dest.pkg.Metadata().Name
+		} else if dest.pkgPath, dest.pkgName, err = newPackage(srcMod, destURI); err != nil { // create package if it doesn't exist
+			return nil, protocol.Location{}, err
+		} else if dest.pkgPath == srcPkg.Metadata().PkgPath {
+			// The destination directory has no non-test package, but it is the
+			// source package's own directory (e.g. a directory containing only
+			// _test.go files). This is a same-package move.
+			dest.pkg, dest.pkgName = srcPkg, srcPkg.Metadata().Name
+		}
 	}
 
-	start, end, err := srcPGF.RangePos(loc.Range)
-	if err != nil {
-		return nil, protocol.Location{}, err
+	// Resolve the target declarations, which may be in any file of srcPkg.
+	srcInfo := srcPkg.TypesInfo()
+	var targets []types.Object
+	for _, loc := range locs {
+		pgf, err := srcPkg.File(loc.URI)
+		if err != nil {
+			// TODO(mkalil): Support moving declarations from different source packages.
+			return nil, protocol.Location{}, fmt.Errorf("cannot move declarations from more than one package: %s is not a file of package %s", loc.URI.Path(), srcPkg.Metadata().ID)
+		}
+		start, end, err := pgf.RangePos(loc.Range)
+		if err != nil {
+			return nil, protocol.Location{}, err
+		}
+		_, objs := moveDeclTargets(srcInfo, pgf, start, end)
+		if len(objs) == 0 {
+			return nil, protocol.Location{}, fmt.Errorf("could not resolve target declaration")
+		}
+		targets = append(targets, objs...)
 	}
-
-	cur, ok := srcPGF.Cursor().FindByPos(start, end)
-	if !ok {
-		return nil, protocol.Location{}, fmt.Errorf("no AST selection found at cursor")
-	}
-	_, _, targetObj := moveDeclTarget(srcPkg.TypesInfo(), cur)
-	if targetObj == nil {
-		return nil, protocol.Location{}, fmt.Errorf("could not resolve target declaration")
+	if len(targets) == 0 {
+		return nil, protocol.Location{}, fmt.Errorf("no declarations to move")
 	}
 	graph := buildSymbolRefGraph(srcPkg)
-	moving := computeMovingSet(srcPkg, destPkg, graph, targetObj)
-	if err := canMove(snapshot, srcPkg, destPkg, destURI, graph, moving, targetObj); err != nil {
+	moving := computeMovingSet(srcPkg, dest, destURI, graph, targets)
+	if err := canMove(snapshot, srcPkg, dest, destURI, graph, moving); err != nil {
 		return nil, protocol.Location{}, err
 	}
 	// Generate protocol.DocumentChanges necessary for moving the declarations.
@@ -123,6 +213,8 @@ func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.H
 		show    protocol.Range // Location where the decls are added. We'll redirect the editor view to here.
 	)
 	// Extract the ranges of the moving declarations.
+	// TODO(mkalil): make the type map[uri][]movingRange to group ranges by URI so
+	// we can more easily calculate imports inside updateSrcDestImports.
 	movingRanges, err := extractMovingDeclarations(srcPkg, moving)
 	if err != nil {
 		return nil, protocol.Location{}, err
@@ -132,48 +224,51 @@ func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.H
 	// Dest: create the file and write header if the file does not exist.
 	if destPGF == nil {
 		changes = append(changes, protocol.DocumentChangeCreate(destFH.URI()))
-		newFileEdits, err := writeNewDestFile(srcPkg, destPkg, srcPGF)
+		newFileEdits, err := writeNewDestFile(srcPkg, srcPGF, dest)
 		if err != nil {
 			return nil, protocol.Location{}, err
 		}
 		edits[destFH.URI()] = newFileEdits
 	}
 
-	// Compute import changes based on packages referenced within the moving decls.
-	destAddImportEdits, srcDeleteImportEdits, err := updateSrcDestImports(srcPkg, destPkg, srcPGF, destPGF, declRanges)
-	if err != nil {
+	// Source and dest: update imports based on packages referenced within the
+	// moving decls. This must come after the new file header edit, since both
+	// insert at the start of a new dest file and are applied in order.
+	if err := updateSrcDestImports(srcPkg, dest, destPGF, destFH, movingRanges, edits); err != nil {
 		return nil, protocol.Location{}, err
 	}
 
-	// Source: delete unused imports.
-	if len(srcDeleteImportEdits) > 0 {
-		edits[srcFH.URI()] = append(edits[srcFH.URI()], srcDeleteImportEdits...)
-	}
-
-	// Dest: add new imports.
-	if len(destAddImportEdits) > 0 {
-		edits[destFH.URI()] = append(edits[destFH.URI()], destAddImportEdits...)
-	}
-
 	// Dest: determine file range to add moving declarations.
-	endRange := protocol.Range{}
+	var (
+		endRange protocol.Range
+		sep      string // separates the moving decls from the end of an existing dest file
+	)
 	if destPGF != nil {
-		// File exists - add to the end of the file.
+		// File exists - add to the end of the file, after one blank line.
 		endRange, err = destPGF.PosRange(destPGF.File.FileEnd, destPGF.File.FileEnd)
 		if err != nil {
 			return nil, protocol.Location{}, err
 		}
-		// Range where we add the moving declarations (two lines after the current
-		// file end to account for new lines)
+		switch src := destPGF.Src; {
+		case bytes.HasSuffix(src, []byte("\n\n")):
+			sep = ""
+		case bytes.HasSuffix(src, []byte("\n")):
+			sep = "\n"
+		default:
+			sep = "\n\n"
+		}
+		// Line where the moving declarations start. We'll redirect the editor view to here.
+		line := endRange.End.Line + uint32(strings.Count(sep, "\n"))
 		show = protocol.Range{
-			Start: protocol.Position{Line: endRange.End.Line + 2, Character: 0},
-			End:   protocol.Position{Line: endRange.End.Line + 2, Character: 0},
+			Start: protocol.Position{Line: line, Character: 0},
+			End:   protocol.Position{Line: line, Character: 0},
 		}
 	}
 	// Dest: write the declarations at the bottom of the file.
 	var declsText strings.Builder
+	destPkgPath := string(dest.pkgPath)
 	for i, r := range movingRanges {
-		text, err := r.text()
+		text, err := r.text(srcPkg.Types().Scope(), srcInfo, destPkgPath)
 		if err != nil {
 			return nil, protocol.Location{}, err
 		}
@@ -185,13 +280,24 @@ func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.H
 	declsText.WriteString("\n")
 	edits[destFH.URI()] = append(edits[destFH.URI()], protocol.TextEdit{
 		Range:   endRange,
-		NewText: strings.TrimRight(declsText.String(), "\n") + "\n", // ensure decl text ends with one newline
+		NewText: sep + strings.TrimRight(declsText.String(), "\n") + "\n", // ensure decl text ends with one newline
 	})
 
 	// Source: remove the moving decls. Moving decls may be in any file of srcPkg,
 	// not just srcPGF.
 	for _, r := range movingRanges {
-		rng, err := r.pgf.PosRange(r.start, r.end)
+		// Also delete trailing empty lines, to avoid leaving blocks of whitespace
+		// in the src files.
+		// TODO(mkalil): address the skewed indentation when removing single specs
+		// from a GenDecl.
+		end := r.end
+		offset, err := safetoken.Offset(r.pgf.Tok, end)
+		if err != nil {
+			return nil, protocol.Location{}, err
+		}
+		rest := r.pgf.Src[offset:]
+		end += token.Pos(len(rest) - len(bytes.TrimLeft(rest, " \t\n")))
+		rng, err := r.pgf.PosRange(r.start, end)
 		if err != nil {
 			return nil, protocol.Location{}, err
 		}
@@ -200,7 +306,7 @@ func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.H
 
 	// Rewrite references to moving decls in all packages and update imports as
 	// necessary.
-	if err := updateRefsToMoving(ctx, snapshot, srcPkg, destPkg, srcPGF, moving, declRanges, edits); err != nil {
+	if err := updateRefsToMoving(ctx, snapshot, srcPkg, dest, srcPGF, moving, declRanges, edits); err != nil {
 		return nil, protocol.Location{}, err
 	}
 	docChanges, err := editsToDocChanges(ctx, snapshot, edits)
@@ -208,6 +314,7 @@ func MoveDeclaration(ctx context.Context, snapshot *cache.Snapshot, srcFH file.H
 		return nil, protocol.Location{}, err
 	}
 	changes = append(changes, docChanges...)
+	// TODO(mkalil): Handle edge cases involving interfaces.
 	return changes, protocol.Location{URI: destURI, Range: show}, nil
 }
 
@@ -240,11 +347,44 @@ func narrowestPackageForDir(ctx context.Context, snapshot *cache.Snapshot, dir s
 	return nil
 }
 
+// newPackage returns the path and name of a new package in the directory
+// of destURI, which must be within the module mod.
+func newPackage(mod *packages.Module, destURI protocol.DocumentURI) (metadata.PackagePath, metadata.PackageName, error) {
+	if mod == nil {
+		return "", "", fmt.Errorf("cannot create a new package: source package is not in a module")
+	}
+	rel, err := filepath.Rel(mod.Dir, destURI.DirPath())
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", "", fmt.Errorf("cannot create a new package: %s is not in module %s", destURI.DirPath(), mod.Path)
+	}
+	pkgPath := path.Join(mod.Path, filepath.ToSlash(rel))
+	// Use the pkgName that importers would assume based on the package path.
+	pkgName := imports.ImportPathToAssumedName(pkgPath)
+	if !token.IsIdentifier(pkgName) {
+		return "", "", fmt.Errorf("cannot create a new package: no valid package name for %s", pkgPath)
+	}
+	return metadata.PackagePath(pkgPath), metadata.PackageName(pkgName), nil
+}
+
+// inVendorDir reports whether destURI is within a vendor directory of the
+// module mod. We don't allow moving into a vendor directory.
+// TODO(mkalil): consolidate with other functions in cache/snapshot.go?
+func inVendorDir(mod *packages.Module, destURI protocol.DocumentURI) bool {
+	if mod == nil {
+		return false
+	}
+	rel, err := filepath.Rel(mod.Dir, destURI.DirPath())
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	return slices.Contains(strings.Split(filepath.ToSlash(rel), "/"), "vendor")
+}
+
 // moveDeclTarget returns the cursor of the declaration to be moved, based on
 // curSel. The moving declaration is the innermost TypeSpec, ValueSpec, or
-// FuncDecl enclosing curSel, if any. It must be a package-level decl. If the
-// cursor is within a multi-value ValueSpec, we return the first enclosing
-// identifier, if any. It also returns the corresponding name and types.Object.
+// FuncDecl enclosing curSel, if any. It must be a package-level decl, and a
+// ValueSpec must declare a single name. It also returns the corresponding name
+// and types.Object.
 func moveDeclTarget(info *types.Info, curSel inspector.Cursor) (inspector.Cursor, string, types.Object) {
 	if cur, ok := moreiters.First(curSel.Enclosing(
 		(*ast.FuncDecl)(nil), (*ast.TypeSpec)(nil), (*ast.ValueSpec)(nil))); ok {
@@ -261,32 +401,12 @@ func moveDeclTarget(info *types.Info, curSel inspector.Cursor) (inspector.Cursor
 				}
 			}
 		case *ast.ValueSpec:
-			// Only support moving package-level decls.
-			if cur.Parent().ParentEdgeKind() == edge.File_Decls {
-				if len(n.Values) > 0 && len(n.Values) != len(n.Names) {
-					// Don't allow moving an ident in a multi-assignment with one value,
-					// e.g. x, y := f(). The RHS may have side effects, and when moving
-					// the variable it will change the number of calls.
-					// (This pattern can also occur with indexing a map, type assertions,
-					// and channels. We should also not support these types of moves)
-					return inspector.Cursor{}, "", nil
-				}
-				if len(n.Names) == 1 {
-					id := n.Names[0]
-					if obj := info.Defs[id]; obj != nil {
-						return cur, n.Names[0].Name, obj
-					}
-				} else {
-					// For a multi-value ValueSpec, only match if the cursor is directly
-					// on one of the declared names (not in the type or value expressions).
-					// var a, b = foo, bar <- cursor in foo/bar is ambiguous
-					// var a, b MyType <- cursor in MyType is ambiguous
-					if curSel.ParentEdgeKind() == edge.ValueSpec_Names {
-						id := curSel.Node().(*ast.Ident)
-						if obj := info.Defs[id]; obj != nil {
-							return cur, id.Name, obj
-						}
-					}
+			// Only support moving package-level decls that declare a single
+			// name. Moving one name of a multi-name spec (e.g. "var a, b = 1, 2"
+			// or "var x, y = f()") is not supported.
+			if cur.Parent().ParentEdgeKind() == edge.File_Decls && len(n.Names) == 1 {
+				if obj := info.Defs[n.Names[0]]; obj != nil {
+					return cur, n.Names[0].Name, obj
 				}
 			}
 		}
@@ -294,15 +414,82 @@ func moveDeclTarget(info *types.Info, curSel inspector.Cursor) (inspector.Cursor
 	return inspector.Cursor{}, "", nil
 }
 
+// moveDeclTargets returns the names and objects of the declarations to be
+// moved, based on the selection [start, end) in pgf; see [selectedDecls].
+// There are no targets unless every selected declaration is movable.
+func moveDeclTargets(info *types.Info, pgf *parsego.File, start, end token.Pos) (names []string, objs []types.Object) {
+	for _, cur := range selectedDecls(pgf, start, end) {
+		_, name, obj := moveDeclTarget(info, cur)
+		if obj == nil {
+			return nil, nil // not a valid move decl target
+		}
+		names = append(names, name)
+		objs = append(objs, obj)
+	}
+	return names, objs
+}
+
+// selectedDecls returns the syntax selected by [start, end) in pgf.
+//
+// A cursor (an empty selection) selects the innermost node enclosing it.
+// A selection that spans several top-level declarations, or several
+// specs of one, selects each func or spec it overlaps, ignoring imports.
+// A selection within a single declaration selects it only if the selection
+// covers the declaration itself or lies within its name; a selection of some
+// other part of it, such as a struct field, a parameter, or a statement in a
+// function body, selects nothing.
+func selectedDecls(pgf *parsego.File, start, end token.Pos) []inspector.Cursor {
+	curSel, ok := pgf.Cursor().FindByPos(start, end)
+	if !ok {
+		return nil
+	}
+	if start == end {
+		return []inspector.Cursor{curSel} // a cursor, not a selection
+	}
+	switch curSel.Node().(type) {
+	case *ast.File, *ast.GenDecl:
+		// The selection spans several declarations, or several specs of one.
+		// We must inspect curSel to collect the targets below.
+	case *ast.FuncDecl, *ast.TypeSpec, *ast.ValueSpec:
+		return []inspector.Cursor{curSel} // selection spans a single declaration
+	default:
+		switch curSel.ParentEdgeKind() {
+		case edge.FuncDecl_Name, edge.TypeSpec_Name, edge.ValueSpec_Names:
+			return []inspector.Cursor{curSel} // selection is within the name of a declaration
+		}
+		return nil // some other part of a declaration
+	}
+	var selected []inspector.Cursor
+	filter := []ast.Node{(*ast.GenDecl)(nil), (*ast.FuncDecl)(nil), (*ast.TypeSpec)(nil), (*ast.ValueSpec)(nil)}
+	curSel.Inspect(filter, func(cur inspector.Cursor) bool {
+		n := cur.Node()
+		if n.Pos() >= end || n.End() <= start {
+			return false // does not overlap, so not selected
+		}
+		if _, ok := n.(*ast.GenDecl); ok {
+			return true // select each spec individually
+		}
+		selected = append(selected, cur)
+		return false
+	})
+	return selected
+}
+
 // declGraph records, for each top-level symbol of a package, the other
 // top-level symbols that must move along with it.
 type declGraph struct {
-	// If explicit[u][v] is true, u refers to v by name in its declaration.
-	explicit map[types.Object]map[types.Object]bool
+	// If explicit[u] contains v, u refers to v by name in its declaration.
+	explicit map[types.Object]set.Set[types.Object]
 
-	// If implicit[u][v] is true, u does not refer to v, but v must move
-	// whenever u moves.
-	implicit map[types.Object]map[types.Object]bool
+	// If implicit[u] contains v, u does not refer to v, but v must move
+	// whenever u moves: v is a member (struct field or interface method)
+	// declared within u's declaration, or vice versa, or u and v are
+	// constants of the same iota group.
+	implicit map[types.Object]set.Set[types.Object]
+
+	// If methods[u] contains v, v is a method of the named type u. A method
+	// refers to its type, so it must move with u unless it can see u's destination.
+	methods map[types.Object]set.Set[types.Object]
 }
 
 type graphBuilder struct {
@@ -318,7 +505,8 @@ func (gb *graphBuilder) collect(from types.Object, root ast.Node) {
 	if from == nil || root == nil {
 		return
 	}
-	// All references to symbols are either a plain ident or a dotted selection.
+	// All references to symbols are a plain ident, a dotted selection, or
+	// use of a field in an unkeyed struct literal.
 	var visit func(n ast.Node) bool
 	visit = func(n ast.Node) bool {
 		switch n := n.(type) {
@@ -332,6 +520,17 @@ func (gb *graphBuilder) collect(from types.Object, root ast.Node) {
 			}
 		case *ast.Ident:
 			gb.addExplicit(from, gb.info.Uses[n])
+		case *ast.CompositeLit:
+			// An unkeyed struct literal (e.g. T{1, 2}) refers to every field.
+			if t := gb.info.TypeOf(n); t != nil && len(n.Elts) > 0 {
+				if _, keyed := n.Elts[0].(*ast.KeyValueExpr); !keyed {
+					if st, ok := typesinternal.Unpointer(t).Underlying().(*types.Struct); ok {
+						for f := range st.Fields() {
+							gb.addExplicit(from, f)
+						}
+					}
+				}
+			}
 		}
 		return true
 	}
@@ -346,9 +545,12 @@ func (gb *graphBuilder) addExplicit(from, to types.Object) {
 	if to.Pkg() != gb.pkg {
 		return // cross-package reference
 	}
-	// Un-instantiate methods if necessary (e.g. F[int].M -> F[T].M).
-	if fn, ok := to.(*types.Func); ok {
-		to = fn.Origin()
+	// Un-instantiate methods and fields if necessary (e.g. F[int].M -> F[T].M).
+	switch obj := to.(type) {
+	case *types.Func:
+		to = obj.Origin()
+	case *types.Var:
+		to = obj.Origin()
 	}
 	explicit := gb.graph.explicit
 	if explicit[to] == nil {
@@ -356,7 +558,7 @@ func (gb *graphBuilder) addExplicit(from, to types.Object) {
 	}
 	// Because we do a pass to initialize an edge set for every symbol,
 	// explicit[from] is guaranteed to be non-nil.
-	explicit[from][to] = true
+	explicit[from].Insert(to)
 }
 
 // addImplicit records that "to" must move whenever "from" moves.
@@ -366,9 +568,18 @@ func (gb *graphBuilder) addImplicit(from, to types.Object) {
 	}
 	implicit := gb.graph.implicit
 	if implicit[from] == nil {
-		implicit[from] = make(map[types.Object]bool)
+		implicit[from] = make(set.Set[types.Object])
 	}
-	implicit[from][to] = true
+	implicit[from].Insert(to)
+}
+
+// addMethod records that m is a method of the named type t.
+func (gb *graphBuilder) addMethod(t, m types.Object) {
+	methods := gb.graph.methods
+	if methods[t] == nil {
+		methods[t] = make(set.Set[types.Object])
+	}
+	methods[t].Insert(m)
 }
 
 // buildSymbolRefGraph computes the declaration graph for the src package.
@@ -379,11 +590,48 @@ func buildSymbolRefGraph(src *cache.Package) *declGraph {
 		pkg:  src.Types(),
 		info: src.TypesInfo(),
 		graph: &declGraph{
-			explicit: make(map[types.Object]map[types.Object]bool),
-			implicit: make(map[types.Object]map[types.Object]bool),
+			explicit: make(map[types.Object]set.Set[types.Object]),
+			implicit: make(map[types.Object]set.Set[types.Object]),
+			methods:  make(map[types.Object]set.Set[types.Object]),
 		},
 	}
 	explicit := gb.graph.explicit
+
+	// addMembers records every struct field and interface method declared
+	// within the syntax of owner's declaration (in a named, nested, or
+	// anonymous type) as a symbol that moves with owner. This lets canMove
+	// reject remaining references to unexported members (e.g. x.f, T{f: 1},
+	// x.m()).
+	addMembers := func(owner types.Object, decl ast.Node) {
+		ast.Inspect(decl, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				obj := gb.info.Defs[id]
+				switch o := obj.(type) {
+				case *types.Var:
+					if !o.IsField() {
+						return true
+					}
+				case *types.Func:
+					// Skip everything besides abstract (interface) methods. (recv == nil means it's a plain function)
+					if recv := o.Signature().Recv(); recv == nil || !types.IsInterface(recv.Type()) {
+						return true
+					}
+				default:
+					return true
+				}
+				explicit[obj] = make(set.Set[types.Object])
+				// Link owner and member in both directions, so that one never
+				// moves without the other. Code that reaches a member already
+				// reaches its owner through some other edge (it must obtain a
+				// value of the owner's type somehow), so the reverse edge is a
+				// safety net: it makes the invariant explicit in the graph
+				// instead of relying on that indirect reasoning.
+				gb.addImplicit(owner, obj)
+				gb.addImplicit(obj, owner)
+			}
+			return true
+		})
+	}
 
 	// First pass: collect all top-level symbols in the source package.
 	for _, pgf := range src.CompiledGoFiles() {
@@ -391,7 +639,8 @@ func buildSymbolRefGraph(src *cache.Package) *declGraph {
 			switch decl := decl.(type) {
 			case *ast.FuncDecl:
 				if fn, ok := gb.info.Defs[decl.Name].(*types.Func); ok {
-					explicit[fn] = make(map[types.Object]bool)
+					explicit[fn] = make(set.Set[types.Object])
+					addMembers(fn, decl)
 				}
 			case *ast.GenDecl:
 				switch decl.Tok {
@@ -399,14 +648,16 @@ func buildSymbolRefGraph(src *cache.Package) *declGraph {
 					for _, spec := range decl.Specs {
 						for _, id := range spec.(*ast.ValueSpec).Names {
 							if obj := gb.info.Defs[id]; obj != nil {
-								explicit[obj] = make(map[types.Object]bool)
+								explicit[obj] = make(set.Set[types.Object])
+								addMembers(obj, spec)
 							}
 						}
 					}
 				case token.TYPE:
 					for _, spec := range decl.Specs {
 						if obj := gb.info.Defs[spec.(*ast.TypeSpec).Name]; obj != nil {
-							explicit[obj] = make(map[types.Object]bool)
+							explicit[obj] = make(set.Set[types.Object])
+							addMembers(obj, spec)
 						}
 					}
 				}
@@ -473,7 +724,7 @@ func buildSymbolRefGraph(src *cache.Package) *declGraph {
 							// TODO(mkalil): Should we move functions whose signature represents a constructor for this type?
 							if named, ok := obj.Type().(*types.Named); ok {
 								for m := range named.Methods() {
-									gb.addImplicit(obj, m)
+									gb.addMethod(obj, m)
 								}
 							}
 						}
@@ -522,39 +773,79 @@ func usesIota(info *types.Info, decl *ast.GenDecl) ([]types.Object, bool) {
 }
 
 // computeMovingSet determines the set of objects that must move with the
-// targetObj in order to produce valid code.
-// For a declaration A, the initial moving set includes A and all coupled symbols of A.
-// For each of these symbols, we also include their coupled symbols, recursively.
-// For each symbol's dependencies (as specified by edges in the declGraph), we add
-// the symbol to the moving set.
-func computeMovingSet(srcPkg, destPkg *cache.Package, graph *declGraph, targetObj types.Object) map[types.Object]bool {
-	visited := map[types.Object]bool{targetObj: true}
-	if srcPkg == destPkg {
-		// If the move is within the same package, we only need to move the
-		// declaration itself.
-		return visited
+// targets in order to produce valid code.
+// Starting from the targets, it adds, recursively:
+//   - each dependency of a moving symbol that is not visible from the
+//     destination file. In a same-package move, every symbol is visible,
+//     except that a non-test destination file cannot see symbols declared in
+//     test files;
+//   - each symbol that must move with a moving symbol: the members declared
+//     within its declaration, and the other constants of its iota group;
+//   - each method of a moving type that, where it is, could not see the
+//     destination file.
+func computeMovingSet(srcPkg *cache.Package, dest moveDest, destURI protocol.DocumentURI, graph *declGraph, targets []types.Object) set.Set[types.Object] {
+	samePkg := srcPkg.Metadata().PkgPath == dest.pkgPath
+	destIsTest := isTestFile(destURI.Path())
+	// visibleFromDest reports whether the destination file can see obj.
+	visibleFromDest := func(obj types.Object) bool {
+		// If dest is a test file, it can see everything in its package, both
+		// test and non-test declarations.
+		// If dest is a non-test file, it can only see objects that are declared
+		// in the other non-test files in the package.
+		return samePkg && (destIsTest || !declaredInTestFile(srcPkg, obj))
 	}
 
-	queue := []types.Object{targetObj}
-	enqueue := func(obj types.Object) {
-		if visited[obj] {
-			return // visited
-		}
+	// seesDest reports whether obj, if it stays where it is, can see the
+	// declarations moved to the destination file.
+	seesDest := func(obj types.Object) bool {
+		// If obj is in a test file, it can see decls in dest because a test file can see everything in its package.
+		// If obj is in a non-test file, it can see decls in dest
+		// only if the destination is also non-test.
+		return samePkg && (declaredInTestFile(srcPkg, obj) || !destIsTest)
+	}
 
-		visited[obj] = true
-		queue = append(queue, obj)
+	visited := set.Of(targets...)
+	queue := slices.Clone(targets)
+	enqueue := func(obj types.Object) {
+		if visited.Insert(obj) {
+			queue = append(queue, obj)
+		}
 	}
 	for len(queue) > 0 {
 		current := queue[0] // dequeue
 		queue = queue[1:]
+		// A dependency of current need not move if the destination can
+		// already see it.
 		for v := range graph.explicit[current] {
-			enqueue(v)
+			if !visibleFromDest(v) {
+				enqueue(v)
+			}
 		}
+		// Members of current's declaration, and the other constants of its
+		// iota group, cannot be separated from it.
 		for v := range graph.implicit[current] {
 			enqueue(v)
 		}
+		// A method of current refers to it, so it must move unless it can
+		// still see current in the destination.
+		for m := range graph.methods[current] {
+			if !seesDest(m) {
+				enqueue(m)
+			}
+		}
 	}
 	return visited
+}
+
+// isTestFile reports whether the file at path is a Go test file.
+func isTestFile(path string) bool {
+	return strings.HasSuffix(path, "_test.go")
+}
+
+// declaredInTestFile reports whether obj, a symbol of pkg, is declared in a
+// Go test file.
+func declaredInTestFile(pkg *cache.Package, obj types.Object) bool {
+	return isTestFile(safetoken.StartPosition(pkg.FileSet(), obj.Pos()).Filename)
 }
 
 // pkgTransitivelyImports reports whether fromPkg imports targetPkg directly or transitively.
@@ -575,18 +866,20 @@ func pkgTransitivelyImports(g *metadata.Graph, fromPkg, targetPkg *metadata.Pack
 // remainingReferencesMoving reports whether any decl in the graph that is not in the
 // moving set depends on any object in the moving set. It also reports a list of the names of unexported
 // objects in the moving set that are referenced by an object in the remaining set.
-func remainingReferencesMoving(graph *declGraph, moving map[types.Object]bool) (names []string, refExisting bool) {
+func remainingReferencesMoving(graph *declGraph, moving set.Set[types.Object]) (names []string, refExisting bool) {
 	var unexported []types.Object
-	seen := make(map[types.Object]bool)
-	// Only explicit edges can cross the boundary: the moving set is closed
-	// under implicit edges, so a coupling class always moves as a whole.
+	seen := make(set.Set[types.Object])
+	// Only explicit edges need checking. The moving set is closed under
+	// implicit edges, so they never connect a moving symbol to a remaining
+	// one. A method may stay behind when its type moves (within the package,
+	// if the method can still see the type), but the method's reference to
+	// its type is an explicit edge: the receiver in "func (t T) M()" names T.
 	for obj, deps := range graph.explicit {
-		if !moving[obj] {
+		if !moving.Contains(obj) {
 			for n := range deps {
-				if moving[n] {
+				if moving.Contains(n) {
 					refExisting = true
-					if !n.Exported() && !seen[n] {
-						seen[n] = true
+					if !n.Exported() && seen.Insert(n) {
 						unexported = append(unexported, n)
 					}
 				}
@@ -611,24 +904,43 @@ func remainingReferencesMoving(graph *declGraph, moving map[types.Object]bool) (
 //   - import cycles
 //   - illegal imports (i.e. internal imports)
 //   - shadowing and name conflicts in the destination package
-func canMove(snapshot *cache.Snapshot, srcPkg, destPkg *cache.Package, destURI protocol.DocumentURI, graph *declGraph, moving map[types.Object]bool, moveTarget types.Object) error {
+//   - visibilty rules in internal/external test files
+func canMove(snapshot *cache.Snapshot, srcPkg *cache.Package, dest moveDest, destURI protocol.DocumentURI, graph *declGraph, moving set.Set[types.Object]) error {
 	var (
 		srcMeta    = srcPkg.Metadata()
-		destMeta   = destPkg.Metadata()
+		destPkg    = dest.pkg // nil if dest is a new package
 		srcPkgPath = srcMeta.PkgPath
 		srcName    = srcMeta.Name
-		destName   = destMeta.Name
+		destName   = dest.pkgName
 		// Test variants have different IDs but share the same package path.
 		// A move from a normal package to a test variant is considered
 		// a same package move.
-		isCrossPkg = srcMeta.PkgPath != destMeta.PkgPath
+		isCrossPkg = srcMeta.PkgPath != dest.pkgPath
 	)
+
+	unexported, referencesMoving := remainingReferencesMoving(graph, moving)
+
+	// Check test file visibility.
+	if referencesMoving && isTestFile(destURI.Path()) {
+		// Whether the moving decls will be visible once in the dest file
+		var visible bool
+		if destPkg != nil && dest.pkgPath == destPkg.Metadata().ForTest+"_test" {
+			// move to external test package - only visible if src pkg is also in external test package
+			visible = srcPkgPath == dest.pkgPath
+		} else {
+			// move to internal test package or a test file in a new package
+			visible = srcMeta.ForTest == dest.pkgPath
+		}
+		if !visible {
+			return fmt.Errorf("cannot move into test file %s: remaining code in package %s refers to the moving declarations, which are not visible", destURI.Base(), srcName)
+		}
+	}
 	// We don't need to check for import cycles or package-level symbols conflicts
 	// if the move is in the same package.
 	if isCrossPkg {
-		if unexported, referencesMoving := remainingReferencesMoving(graph, moving); referencesMoving {
+		if referencesMoving {
 			// Check for internal import rule violations.
-			if !metadata.IsValidImport(srcPkgPath, destMeta.PkgPath, true) {
+			if !metadata.IsValidImport(srcPkgPath, dest.pkgPath, true) {
 				return fmt.Errorf("illegal import: the move requires source package %s to import destination package %s, which violates internal import rules", srcName, destName)
 			}
 			if len(unexported) > 0 {
@@ -637,14 +949,19 @@ func canMove(snapshot *cache.Snapshot, srcPkg, destPkg *cache.Package, destURI p
 			}
 			// Src must import dest. To avoid an import cycle, we must check that
 			// dest does not already directly or transitively import src.
-			if pkgTransitivelyImports(snapshot.MetadataGraph(), destMeta, srcMeta) {
+			if destPkg != nil && pkgTransitivelyImports(snapshot.MetadataGraph(), destPkg.Metadata(), srcMeta) {
 				return fmt.Errorf("import cycle: the move requires source package %s to import destination package %s, which already imports %s", srcName, destName, srcName)
 			}
 		}
+		if destPkg == nil {
+			return nil // a new package has no existing declarations to conflict with
+		}
 		// Check destPkg's package block for conflicts, since the moving
-		// declarations become package-level declarations.
+		// declarations become package-level declarations. Fields and methods
+		// in the moving set are skipped: they are scoped to their type, not
+		// the package block.
 		for obj := range moving {
-			if destPkg.Types().Scope().Lookup(obj.Name()) != nil {
+			if typesinternal.IsPackageLevel(obj) && destPkg.Types().Scope().Lookup(obj.Name()) != nil {
 				return fmt.Errorf("cannot move %s: %s is already declared in package %s",
 					obj.Name(), obj.Name(), destName)
 			}
@@ -654,7 +971,7 @@ func canMove(snapshot *cache.Snapshot, srcPkg, destPkg *cache.Package, destURI p
 		for _, file := range destPkg.Syntax() {
 			if fileScope := destPkg.TypesInfo().Scopes[file]; fileScope != nil {
 				for obj := range moving {
-					if fileScope.Lookup(obj.Name()) != nil {
+					if typesinternal.IsPackageLevel(obj) && fileScope.Lookup(obj.Name()) != nil {
 						return fmt.Errorf("cannot move %s: conflicts with symbol in the destination package",
 							obj.Name())
 					}
@@ -663,13 +980,15 @@ func canMove(snapshot *cache.Snapshot, srcPkg, destPkg *cache.Package, destURI p
 			}
 		}
 
+		// TODO(mkalil): block moves that would separate an interface type from its methods' implementations.
+
 	} else {
 		// Check the destination file block for conflicts, since package-level
 		// declarations cannot share a name with a file-level import in the same file.
 		if destPGF, err := destPkg.File(destURI); err == nil {
 			if fileScope := destPkg.TypesInfo().Scopes[destPGF.File]; fileScope != nil {
 				for obj := range moving {
-					if fileScope.Lookup(obj.Name()) != nil {
+					if typesinternal.IsPackageLevel(obj) && fileScope.Lookup(obj.Name()) != nil {
 						return fmt.Errorf("cannot move %s: conflicts with symbol in destination file",
 							obj.Name())
 					}
@@ -682,25 +1001,73 @@ func canMove(snapshot *cache.Snapshot, srcPkg, destPkg *cache.Package, destURI p
 
 // A movingRange is a decl in srcPkg that moves to the destination.
 type movingRange struct {
-	pgf        *parsego.File
-	start, end token.Pos    // span of the moving decl
-	group      *ast.GenDecl // if the range is a spec: the enclosing GenDecl, only some of whose specs move
+	pgf *parsego.File
+	// Span of the moving decl.
+	start, end token.Pos
+	// Keyword (e.g. var, const, type) if the range is a single spec of a GenDecl;
+	// token.ILLEGAL if it is a whole decl.
+	tok  token.Token
+	node ast.Node // the moving *ast.FuncDecl, *ast.GenDecl, or ast.Spec
 }
 
 // Range returns the span of r in its source file.
 func (r movingRange) Range() astutil.Range { return astutil.RangeOf(r.start, r.end) }
 
-// text returns the source text of r to insert in the destination file.
-// If r is a spec, its keyword is prepended to make it a declaration, e.g. "var x = 1".
-func (r movingRange) text() (string, error) {
-	src, err := r.pgf.PosText(r.start, r.end)
+// text returns the source text of the movingRange r, including its doc comment
+// and any trailing comments, to insert in the destination file. If r is a spec,
+// its keyword is prepended to make it a declaration, e.g. "var" in "var x = 1".
+// References to destPkg within r lose their qualifier, e.g. "dest.F()" becomes "F()".
+// It returns an error if a local declaration would then shadow such a reference.
+func (r movingRange) text(srcPkgScope *types.Scope, info *types.Info, destPkgPath string) (string, error) {
+	startOff, endOff, err := safetoken.Offsets(r.pgf.Tok, r.start, r.end)
 	if err != nil {
 		return "", err
 	}
-	if r.group != nil {
-		return r.group.Tok.String() + " " + string(src), nil
+	// Delete the qualifier of each reference to destPkg.
+	// Edit offsets are relative to startOff.
+	var edits []diff.Edit
+	if curNode, ok := r.pgf.Cursor().FindNode(r.node); ok {
+		for sel := range cursorutil.PreorderFor[*ast.SelectorExpr](curNode) {
+			if id, ok := sel.X.(*ast.Ident); ok {
+				if pkgName, ok := info.Uses[id].(*types.PkgName); ok && pkgName.Imported().Path() == destPkgPath {
+					// Without its "dest" qualifier, the reference must not
+					// resolve to a local declaration. Other declarations of the
+					// same name are not a problem here: a package-level
+					// declaration of the source package stays there (if it
+					// moves, canMove reports the conflict), and an import of the
+					// source file is added to the destination only if the moving
+					// code uses it, in which case updateSrcDestImports reports
+					// the conflict.
+					// The name is exported, so it cannot refer to a builtin.
+					scope, _ := srcPkgScope.Innermost(sel.Pos()).LookupParent(sel.Sel.Name, sel.Pos())
+					if scope != nil && scope != srcPkgScope && scope.Parent() != srcPkgScope {
+						return "", fmt.Errorf("cannot move: %s would be shadowed by a local declaration in package %s", sel.Sel.Name, pkgName.Imported().Name())
+					}
+					idOff, selOff, err := safetoken.Offsets(r.pgf.Tok, id.Pos(), sel.Sel.Pos())
+					if err != nil {
+						return "", err
+					}
+					edits = append(edits, diff.Edit{Start: idOff - startOff, End: selOff - startOff})
+				}
+			}
+		}
 	}
-	return string(src), nil
+	src := r.pgf.Src[startOff:endOff]
+	text, err := diff.Apply(string(src), edits)
+	if err != nil {
+		return "", err
+	}
+	if r.tok != token.ILLEGAL {
+		// Prepend a keyword ("var", "const", or "type") to a single spec, after its
+		// doc comment, if any.
+		nodeOff, err := safetoken.Offset(r.pgf.Tok, r.node.Pos())
+		if err != nil {
+			return "", err
+		}
+		docCommentLen := nodeOff - startOff
+		return text[:docCommentLen] + r.tok.String() + " " + text[docCommentLen:], nil
+	}
+	return text, nil
 }
 
 // ranges returns the source spans of the given moving ranges.
@@ -715,26 +1082,39 @@ func ranges(movingRanges []movingRange) []astutil.Range {
 // extractMovingDeclarations returns the declarations to move, in file order.
 // If all specs of a GenDecl are moving, its range covers the whole GenDecl;
 // otherwise each moving spec gets its own range.
-// TODO(mkalil): Preserve doc comments, trailing comments, and comments between
-// adjacent decls that are both moving.
-func extractMovingDeclarations(srcPkg *cache.Package, moving map[types.Object]bool) ([]movingRange, error) {
+func extractMovingDeclarations(srcPkg *cache.Package, moving set.Set[types.Object]) ([]movingRange, error) {
 	var (
 		info         = srcPkg.TypesInfo()
 		movingRanges []movingRange
 	)
 	isMoving := func(id *ast.Ident) bool {
 		obj := info.Defs[id]
-		return obj != nil && moving[obj]
+		return obj != nil && moving.Contains(obj)
 	}
 	for _, pgf := range srcPkg.CompiledGoFiles() {
-		addMovingRange := func(n ast.Node, group *ast.GenDecl) {
-			movingRanges = append(movingRanges, movingRange{pgf: pgf, start: n.Pos(), end: n.End(), group: group})
+		addMovingRange := func(n ast.Node, tok token.Token) {
+			// Include the decl's doc comment.
+			// TODO(hxjiang): consolidate this logic with the logic in hover.go that
+			// finds the comments associated with a node.
+			start := n.Pos()
+			if doc := astutil.DocComment(n); doc != nil {
+				start = doc.Pos()
+			}
+			// Include a trailing comment on the node's last line.
+			end := n.End()
+			comments := pgf.File.Comments
+			// Find the first comment that is located after the end of the node.
+			i := sort.Search(len(comments), func(i int) bool { return comments[i].Pos() >= end })
+			if i < len(comments) && safetoken.Line(pgf.Tok, comments[i].Pos()) == safetoken.Line(pgf.Tok, end) {
+				end = comments[i].End()
+			}
+			movingRanges = append(movingRanges, movingRange{pgf: pgf, node: n, start: start, end: end, tok: tok})
 		}
 		for _, decl := range pgf.File.Decls {
 			switch decl := decl.(type) {
 			case *ast.FuncDecl:
 				if isMoving(decl.Name) {
-					addMovingRange(decl, nil)
+					addMovingRange(decl, token.ILLEGAL)
 				}
 			case *ast.GenDecl:
 				var movingSpecs []ast.Spec
@@ -745,7 +1125,15 @@ func extractMovingDeclarations(srcPkg *cache.Package, moving map[types.Object]bo
 							movingSpecs = append(movingSpecs, spec)
 						}
 					case *ast.ValueSpec:
-						if slices.ContainsFunc(spec.Names, isMoving) {
+						// Moving only some of the names in a spec, as in moving
+						// "a" from "var a, b = 1, 2", is not supported.
+						if i := slices.IndexFunc(spec.Names, isMoving); i >= 0 {
+							if j := slices.IndexFunc(spec.Names, func(id *ast.Ident) bool {
+								return id.Name != "_" && !isMoving(id)
+							}); j >= 0 {
+								return nil, fmt.Errorf("cannot move %s: it is declared together with %s, which is not moving",
+									spec.Names[i].Name, spec.Names[j].Name)
+							}
 							movingSpecs = append(movingSpecs, spec)
 						}
 					}
@@ -754,10 +1142,10 @@ func extractMovingDeclarations(srcPkg *cache.Package, moving map[types.Object]bo
 					continue
 				}
 				if len(movingSpecs) == len(decl.Specs) {
-					addMovingRange(decl, nil) // the whole declaration moves
+					addMovingRange(decl, token.ILLEGAL) // the whole declaration moves
 				} else {
 					for _, spec := range movingSpecs {
-						addMovingRange(spec, decl)
+						addMovingRange(spec, decl.Tok)
 					}
 				}
 			}
@@ -768,13 +1156,13 @@ func extractMovingDeclarations(srcPkg *cache.Package, moving map[types.Object]bo
 
 // writeNewDestFile reports edits needed to write a header with copyright, build
 // constraints, and package declaration to a new file.
-func writeNewDestFile(srcPkg, destPkg *cache.Package, srcPGF *parsego.File) ([]protocol.TextEdit, error) {
+func writeNewDestFile(srcPkg *cache.Package, srcPGF *parsego.File, dest moveDest) ([]protocol.TextEdit, error) {
 	var (
 		edits     []protocol.TextEdit
 		headerBuf bytes.Buffer
 	)
 	// Add copyright and build constraints if same package move.
-	if srcPkg.Metadata().ID == destPkg.Metadata().ID {
+	if dest.pkg != nil && srcPkg.Metadata().PkgPath == dest.pkgPath {
 		if c := CopyrightComment(srcPGF.File); c != nil {
 			text, err := srcPGF.NodeText(c)
 			if err != nil {
@@ -794,7 +1182,7 @@ func writeNewDestFile(srcPkg, destPkg *cache.Package, srcPGF *parsego.File) ([]p
 		}
 	}
 	// Add package clause
-	fmt.Fprintf(&headerBuf, "package %s\n\n", destPkg.Types().Name())
+	fmt.Fprintf(&headerBuf, "package %s\n\n", dest.pkgName)
 	edits = append(edits, protocol.TextEdit{
 		Range:   protocol.Range{},
 		NewText: headerBuf.String(),
@@ -802,51 +1190,75 @@ func writeNewDestFile(srcPkg, destPkg *cache.Package, srcPGF *parsego.File) ([]p
 	return edits, nil
 }
 
-// updateSrcDestImports returns:
-// - destAddImportEdits: text edits to add imports to the destination file
-// - srcDeleteImportEdits: text edits to remove unused imports from srcPGF
+// updateSrcDestImports records edits to remove imports that become unused
+// in each source file, and to add the imports needed by the moving
+// declarations to the destination file, destURI.
 // It only handles packages that are used by the moving declarations.
 // Note: destPGF may be nil if the target destination file is a new file.
-func updateSrcDestImports(srcPkg, destPkg *cache.Package, srcPGF, destPGF *parsego.File, declRanges []astutil.Range) (
-	destAddImportEdits []protocol.TextEdit,
-	srcDeleteImportEdits []protocol.TextEdit,
-	err error,
-) {
-	adds, deletes, err := findImportChanges(srcPGF.File, srcPkg.TypesInfo(), declRanges...)
-	if err != nil {
-		return nil, nil, err
-	}
-	// Do not add a self-import of destPkg to the destination file.
-	// (findImportEdits may return a dest import if the dest package is referenced
-	// as part of some moving declaration.)
-	var filteredAdds []*ast.ImportSpec
-	for _, spec := range adds {
-		if pkgName := srcPkg.TypesInfo().PkgNameOf(spec); pkgName != nil &&
-			pkgName.Imported().Path() == string(destPkg.Metadata().PkgPath) {
+func updateSrcDestImports(srcPkg *cache.Package, dest moveDest, destPGF *parsego.File, destFH file.Handle, movingRanges []movingRange, edits map[protocol.DocumentURI][]protocol.TextEdit) error {
+	// Imports belong to a file, so find the import changes separately for each
+	// source file that has moving declarations.
+	destURI := destFH.URI()
+	var adds []*ast.ImportSpec
+	type importKey struct{ name, path string }
+	seen := make(set.Set[importKey]) // imports already in adds
+	for _, curPGF := range srcPkg.CompiledGoFiles() {
+		var curFileRanges []astutil.Range
+		for _, r := range movingRanges {
+			if r.pgf == curPGF {
+				curFileRanges = append(curFileRanges, r.Range())
+			}
+		}
+		if len(curFileRanges) == 0 {
+			// Not moving anything from current file.
 			continue
 		}
-		filteredAdds = append(filteredAdds, spec)
+		destAdds, srcDeletes, err := findImportChanges(curPGF.File, srcPkg.TypesInfo(), curFileRanges...)
+		if err != nil {
+			return err
+		}
+		if len(srcDeletes) > 0 {
+			edits[curPGF.URI] = append(edits[curPGF.URI], importDeletesEdits(curPGF, srcDeletes)...)
+		}
+		// Several source files may import the same package but we should add it only once.
+		for _, spec := range destAdds {
+			key := importKey{path: spec.Path.Value}
+			if spec.Name != nil {
+				key.name = spec.Name.Name
+			}
+			if seen.Insert(key) {
+				// Do not add a self-import of destPkg to the destination file.
+				// (findImportChanges may return a dest import if the dest package is referenced
+				// as part of some moving declaration.)
+				pkgName := srcPkg.TypesInfo().PkgNameOf(spec)
+				if pkgName != nil && pkgName.Imported().Path() == string(dest.pkgPath) {
+					continue
+				}
+				// An imported name must not also be declared in the package block.
+				if pkgName != nil && dest.pkg != nil && dest.pkg.Types().Scope().Lookup(pkgName.Name()) != nil {
+					return fmt.Errorf("cannot move: the moving code needs an import named %s, but %s is already declared in package %s", pkgName.Name(), pkgName.Name(), dest.pkgName)
+				}
+				adds = append(adds, spec)
+			}
+		}
 	}
-	adds = filteredAdds
-
-	srcDeleteImportEdits = importDeletesEdits(srcPGF, deletes)
 	if destPGF != nil {
 		// Destination file already exists: calculate text edits via addImport,
 		// which wraps refactor.AddImport.
 		for _, spec := range adds {
 			path, err := strconv.Unquote(spec.Path.Value)
 			if err != nil {
-				return nil, nil, err
+				return err
 			}
 			name := ""
 			if spec.Name != nil {
 				name = spec.Name.Name
 			}
-			_, impEdits, err := addImport(destPkg.TypesInfo(), destPGF, name, path, "", destPGF.File.FileEnd-1)
+			_, impEdits, err := addImport(dest.pkg.TypesInfo(), destPGF, name, path, "", destPGF.File.FileEnd-1)
 			if err != nil {
-				return nil, nil, err
+				return err
 			}
-			destAddImportEdits = append(destAddImportEdits, impEdits...)
+			edits[destURI] = append(edits[destURI], impEdits...)
 		}
 	} else if len(adds) > 0 {
 		// Destination file is new: insert imports at start of file.
@@ -860,18 +1272,18 @@ func updateSrcDestImports(srcPkg, destPkg *cache.Package, srcPGF, destPGF *parse
 			}
 		}
 		buf.WriteString(")\n\n")
-		destAddImportEdits = append(destAddImportEdits, protocol.TextEdit{
+		edits[destURI] = append(edits[destURI], protocol.TextEdit{
 			Range:   protocol.Range{},
 			NewText: buf.String(),
 		})
 	}
 
-	return destAddImportEdits, srcDeleteImportEdits, nil
+	return nil
 }
 
 // addImport wraps [refactor.AddImport] and converts the resulting edits to [protocol.TextEdit]s.
-func addImport(info *types.Info, pgf *parsego.File, preferredName, pkgPath, member string, pos token.Pos) (string, []protocol.TextEdit, error) {
-	prefix, impEdits := refactor.AddImport(info, pgf.File, preferredName, pkgPath, member, pos)
+func addImport(info *types.Info, pgf *parsego.File, preferredName, pkgPath, member string, poses ...token.Pos) (string, []protocol.TextEdit, error) {
+	prefix, impEdits := refactor.AddImport(info, pgf.File, preferredName, pkgPath, member, poses...)
 	pedits, err := pgf.ProtocolTextEdits(impEdits)
 	if err != nil {
 		return "", nil, err
@@ -888,23 +1300,23 @@ func addImport(info *types.Info, pgf *parsego.File, preferredName, pkgPath, memb
 // It also adds imports for the dest package in files that reference a moving
 // decl and removes imports for the source package in files whose only
 // reference to the source package is a reference to a moving decl.
-func updateRefsToMoving(ctx context.Context, snapshot *cache.Snapshot, srcPkg, destPkg *cache.Package, srcPGF *parsego.File, moving map[types.Object]bool, movingDeclsRanges []astutil.Range, edits map[protocol.DocumentURI][]protocol.TextEdit,
+func updateRefsToMoving(ctx context.Context, snapshot *cache.Snapshot, srcPkg *cache.Package, dest moveDest, srcPGF *parsego.File, moving set.Set[types.Object], movingDeclsRanges []astutil.Range, edits map[protocol.DocumentURI][]protocol.TextEdit,
 ) error {
 	var (
 		srcPkgPath  = string(srcPkg.Metadata().PkgPath)
-		destPkgPath = string(destPkg.Metadata().PkgPath)
-		destPkgName = string(destPkg.Metadata().Name)
+		destPkgPath = string(dest.pkgPath)
+		destPkgName = string(dest.pkgName)
 	)
 	// For a same-package move, we don't need to update any references.
 	if srcPkgPath == destPkgPath {
 		return nil
 	}
 
-	movingNames := make(map[string]bool)
+	movingNames := make(set.Set[string])
 	for obj := range moving {
 		// Only rewrite references to package-level symbols (i.e. not methods).
 		if typesinternal.IsPackageLevel(obj) {
-			movingNames[obj.Name()] = true
+			movingNames.Insert(obj.Name())
 		}
 	}
 	if len(movingNames) == 0 {
@@ -921,7 +1333,7 @@ func updateRefsToMoving(ctx context.Context, snapshot *cache.Snapshot, srcPkg, d
 			obj.Pkg() != nil &&
 			obj.Pkg().Path() == srcPkgPath &&
 			typesinternal.IsPackageLevel(obj) &&
-			movingNames[obj.Name()]
+			movingNames.Contains(obj.Name())
 	}
 
 	// Rewrite references to objects in the moving set that are located
@@ -940,7 +1352,7 @@ func updateRefsToMoving(ctx context.Context, snapshot *cache.Snapshot, srcPkg, d
 	// Track seen files because pkgs may include both an ordinary package (e.g. "p")
 	// and its internal test variant (e.g. "p [p.test]"), which have the same non-test
 	// CompiledGoFiles. Processing a file more than once would produce duplicate edits.
-	seenFiles := make(map[protocol.DocumentURI]bool)
+	seenFiles := make(set.Set[protocol.DocumentURI])
 	for _, curPkg := range pkgs {
 		var (
 			curInfo   = curPkg.TypesInfo()
@@ -950,10 +1362,9 @@ func updateRefsToMoving(ctx context.Context, snapshot *cache.Snapshot, srcPkg, d
 		)
 
 		for _, curPgf := range curPkg.CompiledGoFiles() {
-			if seenFiles[curPgf.URI] {
+			if !seenFiles.Insert(curPgf.URI) {
 				continue
 			}
-			seenFiles[curPgf.URI] = true
 
 			var fileEdits []protocol.TextEdit
 			if isSrcPkg {
@@ -989,32 +1400,30 @@ func updateSrcFileRefs(info *types.Info, pgf *parsego.File, destPkgName, destPkg
 		return false
 	}
 
-	var (
-		edits           []protocol.TextEdit
-		addedDestImport bool
-		destPrefix      string
-	)
-	for cur := range pgf.Cursor().Preorder((*ast.Ident)(nil)) {
-		id := cur.Node().(*ast.Ident)
+	var positions []token.Pos // start poses of identifiers, re"()Foo"
+	for id := range cursorutil.PreorderFor[*ast.Ident](pgf.Cursor()) {
 		if inSkipRanges(id.Pos()) || !isMovingObj(info.Uses[id]) {
 			continue
 		}
-		if !addedDestImport {
-			prefix, impEdits, err := addImport(info, pgf, destPkgName, destPkgPath, id.Name, id.Pos())
-			if err != nil {
-				return nil, err
-			}
-			edits = append(edits, impEdits...)
-			addedDestImport = true
-			destPrefix = prefix
-		}
-		idRng, err := pgf.NodeRange(id)
+		positions = append(positions, id.Pos())
+	}
+	if len(positions) == 0 { // no reference of moved symbols
+		return nil, nil
+	}
+
+	prefix, edits, err := addImport(info, pgf, destPkgName, destPkgPath, "", positions...)
+	if err != nil {
+		return nil, err
+	}
+	// Insert prefix "dest." in front of the moved idents. Foo -> dest.Foo
+	for _, pos := range positions {
+		rng, err := pgf.PosRange(pos, pos)
 		if err != nil {
 			return nil, err
 		}
 		edits = append(edits, protocol.TextEdit{
-			Range:   idRng,
-			NewText: destPrefix + id.Name,
+			Range:   rng,
+			NewText: prefix,
 		})
 	}
 	return edits, nil
@@ -1028,82 +1437,78 @@ func updateSrcFileRefs(info *types.Info, pgf *parsego.File, destPkgName, destPkg
 //
 // If all uses of srcPkg in pgf are removed by this transformation, the unused
 // srcPkg import is also deleted.
+//
 // TODO(mkalil): This doesn't handle references via dot imports. But they are rare. Maybe
 // we should just reject if the srcPkg is dot-imported?
 func updatePkgQualifiedRefs(info *types.Info, pgf *parsego.File, srcPkgPath, destPkgName, destPkgPath string, isDestPkg bool, isMovingObj func(types.Object) bool,
 ) ([]protocol.TextEdit, error) {
-	// Count total uses of srcPkg's PkgName(s) in pgf so we can detect if its
-	// import becomes unused after rewriting references to moving symbols.
+	// Count remaining uses of srcPkg's PkgName(s) in pgf so we can detect if
+	// its import becomes unused after rewriting references to moving symbols.
 	//
 	// Uses are counted per PkgName (i.e. per import spec) rather than with a
 	// single counter because pgf may import srcPkg more than once under different
 	// names. Each import spec can only be deleted if all of its own uses are
 	// removed.
-	totalPkgUses := make(map[*types.PkgName]int)
-	for cur := range pgf.Cursor().Preorder((*ast.Ident)(nil)) {
-		id := cur.Node().(*ast.Ident)
-		if pkgName, ok := info.Uses[id].(*types.PkgName); ok && pkgName.Imported().Path() == srcPkgPath {
-			totalPkgUses[pkgName]++
-		}
-	}
-
 	var (
-		edits          []protocol.TextEdit
-		removedPkgUses = make(map[*types.PkgName]int)
-		addedImport    bool
-		destPrefix     string
+		starts           []token.Pos // start poses of the qualifier, re"()src."
+		ends             []token.Pos // end poses of the qualifier, re"src.()"
+		remainingPkgUses = make(map[*types.PkgName]int)
 	)
-	for cur := range pgf.Cursor().Preorder((*ast.SelectorExpr)(nil)) {
-		sel := cur.Node().(*ast.SelectorExpr)
-		if !isMovingObj(info.Uses[sel.Sel]) {
-			continue
-		}
-		xId, ok := sel.X.(*ast.Ident)
+	for sel := range cursorutil.PreorderFor[*ast.SelectorExpr](pgf.Cursor()) {
+		xID, ok := sel.X.(*ast.Ident)
 		if !ok {
 			continue
 		}
-		pkgName, ok := info.Uses[xId].(*types.PkgName)
+		pkgName, ok := info.Uses[xID].(*types.PkgName)
 		if !ok || pkgName.Imported().Path() != srcPkgPath {
 			continue
 		}
-		removedPkgUses[pkgName]++
 
-		rng, err := pgf.NodeRange(sel) // replace the range of the entire selector (src.Foo) with either Foo or dest.Foo
+		if isMovingObj(info.Uses[sel.Sel]) {
+			starts = append(starts, sel.Pos())
+			ends = append(ends, sel.Sel.Pos())
+		} else {
+			remainingPkgUses[pkgName]++
+		}
+	}
+	if len(starts) == 0 {
+		return nil, nil // no moving references in this file; nothing to rewrite or delete
+	}
+
+	var (
+		edits  []protocol.TextEdit
+		prefix string
+	)
+	if isDestPkg { // Inside destPkg: drop the package qualifier (src.Foo -> Foo).
+		prefix = ""
+	} else { // In an external package: rewrite qualifier (src.Foo -> dest.Foo) and add import of destPkg.
+		destPrefix, impEdits, err := addImport(info, pgf, destPkgName, destPkgPath, "", starts...)
 		if err != nil {
 			return nil, err
 		}
-
-		if isDestPkg {
-			// Inside destPkg: drop the package qualifier (src.Foo -> Foo).
-			edits = append(edits, protocol.TextEdit{
-				Range:   rng,
-				NewText: sel.Sel.Name,
-			})
-		} else {
-			// In a non-destPkg package: rewrite qualifier (src.Foo -> dest.Foo)
-			// and add an import of destPkg.
-			if !addedImport {
-				var impEdits []protocol.TextEdit
-				destPrefix, impEdits, err = addImport(info, pgf, destPkgName, destPkgPath, sel.Sel.Name, sel.Pos())
-				if err != nil {
-					return nil, err
-				}
-				edits = append(edits, impEdits...)
-				addedImport = true
-			}
-			edits = append(edits, protocol.TextEdit{
-				Range:   rng,
-				NewText: destPrefix + sel.Sel.Name,
-			})
-		}
+		prefix = destPrefix
+		edits = append(edits, impEdits...)
 	}
 
-	// If srcPkg has no remaining uses in pgf, remove its import spec.
+	// Replace the package qualifier span [start, end) (e.g. "src.") with
+	// prefix (e.g. "dest." in external packages, or "" inside destPkg).
+	for i := range starts {
+		rng, err := pgf.PosRange(starts[i], ends[i])
+		if err != nil {
+			return nil, err
+		}
+		edits = append(edits, protocol.TextEdit{
+			Range:   rng,
+			NewText: prefix,
+		})
+	}
+
+	// If an import of srcPkg has no remaining uses in pgf, remove its spec.
 	var unusedSpecs []*ast.ImportSpec
 	for _, spec := range pgf.File.Imports {
 		if pkgName := info.PkgNameOf(spec); pkgName != nil &&
-			removedPkgUses[pkgName] > 0 &&
-			removedPkgUses[pkgName] == totalPkgUses[pkgName] {
+			pkgName.Imported().Path() == srcPkgPath &&
+			remainingPkgUses[pkgName] == 0 {
 			unusedSpecs = append(unusedSpecs, spec)
 		}
 	}

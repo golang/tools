@@ -1,0 +1,69 @@
+Tests that resolve target matches unexported fields and methods following
+Go's visibility rules: a target resolves only if the equivalent selector would
+compile in the searched package.
+
+-- flags --
+-ignore_extra_diags
+
+-- go.mod --
+module mod.test/visibility
+
+go 1.25
+
+-- a/a.go --
+package a
+
+type Secret struct {
+	hidden  int //@target(Secret_hidden, "mod.test/visibility/a", "hidden", "hidden")
+	Exposed int //@target(Secret_Exposed, "mod.test/visibility/a", "Exposed", "Exposed")
+}
+
+func (Secret) hiddenMethod() {} //@target(Secret_hiddenMethod, "mod.test/visibility/a", "hiddenMethod", "hiddenMethod")
+
+// Also test top level unexported symbols.
+type unexp struct {
+	hidden  int //@target(unexp_hidden, "mod.test/visibility/a", "hidden", "hidden")
+}
+
+func (unexp) hiddenMethod() {} //@target(unexp_hiddenMethod, "mod.test/visibility/a", "hiddenMethod", "hiddenMethod")
+
+// Searching package a: a's own unexported names are visible.
+//@resolvetarget("Secret.hidden", "mod.test/visibility/a", Secret_hidden)
+//@resolvetarget("a.Secret.hiddenMethod", "", Secret_hiddenMethod)
+//@resolvetarget("a.unexp.hidden", "", unexp_hidden)
+//@resolvetarget("a.unexp.hiddenMethod", "", unexp_hiddenMethod)
+
+-- q/ --
+
+// Accessing the unexported names directly from outside of their package works.
+//@resolvetarget("a.Secret.hidden", "", Secret_hidden)
+//@resolvetarget("a.Secret.hiddenMethod", "", Secret_hiddenMethod)
+//@resolvetarget("a.unexp.hidden", "", unexp_hidden)
+//@resolvetarget("a.unexp.hiddenMethod", "", unexp_hiddenMethod)
+
+-- b/b.go --
+package b
+
+import "mod.test/visibility/a"
+
+// Searching package b: a's exported names are visible...
+type HasField struct{ F a.Secret }
+
+//@resolvetarget("HasField.F.Exposed", "mod.test/visibility/b", Secret_Exposed)
+
+// ...but a's unexported names are not.
+
+// Through a field of type a.Secret.
+//@resolvetarget("HasField.F.hidden", "mod.test/visibility/b", err="F has no field or method hidden")
+//@resolvetarget("HasField.F.hiddenMethod", "mod.test/visibility/b", err="F has no field or method hiddenMethod")
+
+// Through an embedded a.Secret.
+type Embeds struct{ a.Secret }
+
+//@resolvetarget("Embeds.hidden", "mod.test/visibility/b", err="Embeds has no field or method hidden")
+//@resolvetarget("Embeds.hiddenMethod", "mod.test/visibility/b", err="Embeds has no field or method hiddenMethod")
+
+// Through a type defined in b whose underlying struct is a.Secret's.
+type Defined a.Secret
+
+//@resolvetarget("Defined.hidden", "mod.test/visibility/b", err="Defined has no field or method hidden")

@@ -19,28 +19,25 @@ func labelToAttribute(l label.Label) (otlpAttribute, bool) {
 
 	switch key := key.(type) {
 	case *keys.Int:
-		v = otlpAttributeValue{IntValue: varOf(intAsString(key.From(l)))}
+		v = otlpAttributeValue{IntValue: new(intAsString(key.From(l)))}
 	case *keys.Uint:
-		v = otlpAttributeValue{IntValue: varOf(intAsString(key.From(l)))}
+		v = otlpAttributeValue{IntValue: new(intAsString(key.From(l)))}
 	case *keys.Float:
-		v = otlpAttributeValue{DoubleValue: varOf(key.From(l))}
+		v = otlpAttributeValue{DoubleValue: new(key.From(l))}
 	case *keys.String:
-		v = otlpAttributeValue{StringValue: varOf(key.From(l))}
+		v = otlpAttributeValue{StringValue: new(key.From(l))}
 	case *keys.Error:
 		if err := key.From(l); err != nil {
-			v = otlpAttributeValue{StringValue: varOf(err.Error())}
+			v = otlpAttributeValue{StringValue: new(err.Error())}
 		}
 	case *keys.Value:
-		v = otlpAttributeValue{StringValue: varOf(fmt.Sprint(key.From(l)))}
+		v = otlpAttributeValue{StringValue: new(fmt.Sprint(key.From(l)))}
 	default:
 		if l.Valid() {
-			v = otlpAttributeValue{StringValue: varOf(fmt.Sprint(l))}
+			v = otlpAttributeValue{StringValue: new(fmt.Sprint(l))}
 		}
 	}
 
 	hasValue := v.StringValue != nil || v.IntValue != nil || v.DoubleValue != nil
 	return otlpAttribute{Key: key.Name(), Value: v}, hasValue
 }
-
-// TODO(adonovan): use go1.26 new(expr)
-func varOf[T any](x T) *T { return &x }

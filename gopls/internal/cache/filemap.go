@@ -14,12 +14,12 @@ import (
 )
 
 // A fileMap maps files in the snapshot, with some additional bookkeeping:
-// It keeps track of overlays as well as directories containing any observed
-// file.
+// It keeps track of overlays as well as directories containing any existing
+// observed file.
 type fileMap struct {
 	files    *persistent.Map[protocol.DocumentURI, file.Handle]
 	overlays *persistent.Map[protocol.DocumentURI, *overlay] // the subset of files that are overlays
-	dirs     *persistent.Set[string]                         // all dirs containing files; if nil, dirs have not been initialized
+	dirs     *persistent.Set[string]                         // all dirs containing existing files; if nil, dirs have not been initialized
 }
 
 func newFileMap() *fileMap {
@@ -85,9 +85,14 @@ func (m *fileMap) all() iter.Seq2[protocol.DocumentURI, file.Handle] {
 
 // set stores the given file handle for key, updating overlays and directories
 // accordingly.
+//
+// Non-existent (including errant) file handles are still recorded in files so
+// that [Snapshot.ReadFile] observes each URI at most once and consistently
+// reports the same error for the lifetime of the snapshot; however, their
+// directories are not added to dirs to avoid watching absent directories
+// (trading off [Session.ExpandModificationsToDirectories] expansion for dirs
+// with no existing files).
 func (m *fileMap) set(key protocol.DocumentURI, fh file.Handle) {
-	m.files.Set(key, fh, nil)
-
 	// update overlays
 	if o, ok := fh.(*overlay); ok {
 		m.overlays.Set(key, o, nil)
@@ -98,9 +103,11 @@ func (m *fileMap) set(key protocol.DocumentURI, fh file.Handle) {
 	}
 
 	// update dirs, if they have been computed
-	if m.dirs != nil {
+	if m.dirs != nil && fileExists(fh) {
 		m.addDirs(key)
 	}
+
+	m.files.Set(key, fh, nil)
 }
 
 // addDirs adds all directories containing u to the dirs set.
@@ -137,15 +144,18 @@ func (m *fileMap) getOverlays() []*overlay {
 	return overlays
 }
 
-// getDirs reports returns the set of dirs observed by the fileMap.
+// getDirs returns the set of dirs containing existing files observed by the
+// fileMap.
 //
 // This operation mutates the fileMap.
 // The result must not be mutated by the caller.
 func (m *fileMap) getDirs() *persistent.Set[string] {
 	if m.dirs == nil {
 		m.dirs = new(persistent.Set[string])
-		for uri := range m.files.All() {
-			m.addDirs(uri)
+		for uri, fh := range m.files.All() {
+			if fileExists(fh) {
+				m.addDirs(uri)
+			}
 		}
 	}
 	return m.dirs

@@ -143,6 +143,7 @@ const (
 	Govulncheck            DiagnosticSource = "govulncheck"
 	TemplateError          DiagnosticSource = "template"
 	WorkFileError          DiagnosticSource = "go.work file"
+	VetFileError           DiagnosticSource = "go.vet file"
 )
 
 // A SuggestedFix represents a suggested fix (for a diagnostic)

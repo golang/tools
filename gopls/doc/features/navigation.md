@@ -84,7 +84,7 @@ Client support:
   or `Find all References` to open the references panel.
 - **Emacs + eglot**: Via [`xref` package](https://www.gnu.org/software/emacs/manual/html_node/emacs/Xref.html): use `M-x xref-find-references`.
 - **Vim + coc.nvim**: ??
-- **CLI**: `gopls references file.go:#offset`
+- **CLI**: `gopls references [target-query-flags] target`
 
 ## Implementation
 
@@ -148,7 +148,7 @@ Functions, `func` types, and dynamic function calls are matched using signatures
   and dynamic call expressions.
 - When invoked on the `func` token of a **signature type**,
   it returns the locations of the matching concrete function definitions.
-- When invoked on the `(` token of a **dynamic function call**,
+- When invoked on the `(` token (or called identifier) of a **dynamic function call**,
   it returns the locations of the matching concrete function
   definitions.
 
@@ -171,7 +171,7 @@ Client support:
 - **VS Code**: Use [Go to Implementations](https://code.visualstudio.com/docs/editor/editingevolved#_go-to-implementation) (`⌘F12`).
 - **Emacs + eglot**: Use `M-x eglot-find-implementation`.
 - **Vim + coc.nvim**: ??
-- **CLI**: `gopls implementation file.go:#offset`
+- **CLI**: `gopls implementation [target-query-flags] [<target>]`
 
 
 ## Type Definition
@@ -337,4 +337,4 @@ Caveats:
 Client support:
 - **VS Code**: `Show Type Hierarchy` menu item opens [Type hierarchy view](https://code.visualstudio.com/docs/java/java-editing#_type-hierarchy) (note: docs refer to Java but the idea is the same for Go).
 - **Emacs + eglot**: Support added in March 2025. Use `M-x eglot-show-call-hierarchy`.
-- **CLI**: not yet supported.
+- **CLI**: `gopls super-types [super-types-flags] [<target>]` and `gopls sub-types [sub-types-flags] [<target>]`

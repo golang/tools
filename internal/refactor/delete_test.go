@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/format"
+	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -16,6 +17,7 @@ import (
 	"testing"
 
 	"golang.org/x/tools/go/ast/inspector"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/diff"
 	"golang.org/x/tools/internal/refactor"
 )
@@ -463,7 +465,15 @@ func TestDeleteVar(t *testing.T) {
 		},
 		{
 			"package p; func _() { v := fx() }",
-			"package p; func _() { _ = fx() }",
+			"package p; func _() { fx() }",
+		},
+		{
+			"package p; func _() { v := len(fx()) }",
+			"package p; func _() { _ = len(fx()) }",
+		},
+		{
+			"package p; func _() { v := int(fx()) }",
+			"package p; func _() { _ = int(fx()) }",
 		},
 		{
 			"package p; func _() { v := 1 // comment\n }",
@@ -487,13 +497,69 @@ func TestDeleteVar(t *testing.T) {
 		},
 		{
 			"package p; func _() { switch v := fx(); cond {} }",
-			"package p; func _() { switch _ = fx(); cond {} }",
+			"package p; func _() { switch fx(); cond {} }",
 		},
 		{
 			"package p; func _() { for v := 0; ; {} }",
 			"package p; func _() { for {} }",
 		},
+		{
+			"package p; func _() { _, v := fx(), 1 }",
+			"package p; func _() { fx() }",
+		},
+		{
+			"package p; func _() { v, _ := 1, fx() }",
+			"package p; func _() { fx() }",
+		},
+		{
+			"package p; func _() { var x int; x, v := 0, 1 }",
+			"package p; func _() { var x int; x = 0 }",
+		},
+		{
+			"package p; func _() { var x int; v, x := f() }",
+			"package p; func _() { var x int; _, x = f() }",
+		},
+		{
+			"package p; func _() { v = 0 }",
+			"package p; func _() {}",
+		},
+		{
+			"package p; func _() { v = fx() }",
+			"package p; func _() { fx() }",
+		},
+		{
+			"package p; func _() { v, _ = f() }",
+			"package p; func _() { f() }",
+		},
+		{
+			"package p; func _() { v, x = 0, 1 }",
+			"package p; func _() { x = 1 }",
+		},
+		{
+			"package p; func _() { v, x = f() }",
+			"package p; func _() { _, x = f() }",
+		},
+		{
+			"package p; func _(a, b []int) { v := copy(a, b) }",
+			"package p; func _(a, b []int) { copy(a, b) }",
+		},
+		{
+			"package p; func _() { v = recover() }",
+			"package p; func _() { recover() }",
+		},
+		{
+			"package p; func _(s []int) { v := append(s, 1) }",
+			"package p; func _(s []int) { _ = append(s, 1) }",
+		},
+		{
+			`package p; import "unsafe"; func _(p *int) { v := unsafe.Slice(p, fx()) }`,
+			`package p; import "unsafe"; func _(p *int) { _ = unsafe.Slice(p, fx()) }`,
+		},
 		// unhandled cases
+		{
+			"package p; func _() { v += 1 }", // compound assignment
+			"package p; func _() { v += 1 }",
+		},
 		{
 			"package p; func _(v int) {}", // parameter
 			"package p; func _(v int) {}",
@@ -517,23 +583,24 @@ func TestDeleteVar(t *testing.T) {
 			fset := token.NewFileSet()
 			f, _ := parser.ParseFile(fset, "p", test.src, parser.ParseComments) // allow errors
 			conf := types.Config{
-				Error: func(err error) {}, // allow errors
+				Error:    func(err error) {}, // allow errors
+				Importer: importer.Default(),
 			}
 			info := &types.Info{
 				Types: make(map[ast.Expr]types.TypeAndValue),
 				Defs:  make(map[*ast.Ident]types.Object),
+				Uses:  make(map[*ast.Ident]types.Object),
 			}
 			files := []*ast.File{f}
 			conf.Check("p", fset, files, info) // ignore error
 
 			curId := func() inspector.Cursor {
-				for curId := range inspector.New(files).Root().Preorder((*ast.Ident)(nil)) {
-					id := curId.Node().(*ast.Ident)
-					if id.Name == "v" && info.Defs[id] != nil {
+				for id, curId := range cursorutil.PreorderFor[*ast.Ident](inspector.New(files).Root()) {
+					if id.Name == "v" {
 						return curId
 					}
 				}
-				t.Fatalf("can't find Defs[v]")
+				t.Fatalf("can't find Ident[v]")
 				panic("unreachable")
 			}()
 			tokFile := fset.File(f.Pos())
@@ -615,13 +682,217 @@ func f() {
 		t.Fatal("decl not found")
 	}
 	tokFile := fset.File(f.FileStart)
-	got := []byte(src)
-	edits := refactor.DeleteDecl(tokFile, curDecl)
-	for i := len(edits) - 1; i >= 0; i-- {
-		start, end := tokFile.Offset(edits[i].Pos), tokFile.Offset(edits[i].End)
-		got = slices.Concat(got[:start], edits[i].NewText, got[end:])
-	}
+	got := applyEdits(tokFile, src, refactor.DeleteDecl(tokFile, curDecl))
 	if string(got) != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
+}
+
+func TestDeleteStructField(t *testing.T) {
+	// In each test, the field named v is deleted.
+	for i, test := range []struct {
+		src, want string
+	}{
+		// single-line structs
+		{
+			"package p; type T struct { v int }",
+			"package p; type T struct {}",
+		},
+		{
+			"package p; type T struct { v int; b int }",
+			"package p; type T struct { b int }",
+		},
+		{
+			"package p; type T struct { a int; v int }",
+			"package p; type T struct { a int }",
+		},
+		{
+			"package p; type T struct { a int; v int; b int }",
+			"package p; type T struct { a int; b int }",
+		},
+		{
+			`package p; type T struct { v int "tag"; b int }`,
+			"package p; type T struct { b int }",
+		},
+		// fields that declare multiple names
+		{
+			"package p; type T struct { v, b int }",
+			"package p; type T struct { b int }",
+		},
+		{
+			"package p; type T struct { a, v int }",
+			"package p; type T struct { a int }",
+		},
+		{
+			"package p; type T struct { a, v, b int }",
+			"package p; type T struct { a, b int }",
+		},
+		{
+			"package p; type T struct { a, v, b int; c int }",
+			"package p; type T struct { a, b int; c int }",
+		},
+		// nested and local struct types
+		{
+			"package p; type T struct { a struct { v int; b int } }",
+			"package p; type T struct { a struct { b int } }",
+		},
+		{
+			"package p; func _() { type T struct { a int; v int } }",
+			"package p; func _() { type T struct { a int } }",
+		},
+		{
+			"package p; var x struct { v int; b int }",
+			"package p; var x struct { b int }",
+		},
+		// comments
+		{
+			`package p
+type T struct {
+	// doc v
+	v int // comment v
+	// doc b
+	b int // comment b
+}`,
+			`package p
+type T struct {
+	// doc b
+	b int // comment b
+}`,
+		},
+		{
+			`package p
+type T struct {
+	// doc a
+	a int // comment a
+	// doc v
+	v int // comment v
+}`,
+			// The blank line before } is a known flaw; see TODO in DeleteStructField.
+			`package p
+type T struct {
+	// doc a
+	a int // comment a
+
+}`,
+		},
+		{
+			`package p
+type T struct {
+	a int /* comment a */ /* another */
+	v int
+}`,
+			// The blank line before } is a known flaw; see TODO in DeleteStructField.
+			`package p
+type T struct {
+	a int /* comment a */ /* another */
+
+}`,
+		},
+		{
+			`package p
+type T struct {
+	a int
+
+	// Free-floating comment.
+
+	// doc v
+	v int
+}`,
+			// The blank line before } is a known flaw; see TODO in DeleteStructField.
+			`package p
+type T struct {
+	a int
+
+	// Free-floating comment.
+
+}`,
+		},
+		{
+			`package p
+type T struct {
+	a struct {
+		x int // comment x
+	}
+	// doc v
+	v int
+}`,
+			// The blank line before } is a known flaw; see TODO in DeleteStructField.
+			`package p
+type T struct {
+	a struct {
+		x int // comment x
+	}
+
+}`,
+		},
+		{
+			`package p
+type T struct {
+	v int // comment v
+
+	b int
+}`,
+			`package p
+type T struct {
+	b int
+}`,
+		},
+		{
+			`package p
+type T struct {
+	a, v int // comment
+}`,
+			`package p
+type T struct {
+	a int // comment
+}`,
+		},
+	} {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			t.Logf("src: %s", test.src)
+			fset := token.NewFileSet()
+			f, err := parser.ParseFile(fset, "p.go", test.src, parser.ParseComments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tokFile := fset.File(f.FileStart)
+			root := inspector.New([]*ast.File{f}).Root()
+
+			var curId inspector.Cursor
+			for id, cur := range cursorutil.PreorderFor[*ast.Ident](root) {
+				if id.Name == "v" {
+					curId = cur
+					break
+				}
+			}
+
+			edits := refactor.DeleteStructField(curId)
+
+			got := applyEdits(tokFile, test.src, edits)
+			t.Logf("fixed: %s", got)
+			got, err = format.Source(got)
+			if err != nil {
+				t.Fatalf("format: %v", err)
+			}
+			want, err := format.Source([]byte(test.want))
+			if err != nil {
+				t.Fatalf("formatting want: %v", err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
+func applyEdits(tokFile *token.File, src string, edits []refactor.Edit) []byte {
+	got := []byte(src)
+	for _, edit := range slices.Backward(edits) {
+		var (
+			start = tokFile.Offset(edit.Pos)
+			end   = tokFile.Offset(edit.End)
+		)
+		got = slices.Concat(got[:start], edit.NewText, got[end:])
+	}
+	return got
 }

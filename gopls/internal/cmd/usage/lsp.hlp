@@ -1,0 +1,28 @@
+send raw LSP JSON-RPC messages to gopls
+
+Usage:
+  gopls [flags] lsp [lsp-flags]
+
+The lsp command sends raw LSP JSON-RPC messages (one per line) to gopls
+and writes JSON-RPC responses and workspace/applyEdit requests to stdout.
+The -input flag is required; blank lines in the input are ignored, and
+-input=- flushes each response immediately for streaming callers.
+
+Lifecycle methods (initialize, initialized, shutdown, exit) are managed
+automatically by gopls and must not appear in the input. Server-initiated
+workspace/applyEdit requests are printed to stdout without modifying files on
+disk and are acknowledged automatically; callers must not reply to them.
+
+JSON-RPC error responses from the server are written to stdout and exit 0.
+Invalid input lines or transport errors abort immediately and exit non-zero.
+Failed notifications log to stderr and exit non-zero after remaining input is
+processed (in -remote mode, server-side notification errors are not reported).
+
+Example:
+
+	$ gopls lsp -input=requests.jsonl
+	$ printf '{"jsonrpc":"2.0","id":1,"method":"workspace/symbol","params":{"query":"main"}}\n' | gopls lsp -input=-
+
+lsp-flags:
+  -input=string
+    	read raw JSON-RPC messages from file (or - for stdin)

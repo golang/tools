@@ -183,6 +183,20 @@ func basic_strings_byte_var(s string) bool {
 	return i >= 0
 }
 
+func shadow_byte(s string, b []byte, byte uint8) bool {
+	i := strings.IndexByte(s, byte) // nope: byte is shadowed
+	j := bytes.IndexByte(b, byte)   // nope: byte is shadowed
+	k := bytes.IndexByte(b, ':')    // nope: byte is shadowed
+	l := strings.IndexByte(s, ':')  // want "strings.IndexByte can be simplified using strings.Contains"
+	return i >= 0 || j >= 0 || k >= 0 || l >= 0
+}
+
+func shadow_string(s string, b []byte, string byte) bool {
+	i := strings.LastIndexByte(s, string) // nope: string is shadowed
+	j := bytes.LastIndexByte(b, string)   // want "bytes.LastIndexByte can be simplified using bytes.Contains"
+	return i >= 0 || j >= 0
+}
+
 func strings_byte_nonascii(s string) bool {
 	i := strings.IndexByte(s, 0xff) // want "strings.IndexByte can be simplified using strings.Contains"
 	return i >= 0
@@ -405,6 +419,33 @@ func multiAssign(s, sub string) int {
 		_ = prefix
 	}
 	return ret
+}
+
+// Regression test for golang/go#83247: bytes.Cut returns []byte,
+// so the fix would change the type of l[:i] from line to []byte.
+type line []byte
+
+func (l line) upper() line { return bytes.ToUpper(l) }
+
+func named_bytes_type(l line) line {
+	i := bytes.IndexByte(l, '=') // nope: l[:i] has type line, not []byte
+	if i < 0 {
+		return nil
+	}
+	return l[:i].upper()
+}
+
+func named_bytes_type_contains(l line) bool {
+	i := bytes.IndexByte(l, '=') // want "bytes.IndexByte can be simplified using bytes.Contains"
+	return i >= 0
+}
+
+func type_param[T ~[]byte](b T) T {
+	i := bytes.IndexByte(b, '=') // nope: b[:i] has type T, not []byte
+	if i < 0 {
+		return nil
+	}
+	return b[:i]
 }
 
 func s_modified(s string) string {

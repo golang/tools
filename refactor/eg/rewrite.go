@@ -229,8 +229,7 @@ func (tr *Transformer) apply(f func(reflect.Value) (reflect.Value, bool, map[str
 	case reflect.Struct:
 		changed := false
 		var envp map[string]ast.Expr
-		for i := 0; i < v.NumField(); i++ {
-			e := v.Field(i)
+		for _, e := range v.Fields() {
 			o, localchanged, env := f(e)
 			if localchanged {
 				changed = true
@@ -367,7 +366,7 @@ func (tr *Transformer) subst(env map[string]ast.Expr, pattern, pos reflect.Value
 
 func rvToExpr(rv reflect.Value) ast.Expr {
 	if rv.CanInterface() {
-		if e, ok := rv.Interface().(ast.Expr); ok {
+		if e, ok := reflect.TypeAssert[ast.Expr](rv); ok {
 			return e
 		}
 	}

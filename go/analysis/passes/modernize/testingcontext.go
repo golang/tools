@@ -55,7 +55,7 @@ var TestingContextAnalyzer = &analysis.Analyzer{
 //   - ctx and cancel are declared by the assignment
 //   - the deferred call is the only use of cancel and occurs immediately
 //     after the assignment
-//   - the call is within a test or subtest function
+//   - the call is within a test, subtest, or synctest.Test callback
 //   - the relevant testing.{T,B,F} is named and not shadowed at the call
 func testingContext(pass *analysis.Pass) (any, error) {
 	var (
@@ -129,10 +129,12 @@ calls:
 					// Have: call(..., func(...) { ...context.WithCancel(...)... })
 					obj := typeutil.Callee(info, curFunc.Parent().Node().(*ast.CallExpr))
 					if (typesinternal.IsMethodNamed(obj, "testing", "T", "Run") ||
-						typesinternal.IsMethodNamed(obj, "testing", "B", "Run")) &&
+						typesinternal.IsMethodNamed(obj, "testing", "B", "Run") ||
+						typesinternal.IsFunctionNamed(obj, "testing/synctest", "Test")) &&
 						len(n.Type.Params.List[0].Names) == 1 {
 
-						// Have tb.Run(..., func(..., tb *testing.[TB]) { ...context.WithCancel(...)... }
+						// Have tb.Run(..., func(..., tb *testing.[TB]) { ...context.WithCancel(...)... })
+						// or synctest.Test(t, func(t *testing.T) { ...context.WithCancel(...)... })
 						testObj = info.Defs[n.Type.Params.List[0].Names[0]]
 					}
 				}

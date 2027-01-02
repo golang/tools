@@ -62,7 +62,7 @@
 //		(uncompiled) source code (not yet implemented)
 //
 // If no -s argument is provided, godex will try to find a matching source.
-package main // import "golang.org/x/tools/cmd/godex"
+package main
 
 // BUG(gri): support for -s=source is not yet implemented
 // BUG(gri): gccgo-importing appears to have occasional problems stalling godex; try -s=gc as work-around

@@ -19,6 +19,7 @@ import (
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	typeindexanalyzer "golang.org/x/tools/internal/analysis/typeindex"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/typesinternal"
 	"golang.org/x/tools/internal/typesinternal/typeindex"
@@ -112,8 +113,7 @@ func runAtomic(pass *analysis.Pass) (any, error) {
 	// Such literals don't contain identifiers for their fields, so they don't
 	// appear in the type index's uses of a field object.
 	unkeyedFields := make(map[*types.Var]bool)
-	for curLit := range inspect.Root().Preorder((*ast.CompositeLit)(nil)) {
-		lit := curLit.Node().(*ast.CompositeLit)
+	for lit := range cursorutil.PreorderFor[*ast.CompositeLit](inspect.Root()) {
 		if len(lit.Elts) == 0 {
 			continue
 		}

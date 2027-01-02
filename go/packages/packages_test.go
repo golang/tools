@@ -6,6 +6,7 @@ package packages_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/tools/go/packages"
+	"golang.org/x/tools/internal/gocommand"
 	"golang.org/x/tools/internal/packagepath"
 	"golang.org/x/tools/internal/packagesinternal"
 	"golang.org/x/tools/internal/packagestest"
@@ -38,8 +40,6 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testenv.ExitIfSmallMachine()
-
 	// This executable also behaves as various flavors of
 	// GOPACKAGESDRIVER command for some tests, based on ENTRYPOINT.
 	entrypoint := os.Getenv("ENTRYPOINT")
@@ -50,6 +50,8 @@ func TestMain(m *testing.M) {
 		driver1()
 	case "driver2":
 		driver2()
+	case "driver3":
+		driver3()
 	default:
 		log.Fatalf("unexpected ENTRYPOINT %q", entrypoint)
 	}
@@ -1782,6 +1784,78 @@ func driver2() {
 ]}`)
 }
 
+// driver3 returns a package marked test-only that is imported by one
+// that is not.
+func driver3() {
+	fmt.Println(`{"Roots": ["lib"], "Packages": [
+{"ID": "lib", "Name": "lib", "PkgPath": "example.com/lib", "Imports": {"example.com/testutil": "testutil"}},
+{"ID": "testutil", "Name": "testutil", "PkgPath": "example.com/testutil", "TestOnly": true}
+]}`)
+}
+
+// TestDriverTestOnly checks that the TestOnly field of a driver
+// response reaches the loaded packages.
+func TestDriverTestOnly(t *testing.T) {
+	testenv.NeedsExec(t)
+
+	// Reuse the current test executable as the driver, as testDriver does.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gopackagesdriver := filepath.Join(t.TempDir(), "gopackagesdriver"+cond(runtime.GOOS == "windows", ".exe", ""))
+	if err := copyfile(gopackagesdriver, exe); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &packages.Config{
+		Mode: packages.NeedName | packages.NeedImports | packages.NeedDeps,
+		Dir:  t.TempDir(),
+		Env: append(os.Environ(),
+			"GOPACKAGESDRIVER="+gopackagesdriver,
+			"ENTRYPOINT=driver3"),
+	}
+	pkgs, err := packages.Load(cfg, "lib")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 || pkgs[0].ID != "lib" {
+		t.Fatalf("Load returned %v, want [lib]", pkgs)
+	}
+	lib := pkgs[0]
+	if lib.TestOnly {
+		t.Errorf("lib.TestOnly = true, want false")
+	}
+	testutil := lib.Imports["example.com/testutil"]
+	if testutil == nil {
+		t.Fatalf("lib does not import example.com/testutil: %v", lib.Imports)
+	}
+	if !testutil.TestOnly {
+		t.Errorf("testutil.TestOnly = false, want true")
+	}
+}
+
+// TestTestOnlyJSON checks that TestOnly survives a round trip through
+// the driver JSON form, and is omitted when false.
+func TestTestOnlyJSON(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		data, err := json.Marshal(&packages.Package{ID: "p", TestOnly: want})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := bytes.Contains(data, []byte(`"TestOnly"`)); got != want {
+			t.Errorf("JSON for TestOnly=%t is %s; TestOnly present = %t", want, data, got)
+		}
+		var pkg packages.Package
+		if err := json.Unmarshal(data, &pkg); err != nil {
+			t.Fatal(err)
+		}
+		if pkg.TestOnly != want {
+			t.Errorf("TestOnly after round trip = %t, want %t", pkg.TestOnly, want)
+		}
+	}
+}
+
 // copyfile copies a file from src to dst.
 func copyfile(dst, src string) error {
 	srcf, err := os.Open(src)
@@ -2052,6 +2126,13 @@ func testAdHocContainsNonGoFile(t *testing.T, exporter packagestest.Exporter) {
 				t.Fatalf("non-Go overlay file %s unexpectedly included in GoFiles of package %s", filename, pkg.ID)
 			}
 		}
+	}
+
+	// A query that fails in the adhocPackage fallback (a NUL byte causes
+	// os/exec to fail with EINVAL on all platforms and Go versions) should
+	// return queryErr even when the directory query succeeds with err == nil.
+	if _, err := packages.Load(exported.Config, "file=a\x00b"); err == nil {
+		t.Fatal(`Load("file=a\x00b") succeeded, want error`)
 	}
 }
 
@@ -3725,6 +3806,59 @@ func TestMainPackagePathInModeTypes(t *testing.T) {
 	}
 }
 
+// TestExportDataModeReportsGoListFailure checks that when go list fails
+// before listing any package, Load reports its error in a mode that
+// uses export data (NeedTypes without NeedDeps), as it does in the
+// other modes. It used to return no packages and no error.
+func TestExportDataModeReportsGoListFailure(t *testing.T) {
+	testenv.NeedsGoPackages(t)
+
+	// The main module requires c v1.0.0 but b requires c v1.1.0,
+	// so go list stops with "updates to go.mod needed".
+	dir := writeTree(t, `
+-- go.mod --
+module example.com/a
+go 1.21
+require (
+	example.com/b v1.0.0
+	example.com/c v1.0.0
+)
+replace (
+	example.com/b v1.0.0 => ./b
+	example.com/c v1.0.0 => ./c
+	example.com/c v1.1.0 => ./c
+)
+-- a.go --
+package a
+
+import _ "example.com/b"
+-- b/go.mod --
+module example.com/b
+go 1.21
+require example.com/c v1.1.0
+-- b/b.go --
+package b
+
+import _ "example.com/c"
+-- c/go.mod --
+module example.com/c
+go 1.21
+-- c/c.go --
+package c
+`)
+	pkgs, err := packages.Load(&packages.Config{
+		Dir:  dir,
+		Mode: packages.NeedName | packages.NeedTypes,
+		Env:  append(os.Environ(), "GOFLAGS=-mod=readonly", "GOWORK=off"),
+	}, "./...")
+	if err == nil {
+		t.Fatalf("Load returned %d packages and no error, want the go list error", len(pkgs))
+	}
+	if want := "updates to go.mod needed"; !strings.Contains(err.Error(), want) {
+		t.Errorf("Load error = %v, want one containing %q", err, want)
+	}
+}
+
 func writeTree(t *testing.T, archive string) string {
 	root := t.TempDir()
 
@@ -3790,5 +3924,54 @@ func cond[T any](cond bool, t, f T) T {
 		return t
 	} else {
 		return f
+	}
+}
+
+// TestGoVersionWithoutModule checks that packages that don't belong
+// to a module (GOPATH mode, and standard packages) are type-checked
+// using the go command's version, as cmd/go does when compiling them.
+func TestGoVersionWithoutModule(t *testing.T) {
+	testenv.NeedsGoPackages(t)
+
+	goCmdVersion, err := gocommand.GoVersion(context.Background(), gocommand.Invocation{}, new(gocommand.Runner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("go1.%d", goCmdVersion)
+
+	dir := writeTree(t, `
+-- gopath/src/a/a.go --
+package a
+
+import _ "errors"
+`)
+	gopath := filepath.Join(dir, "gopath")
+
+	pkgs, err := packages.Load(&packages.Config{
+		Mode: packages.LoadAllSyntax,
+		Env:  append(os.Environ(), "GOPATH="+gopath, "GO111MODULE=off", "GOPACKAGESDRIVER=off"),
+		Dir:  gopath,
+	}, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := make(map[string]bool)
+	for pkg := range packages.Postorder(pkgs) {
+		if pkg.PkgPath != "a" && pkg.PkgPath != "errors" {
+			continue
+		}
+		if pkg.Module != nil {
+			t.Errorf("package %s: unexpected Module %+v", pkg.PkgPath, pkg.Module)
+		}
+		for _, f := range pkg.Syntax {
+			if got := pkg.TypesInfo.FileVersions[f]; got != want {
+				t.Errorf("package %s: file %s: FileVersion = %q, want %q",
+					pkg.PkgPath, pkg.Fset.File(f.FileStart).Name(), got, want)
+			}
+		}
+		checked[pkg.PkgPath] = true
+	}
+	if !checked["a"] || !checked["errors"] {
+		t.Errorf("packages checked = %v, want a and errors", checked)
 	}
 }

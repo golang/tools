@@ -11,7 +11,9 @@
 // It also runs "go list -deps std" and records the import graph. This
 // information may be used, for example, to ensure that tools don't
 // suggest fixes that import package P when analyzing one of P's
-// dependencies.
+// dependencies. The graph is written both to deps.go, in a compact
+// encoding, and to deps.txt, in a legible form that makes changes
+// apparent during code review.
 package main
 
 import (
@@ -447,6 +449,20 @@ const BootstrapVersion = Version(%s) // %s
 		log.Fatal(err)
 	}
 	if err := os.WriteFile("deps.go", fmtbuf, 0o666); err != nil {
+		log.Fatal(err)
+	}
+
+	// Write the human-readable graph to aid the reviewer.
+	// (We put it in testdata/ so it doesn't bloat the
+	// std-vendored package.)
+	buf.Reset()
+	for _, name := range keys {
+		fmt.Fprintf(&buf, "%s\n", name)
+		for _, i := range pkgs[name].deps {
+			fmt.Fprintf(&buf, "%s -> %s\n", name, keys[i])
+		}
+	}
+	if err := os.WriteFile("testdata/deps.txt", buf.Bytes(), 0o666); err != nil {
 		log.Fatal(err)
 	}
 

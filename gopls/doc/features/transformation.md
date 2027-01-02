@@ -414,7 +414,7 @@ Client support:
 - **VS Code**: Use "[Rename symbol](https://code.visualstudio.com/docs/editor/editingevolved#_rename-symbol)" menu item (`F2`).
 - **Emacs + eglot**: Use `M-x eglot-rename`, or `M-x go-rename` from [go-mode](https://github.com/dominikh/go-mode.el).
 - **Vim + coc.nvim**: Use the `coc-rename` command.
-- **CLI**: `gopls rename file.go:#offset newname`
+- **CLI**: `gopls rename a/b/pkg.Symbol newname`
 
 <a name='refactor.extract'></a>
 ## `refactor.extract`: Extract function/method/variable

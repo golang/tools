@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"testing"
+	"testing/synctest"
 )
 
 func Test(t *testing.T) {
@@ -46,6 +47,27 @@ func TestShadowed(t *testing.T) {
 
 	t.Run("subtest", func(t2 *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background()) // want "context.WithCancel can be modernized using t2.Context"
+		defer cancel()
+		_ = ctx
+	})
+}
+
+func TestSynctest(t *testing.T) {
+	synctest.Test(t, func(inner *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background()) // want "context.WithCancel can be modernized using inner.Context"
+		defer cancel()
+		_ = ctx
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background()) // want "context.WithCancel can be modernized using t.Context"
+		defer cancel()
+		_ = ctx
+	})
+
+	synctest.Test(t, func(*testing.T) {
+		// Don't use the outer test's context inside the bubble.
+		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		_ = ctx
 	})

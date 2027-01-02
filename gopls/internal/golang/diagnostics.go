@@ -6,6 +6,7 @@ package golang
 
 import (
 	"context"
+	"slices"
 
 	"golang.org/x/tools/gopls/internal/cache"
 	"golang.org/x/tools/gopls/internal/cache/metadata"
@@ -79,6 +80,13 @@ func byURI(d *cache.Diagnostic) protocol.DocumentURI { return d.URI }
 // latter is merged into a copy of the former. This handles the case where a
 // type-error analyzer suggests a fix to a type error, and avoids duplication.
 //
+// A file may belong to several packages (e.g. p and p [p.test]), each
+// of which reports the same type errors, so tdiags may contain several
+// diagnostics with the same range and message; the analysis
+// diagnostic is merged into all of them, so that they remain identical
+// and are later deduplicated (see server.publishFileDiagnosticsLocked,
+// and go.dev/issue/82961).
+//
 // The arguments are not modified.
 func CombineDiagnostics(tdiags []*cache.Diagnostic, adiags []*cache.Diagnostic) []*cache.Diagnostic {
 	// Build index of (list+parse+)type errors.
@@ -87,20 +95,27 @@ func CombineDiagnostics(tdiags []*cache.Diagnostic, adiags []*cache.Diagnostic) 
 		message string
 	}
 	combined := make([]*cache.Diagnostic, len(tdiags))
-	index := make(map[key]int) // maps (Range,Message) to index in tdiags slice
+	index := make(map[key][]int) // maps (Range,Message) to indices in tdiags slice
 	for i, diag := range tdiags {
-		index[key{diag.Range, diag.Message}] = i
+		k := key{diag.Range, diag.Message}
+		index[k] = append(index[k], i)
 		combined[i] = diag
 	}
 
 	// Filter out analysis diagnostics that match type errors,
 	// retaining their suggested fix (etc) fields.
 	for _, diag := range adiags {
-		if i, ok := index[key{diag.Range, diag.Message}]; ok {
-			copy := *tdiags[i]
-			copy.SuggestedFixes = diag.SuggestedFixes
-			copy.Tags = diag.Tags
-			combined[i] = &copy
+		if indices, ok := index[key{diag.Range, diag.Message}]; ok {
+			for _, i := range indices {
+				copy := new(*tdiags[i])
+				copy.SuggestedFixes = diag.SuggestedFixes
+				// Preserve the type checker's tags (e.g. Unnecessary for
+				// unused variables) as well as the analyzer's.
+				tags := slices.Concat(copy.Tags, diag.Tags)
+				slices.Sort(tags)
+				copy.Tags = slices.Compact(tags)
+				combined[i] = copy
+			}
 			continue
 		}
 		combined = append(combined, diag)

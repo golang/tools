@@ -357,6 +357,54 @@ func _() {
 	})
 }
 
+// TestReferencesDuringReload checks that references include a package's
+// in-package tests after the load of an importer has restored only the
+// ordinary package (golang/go#83277).
+//
+// Creating the buffer for hub/gen.go invalidates the metadata of both
+// variants of package hub and of the package that imports it. The hover
+// then loads package use, and with it the ordinary package hub as a
+// dependency. The test variant of hub is still awaiting its reload when
+// the query arrives.
+func TestReferencesDuringReload(t *testing.T) {
+	const files = `
+-- go.mod --
+module mod.com
+
+go 1.18
+-- hub/hub.go --
+package hub
+
+func Pulse() int { return 1 }
+-- hub/hub_test.go --
+package hub
+
+var _ = Pulse()
+-- use/use.go --
+package use
+
+import "mod.com/hub"
+
+var _ = hub.Pulse()
+`
+	WithOptions(
+		// Diagnosing the change would complete the reload,
+		// so keep that from happening during the test.
+		Settings{"diagnosticsDelay": "10m"},
+	).Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("hub/hub.go")
+		env.OpenFile("use/use.go")
+		env.CreateBuffer("hub/gen.go", "//go:build ignore\n\npackage hub\n")
+		env.Hover(env.RegexpSearch("use/use.go", "Pulse"))
+
+		got := fileLocations(env, env.References(env.RegexpSearch("hub/hub.go", `func (Pulse)`)))
+		want := []string{"hub/hub.go:3", "hub/hub_test.go:3", "use/use.go:5"}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("References(Pulse) returned unexpected diff (-want +got):\n%s", diff)
+		}
+	})
+}
+
 // This is a regression test for Issue #56169, in which interface
 // implementations in vendored modules were not found. The actual fix
 // was the same as for #55995; see TestVendoringInvalidatesMetadata.
@@ -569,4 +617,61 @@ func fileLocations(env *integration.Env, locs []protocol.Location) []string {
 	}
 	sort.Strings(got)
 	return got
+}
+
+// TestTransitiveRefShadowing is a regression test for a careless
+// shadowing mistake in packageHandleBuilder.getOneTransitiveRefLocked.
+func TestTransitiveRefShadowing(t *testing.T) {
+	const files = `
+-- go.mod --
+module example.com
+
+go 1.18
+-- a/a.go --
+package a
+
+import "example.com/b"
+
+var _ = b.B{X: 1}
+-- b/b.go --
+package b
+
+import "example.com/c"
+
+type B = c.C
+-- c/c.go --
+package c
+
+import "example.com/d"
+
+type C = d.D
+-- d/d.go --
+package d
+
+type D struct{ X int }
+`
+	Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("a/a.go")
+		env.OpenFile("d/d.go")
+		env.AfterChange(NoDiagnostics())
+
+		// Edit a/a.go while b, c, d are already in state validKey.
+		// Without the fix for shadowing in getOneTransitiveRefLocked,
+		// a's package key is computed without d's localKey, and 0 diagnostics
+		// are cached under H(a_edited, b, c).
+		env.RegexpReplace("a/a.go", "X: 1", "X: 2")
+		env.AfterChange(NoDiagnostics())
+
+		// Revert a/a.go and make an incompatible change to d/d.go.
+		env.RegexpReplace("a/a.go", "X: 2", "X: 1")
+		env.RegexpReplace("d/d.go", "X int", "Y int")
+		env.AfterChange(Diagnostics(env.AtRegexp("a/a.go", "X")))
+
+		// Re-apply the edit to a/a.go. Only a/a.go changed in this step,
+		// so b, c, d are again already in state validKey.
+		// Without the fix, a's key is again H(a_edited, b, c) (omitting d),
+		// hitting the stale cached 0-diagnostics entry from the first edit.
+		env.RegexpReplace("a/a.go", "X: 1", "X: 2")
+		env.AfterChange(Diagnostics(env.AtRegexp("a/a.go", "X")))
+	})
 }

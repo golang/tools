@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/refactor"
 	"golang.org/x/tools/internal/typesinternal"
 	"golang.org/x/tools/internal/versions"
@@ -222,8 +223,7 @@ func appendclipped(pass *analysis.Pass) (any, error) {
 	for curFile := range filesUsingGoVersion(pass, versions.Go1_21) {
 		file := curFile.Node().(*ast.File)
 
-		for curCall := range curFile.Preorder((*ast.CallExpr)(nil)) {
-			call := curCall.Node().(*ast.CallExpr)
+		for call := range cursorutil.PreorderFor[*ast.CallExpr](curFile) {
 			if skip[call] {
 				continue
 			}

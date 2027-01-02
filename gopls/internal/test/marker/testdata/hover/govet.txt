@@ -1,0 +1,117 @@
+This test exercises the hover request in a go.vet file.
+
+-- go.mod --
+module example.com
+
+go 1.24
+
+-- bad/bad.go --
+package bad
+
+-- bad/go.vet --
+enable bad example.com/check.Foo //@diag("enable bad", re"invalid scope"), hovererr("Foo", "invalid scope")
+
+-- analysis/analysis.go --
+package analysis
+
+type Analyzer struct{ Name string }
+
+-- check/check.go --
+package check
+
+import "example.com/analysis"
+
+// Doc comment for Foo.
+//
+// # Details
+//
+// Extra notes.
+var Foo = &analysis.Analyzer{Name: "foo"}
+
+// Doc comment for group.
+var (
+	// Doc comment for Bar.
+	Bar = &analysis.Analyzer{Name: "bar"}
+	Baz = &analysis.Analyzer{Name: "baz"}
+)
+
+var NoDoc = &analysis.Analyzer{Name: "nodoc"}
+
+// Doc comment for Suite.
+var Suite = []*analysis.Analyzer{Foo}
+
+-- go.vet --
+enable ./... example.com/check.Foo      //@hover("Foo", "example.com/check.Foo", foo)
+enable ./... example.com/check.Bar      //@hover("Bar", "example.com/check.Bar", bar)
+enable ./... example.com/check.Baz      //@hover("Baz", "example.com/check.Baz", baz)
+enable ./... example.com/check.NoDoc    //@hover("NoDoc", "example.com/check.NoDoc", noDoc)
+enable ./... example.com/check.Suite[*] //@hover("Suite", "example.com/check.Suite", suite)
+
+// Hovering over invalid positions returns nothing.
+enable . example.com/check.Missing    //@hover("Missing", nil, re"^$"), hover("enable", nil, re"^$")
+enable . example.com/check.Suite[foo] //@hover("foo", nil, re"^$")
+
+-- @foo --
+```go
+var Foo *analysis.Analyzer
+```
+
+---
+
+Doc comment for Foo.
+
+### Details
+
+Extra notes.
+
+
+---
+
+[`check.Foo` on pkg.go.dev](https://pkg.go.dev/example.com/check#Foo)
+-- @bar --
+```go
+var Bar *analysis.Analyzer
+```
+
+---
+
+Doc comment for Bar.
+
+
+---
+
+[`check.Bar` on pkg.go.dev](https://pkg.go.dev/example.com/check#Bar)
+-- @baz --
+```go
+var Baz *analysis.Analyzer
+```
+
+---
+
+Doc comment for group.
+
+
+---
+
+[`check.Baz` on pkg.go.dev](https://pkg.go.dev/example.com/check#Baz)
+-- @noDoc --
+```go
+var NoDoc *analysis.Analyzer
+```
+
+---
+
+[`check.NoDoc` on pkg.go.dev](https://pkg.go.dev/example.com/check#NoDoc)
+-- @suite --
+```go
+var Suite []*analysis.Analyzer
+```
+
+---
+
+Doc comment for Suite.
+
+
+---
+
+[`check.Suite` on pkg.go.dev](https://pkg.go.dev/example.com/check#Suite)

@@ -23,33 +23,28 @@ import (
 	"golang.org/x/tools/gopls/internal/vulncheck/govulncheck"
 	"golang.org/x/tools/gopls/internal/vulncheck/osv"
 	isem "golang.org/x/tools/gopls/internal/vulncheck/semver"
+	"golang.org/x/tools/internal/collection/set"
 	"golang.org/x/vuln/scan"
 )
 
 // ModVuln returns import vulnerability analysis for the given go.mod URI.
 // Concurrent requests are combined into a single command.
 func (s *Snapshot) ModVuln(ctx context.Context, modURI protocol.DocumentURI) (*vulncheck.Result, error) {
-	s.mu.Lock()
-	entry, hit := s.modVulnHandles.Get(modURI)
-	s.mu.Unlock()
-
 	type modVuln struct {
 		result *vulncheck.Result
 		err    error
 	}
 
-	// Cache miss?
+	s.mu.Lock()
+	entry, hit := s.modVulnPromises.Get(modURI)
 	if !hit {
-		handle := memoize.NewPromise("modVuln", func(ctx context.Context, arg any) any {
+		entry = memoize.NewPromise("modVuln", func(ctx context.Context, arg any) any {
 			result, err := modVulnImpl(ctx, arg.(*Snapshot))
 			return modVuln{result, err}
 		})
-
-		entry = handle
-		s.mu.Lock()
-		s.modVulnHandles.Set(modURI, entry, nil)
-		s.mu.Unlock()
+		s.modVulnPromises.Set(modURI, entry, nil)
 	}
+	s.mu.Unlock()
 
 	// Await result.
 	v, err := s.awaitPromise(ctx, entry)
@@ -151,7 +146,7 @@ func modVulnImpl(ctx context.Context, snapshot *Snapshot) (*vulncheck.Result, er
 
 			// set of packages in this module known to gopls.
 			// This will be lazily initialized when we need it.
-			var knownPkgs map[metadata.PackagePath]bool
+			var knownPkgs set.Set[metadata.PackagePath]
 
 			// Report vulnerabilities that affect packages of this module.
 			for _, entry := range vulns {
@@ -166,7 +161,7 @@ func modVulnImpl(ctx context.Context, snapshot *Snapshot) (*vulncheck.Result, er
 						if knownPkgs == nil {
 							knownPkgs = toPackagePathSet(mps)
 						}
-						if knownPkgs[metadata.PackagePath(imp.Path)] {
+						if knownPkgs.Contains(metadata.PackagePath(imp.Path)) {
 							vulnerablePkgs = append(vulnerablePkgs, &govulncheck.Finding{
 								OSV:          entry.ID,
 								FixedVersion: fixed,
@@ -222,10 +217,10 @@ func GetEnv(snapshot *Snapshot, key string) string {
 }
 
 // toPackagePathSet transforms the metadata to a set of package paths.
-func toPackagePathSet(mds []*metadata.Package) map[metadata.PackagePath]bool {
-	pkgPaths := make(map[metadata.PackagePath]bool, len(mds))
+func toPackagePathSet(mds []*metadata.Package) set.Set[metadata.PackagePath] {
+	pkgPaths := make(set.Set[metadata.PackagePath], len(mds))
 	for _, md := range mds {
-		pkgPaths[md.PkgPath] = true
+		pkgPaths.Insert(md.PkgPath)
 	}
 	return pkgPaths
 }

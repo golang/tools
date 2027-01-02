@@ -74,7 +74,7 @@
 // The -trimprefix flag specifies a prefix to remove from the constant names
 // when generating the string representations. For instance, -trimprefix=Pill
 // would be an alternative way to ensure that PillAspirin.String() == "Aspirin".
-package main // import "golang.org/x/tools/cmd/stringer"
+package main
 
 import (
 	"bytes"
@@ -247,8 +247,6 @@ func isDirectory(name string) bool {
 type Generator struct {
 	buf bytes.Buffer // Accumulated output.
 	pkg *Package     // Package we are scanning.
-
-	logf func(format string, args ...any) // test logging hook; nil when not testing
 }
 
 func (g *Generator) Printf(format string, args ...any) {
@@ -641,18 +639,24 @@ func (g *Generator) buildOneRun(runs [][]Value, typeName string) {
 	values := runs[0]
 	g.Printf("\n")
 	g.declareIndexAndNameVar(values, typeName)
-	g.Printf(stringOneRun, typeName, values[0].String())
+	conv := "uint64"
+	if values[0].signed {
+		conv = "int64"
+	}
+	g.Printf(stringOneRun, typeName, values[0].String(), values[len(values)-1].String(), conv)
 }
 
 // Arguments to format are:
 //
 //	[1]: type name
 //	[2]: lowest defined value for type, as a string
+//	[3]: highest defined value for type, as a string
+//	[4]: int64 or uint64, to compute the index without overflow
 const stringOneRun = `func (i %[1]s) String() string {
-	idx := int(i) - %[2]s
-	if i < %[2]s || idx >= len(_%[1]s_index)-1 {
+	if i < %[2]s || i > %[3]s {
 		return "%[1]s(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := %[4]s(i) - %[2]s
 	return _%[1]s_name[_%[1]s_index[idx] : _%[1]s_index[idx+1]]
 }
 `

@@ -249,6 +249,7 @@ Gopls also reports the following standard modifiers:
 - `"defaultLibrary"`: predeclared symbols
 - `"definition"`: the declaring identifier of a symbol
 - `"readonly"`: for constants
+- `"static"`: for package-level variables and constants
 
 plus these non-standard modifiers each representing the top-level
 constructor of each symbols's type:
@@ -265,9 +266,16 @@ constructor of each symbols's type:
 - `"string"`
 - `"struct"`
 
+The declaration and each use of a method receiver are marked with a
+non-standard `"receiver"` modifier, so that editors can style receivers
+apart from other parameters.
+
 Each identifier that refers to a symbol that shadows an existing symbol
-from an outer scope is marked with a non-standard `"shadowing"` modifier.
-This modifier allows editors to provide visual hints for shadowing declarations.
+from an outer scope is marked with a non-standard `"shadowing"` modifier,
+at the declaration and at each use.
+This modifier allows editors to provide visual hints for shadowing symbols.
+The declaration also carries `"definition"`, so editors can style shadowing
+declarations apart from their uses.
 
 Settings:
 - The [`semanticTokens`](../settings.md#semanticTokens) setting determines whether

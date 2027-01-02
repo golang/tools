@@ -2,8 +2,6 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package shift defines an Analyzer that checks for shifts that exceed
-// the width of an integer.
 package shift
 
 // TODO(adonovan): integrate with ctrflow (CFG-based) dead code analysis. May
@@ -11,24 +9,27 @@ package shift
 // expressions (such as runtime.GOARCH=="386").
 
 import (
+	_ "embed"
 	"go/ast"
 	"go/constant"
 	"go/token"
-	"go/types"
+
 	"math"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
+	"golang.org/x/tools/internal/analysis/analyzerutil"
 	"golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/typeparams"
 )
 
-const Doc = "check for shifts that equal or exceed the width of the integer"
+//go:embed doc.go
+var doc string
 
 var Analyzer = &analysis.Analyzer{
 	Name:     "shift",
-	Doc:      Doc,
+	Doc:      analyzerutil.MustExtractDoc(doc, "shift"),
 	URL:      "https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/shift",
 	Requires: []*analysis.Analyzer{inspect.Analyzer},
 	Run:      run,
@@ -43,19 +44,21 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.IfStmt)(nil),
 		(*ast.SwitchStmt)(nil),
 	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		n := cur.Node()
 		// TODO(adonovan): move updateDead into this file.
 		updateDead(pass.TypesInfo, dead, n)
-	})
+	}
 
 	nodeFilter = []ast.Node{
 		(*ast.AssignStmt)(nil),
 		(*ast.BinaryExpr)(nil),
 	}
-	inspect.Preorder(nodeFilter, func(node ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		node := cur.Node()
 		if dead[node] {
 			// Skip shift checks on unreachable nodes.
-			return
+			continue
 		}
 
 		switch node := node.(type) {
@@ -65,13 +68,13 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		case *ast.AssignStmt:
 			if len(node.Lhs) != 1 || len(node.Rhs) != 1 {
-				return
+				continue
 			}
 			if node.Tok == token.SHL_ASSIGN || node.Tok == token.SHR_ASSIGN {
 				checkLongShift(pass, node, node.Lhs[0], node.Rhs[0])
 			}
 		}
-	})
+	}
 	return nil, nil
 }
 
@@ -98,22 +101,9 @@ func checkLongShift(pass *analysis.Pass, node ast.Node, x, y ast.Expr) {
 	if t == nil {
 		return
 	}
-	var structuralTypes []types.Type
-	switch t := types.Unalias(t).(type) {
-	case *types.TypeParam:
-		terms, err := typeparams.StructuralTerms(t)
-		if err != nil {
-			return // invalid type
-		}
-		for _, term := range terms {
-			structuralTypes = append(structuralTypes, term.Type())
-		}
-	default:
-		structuralTypes = append(structuralTypes, t)
-	}
 	sizes := make(map[int64]struct{})
-	for _, t := range structuralTypes {
-		size := 8 * pass.TypesSizes.Sizeof(t)
+	for term := range typeparams.TypeSetOf(t).Terms() {
+		size := 8 * pass.TypesSizes.Sizeof(term.Type())
 		sizes[size] = struct{}{}
 	}
 	minSize := int64(math.MaxInt64)

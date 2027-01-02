@@ -3714,7 +3714,7 @@ Package documentation: [noresultvalues](https://pkg.go.dev/golang.org/x/tools/go
 
 The omitzero analyzer identifies uses of the \`omitempty\` JSON struct tag on fields that are themselves structs. For struct-typed fields, the \`omitempty\` tag has no effect on the behavior of json.Marshal and json.Unmarshal. The analyzer offers two suggestions: either remove the tag, or replace it with \`omitzero\` (added in Go 1.24), which correctly omits the field if the struct value is zero.
 
-However, some other serialization packages (notably kubebuilder, see [https://book.kubebuilder.io/reference/markers.html](https://book.kubebuilder.io/reference/markers.html)) may have their own interpretation of the \`json:",omitzero"\` tag, so removing it may affect program behavior. For this reason, the omitzero modernizer will not make changes in any package that contains +kubebuilder annotations.
+However, some other serialization packages (notably kubebuilder, see [https://book.kubebuilder.io/reference/markers.html](https://book.kubebuilder.io/reference/markers.html)) may have their own interpretation of the \`json:",omitzero"\` tag, so removing it may affect program behavior. For this reason, the omitzero modernizer will not make changes in any package that contains +kubebuilder annotations. Other packages, such as encoding/json/v2 and JSON schema generators, also read the \`omitempty\` tag, so omitzero is disabled by default in the \`go fix\` analyzer suite; see golang/go#83236.
 
 Replacing \`omitempty\` with \`omitzero\` is a change in behavior. The original code would always encode the struct field, whereas the modified code will omit it if it is a zero-value.
 
@@ -4452,7 +4452,7 @@ Package documentation: [stringsseq](https://pkg.go.dev/golang.org/x/tools/go/ana
 
 Also report certain struct tags (json, xml) used with unexported fields.
 
-Also report json tags that set the name of a field when they were almost certainly meant to do something else: a tag such as "-,omitempty", which gives the field the name "-" instead of omitting it, and the tag "omitempty", which gives the field the name "omitempty" instead of setting that option.
+Also report json and xml tags that set the name of a field when they were almost certainly meant to do something else: a tag such as "-,omitempty", which gives the field the name "-" instead of omitting it, and the tag "omitempty", which gives the field the name "omitempty" instead of setting that option.
 
 
 Default: on.
@@ -4588,6 +4588,8 @@ Since these situations are relatively common in the low-level parts of the runti
 The unusedfunc algorithm is not as precise as the golang.org/x/tools/cmd/deadcode tool, but it has the advantage that it runs within the modular analysis framework, enabling near real-time feedback within gopls.
 
 The unusedfunc analyzer also reports unused types, vars, and constants. Enums--constants defined with iota--are ignored since even the unused values must remain present to preserve the logical ordering.
+
+It also reports unexported fields of named struct types that are never referenced. Fields of anonymous struct types, embedded fields, and fields implicitly used by unkeyed struct literals such as T{1, 2} are not reported. Nor are fields whose names suggest padding, such as "pad" or "pad0".
 
 
 Default: on.

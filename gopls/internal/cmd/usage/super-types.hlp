@@ -1,0 +1,34 @@
+display supertypes of a type
+
+Usage:
+  gopls [flags] super-types [super-types-flags] [<target>]
+
+Lists the supertypes (non-empty interfaces satisfied by the target) of a
+named type.
+
+Each result includes its location, relation ("implements"), qualified type
+name, and kind ("interface"). If there are no results, "no supertypes found"
+is printed instead (with -json, the list of types is empty). If -limit
+truncates the results, a final line reports how many were shown out of the
+total (with -json, see the "total" field).
+
+The target may be specified by symbol name (resolved via -pkg / -pos) or
+by a file position with -pos (omitting <target>).
+
+Examples:
+	$ gopls super-types io.ReadCloser
+	$ gopls super-types -pkg example.com/a T
+	$ gopls super-types -pos helper/helper.go:8:6
+	$ gopls super-types -context=1 io.ReadCloser
+
+super-types-flags:
+  -context=int
+    	number of lines of surrounding code context to print around each result (inclusive of the result's line, so 1 prints just the matching line)
+  -json
+    	emit output in JSON format
+  -limit=int
+    	maximum number of results to return (0 means no limit)
+  -pkg=string
+    	scopes the query to a specific package, resolving ambiguities in versioned package paths (for example, gopkg.in/yaml.v3) or vanity domains.
+  -pos=location
+    	targets a file span; if no target query is provided, this must be a single position. Run 'gopls help location' for accepted location syntax.

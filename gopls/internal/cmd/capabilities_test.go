@@ -42,16 +42,17 @@ func TestCapabilities(t *testing.T) {
 
 	// Initialize the client.
 	// (Unlike app.connect, we use minimal Initialize params.)
-	client := newClient(app)
 	options := settings.DefaultOptions(app.options)
+	client := newClient(app, options)
 	server := server.New(cache.NewSession(ctx, cache.New(nil)), client, options)
 	params := &protocol.ParamInitialize{}
 	params.RootURI = protocol.URIFromPath(tmpDir)
 	params.Capabilities.Workspace.Configuration = true
-	if err := client.initialize(ctx, server, params); err != nil {
+	cli, err := client.initialize(ctx, server, params)
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.terminate(ctx)
+	defer cli.terminate(ctx)
 
 	if err := validateCapabilities(client.initializeResult); err != nil {
 		t.Error(err)

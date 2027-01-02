@@ -59,7 +59,8 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.TypeSwitchStmt)(nil),
 	}
 	var free typeparams.Free
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		n := cur.Node()
 		var (
 			assert  *ast.TypeAssertExpr // v.(T) expression
 			targets []ast.Expr          // interfaces T in v.(T)
@@ -68,7 +69,7 @@ func run(pass *analysis.Pass) (any, error) {
 		case *ast.TypeAssertExpr:
 			// take care of v.(type) in *ast.TypeSwitchStmt
 			if n.Type == nil {
-				return
+				continue
 			}
 			assert = n
 			targets = append(targets, n.Type)
@@ -96,6 +97,6 @@ func run(pass *analysis.Pass) (any, error) {
 				)
 			}
 		}
-	})
+	}
 	return nil, nil
 }

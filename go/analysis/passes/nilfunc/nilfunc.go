@@ -16,6 +16,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 	"golang.org/x/tools/internal/analysis/analyzerutil"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/typesinternal"
 )
 
@@ -33,15 +34,10 @@ var Analyzer = &analysis.Analyzer{
 func run(pass *analysis.Pass) (any, error) {
 	inspect := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
 
-	nodeFilter := []ast.Node{
-		(*ast.BinaryExpr)(nil),
-	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
-		e := n.(*ast.BinaryExpr)
-
+	for e := range cursorutil.PreorderFor[*ast.BinaryExpr](inspect.Root()) {
 		// Only want == or != comparisons.
 		if e.Op != token.EQL && e.Op != token.NEQ {
-			return
+			continue
 		}
 
 		// Only want comparisons with a nil identifier on one side.
@@ -52,16 +48,16 @@ func run(pass *analysis.Pass) (any, error) {
 		case pass.TypesInfo.Types[e.Y].IsNil():
 			e2 = e.X
 		default:
-			return
+			continue
 		}
 
 		// Only want functions.
 		obj := pass.TypesInfo.Uses[typesinternal.UsedIdent(pass.TypesInfo, e2)]
 		if _, ok := obj.(*types.Func); !ok {
-			return
+			continue
 		}
 
 		pass.ReportRangef(e, "comparison of function %v %v nil is always %v", obj.Name(), e.Op, e.Op == token.NEQ)
-	})
+	}
 	return nil, nil
 }

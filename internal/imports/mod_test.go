@@ -1009,10 +1009,12 @@ func setup(t *testing.T, extraEnv map[string]string, main, wd string) *modTest {
 		t.Fatal(err)
 	}
 
+	// An empty GOMODCACHE would make the go command use the one in the
+	// user's go env file, which TestModVendorBuild cleans.
 	env := &ProcessEnv{
 		Env: map[string]string{
 			"GOPATH":      filepath.Join(dir, "gopath"),
-			"GOMODCACHE":  "",
+			"GOMODCACHE":  filepath.Join(dir, "gopath", "pkg", "mod"),
 			"GO111MODULE": "auto",
 			"GOSUMDB":     "off",
 			"GOPROXY":     proxydir.ToURL(proxyDir),
@@ -1263,6 +1265,7 @@ func TestInvalidModCache(t *testing.T) {
 	env := &ProcessEnv{
 		Env: map[string]string{
 			"GOPATH":      filepath.Join(dir, "gopath"),
+			"GOMODCACHE":  filepath.Join(dir, "gopath", "pkg", "mod"),
 			"GO111MODULE": "on",
 			"GOSUMDB":     "off",
 		},
@@ -1420,4 +1423,65 @@ package b
 	mt.assertModuleFoundInDir("example.com/b", "b", `main/b$`)
 	mt.assertScanFinds("example.com/b", "b")
 	mt.assertModuleFoundInDir("rsc.io/sampler", "sampler", `/vendor/`)
+}
+
+// TestClearModuleInfoAfterError checks that ClearModuleInfo clears a cached
+// resolver error so a subsequent GetResolver succeeds once go.mod is fixed
+// (golang/go#83370).
+func TestClearModuleInfoAfterError(t *testing.T) {
+	const goodMod = "module example.com/p\n\ngo 1.24\n"
+	mt := setup(t, nil, "-- go.mod --\n"+goodMod+"-- p.go --\npackage p\n", "")
+	defer mt.cleanup()
+
+	modFile := filepath.Join(mt.env.WorkingDir, "go.mod")
+	if err := os.WriteFile(modFile, []byte(goodMod+"\nrequire (\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mt.env.ClearModuleInfo()
+	if _, err := mt.env.GetResolver(); err == nil {
+		t.Fatal("GetResolver succeeded with invalid go.mod, want error")
+	}
+
+	if err := os.WriteFile(modFile, []byte(goodMod), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mt.env.ClearModuleInfo()
+	if _, err := mt.env.GetResolver(); err != nil {
+		t.Fatalf("GetResolver failed after fixing go.mod and calling ClearModuleInfo: %v", err)
+	}
+}
+
+func TestClearForNewScanPreservesModsByDir(t *testing.T) {
+	mt := setup(t, nil, `
+-- go.mod --
+module example.com/main
+
+require example.com/replaced v0.0.0
+replace example.com/replaced => ./local
+
+-- mainpkg/x.go --
+package mainpkg
+
+-- local/go.mod --
+module other.com/local
+
+-- local/p.go --
+package replacedpkg
+`, "")
+	defer mt.cleanup()
+
+	resolver, err := mt.env.GetResolver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt.env.UpdateResolver(resolver.ClearForNewScan())
+
+	pkg := mt.assertScanFinds("example.com/main/mainpkg", "mainpkg")
+	if pkg != nil && pkg.relevance != MaxRelevance-1 {
+		t.Errorf("main module package relevance = %v, want %v", pkg.relevance, MaxRelevance-1)
+	}
+	replaced := mt.assertScanFinds("example.com/replaced", "replacedpkg")
+	if replaced != nil && replaced.relevance != MaxRelevance-2 {
+		t.Errorf("replaced module package relevance = %v, want %v", replaced.relevance, MaxRelevance-2)
+	}
 }

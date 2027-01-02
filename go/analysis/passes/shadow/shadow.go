@@ -69,14 +69,15 @@ func run(pass *analysis.Pass) (any, error) {
 		(*ast.AssignStmt)(nil),
 		(*ast.GenDecl)(nil),
 	}
-	inspect.Preorder(nodeFilter, func(n ast.Node) {
+	for cur := range inspect.Root().Preorder(nodeFilter...) {
+		n := cur.Node()
 		switch n := n.(type) {
 		case *ast.AssignStmt:
 			checkShadowAssignment(pass, spans, n)
 		case *ast.GenDecl:
 			checkShadowDecl(pass, spans, n)
 		}
-	})
+	}
 	return nil, nil
 }
 

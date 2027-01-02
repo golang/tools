@@ -22,6 +22,7 @@ import (
 	"golang.org/x/tools/gopls/internal/cache"
 	"golang.org/x/tools/gopls/internal/cache/parsego"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
+	"golang.org/x/tools/internal/collection/set"
 	"golang.org/x/tools/internal/moremaps"
 	"golang.org/x/tools/internal/typesinternal"
 )
@@ -64,12 +65,11 @@ func FreeSymbolsHTML(viewID string, pkg *cache.Package, pgf *parsego.File, start
 
 		// Inspect the references.
 		imported := make(map[PackagePath][]*freeRef) // refs to imported symbols
-		seen := make(map[string]bool)                // to de-dup dotted paths
+		seen := make(set.Set[string])                // to de-dup dotted paths
 		for _, ref := range refs {
-			if seen[ref.dotted] {
+			if !seen.Insert(ref.dotted) {
 				continue // de-dup
 			}
-			seen[ref.dotted] = true
 
 			var symbols *[]Symbol
 			switch ref.scope {
@@ -138,8 +138,10 @@ func FreeSymbolsHTML(viewID string, pkg *cache.Package, pgf *parsego.File, start
 		for pkgPath, refs := range moremaps.Sorted(imported) {
 			var syms []string
 			for _, ref := range refs {
-				// strip package name (bytes.Buffer.Len -> Buffer.Len)
-				syms = append(syms, ref.dotted[len(ref.objects[0].Name())+len("."):])
+				if len(ref.objects) > 1 {
+					// strip package name (bytes.Buffer.Len -> Buffer.Len)
+					syms = append(syms, ref.dotted[len(ref.objects[0].Name())+len("."):])
+				}
 			}
 			sort.Strings(syms)
 			const max = 4

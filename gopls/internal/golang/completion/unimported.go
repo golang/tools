@@ -36,6 +36,7 @@ import (
 	"golang.org/x/tools/gopls/internal/golang/completion/snippet"
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/util/bug"
+	"golang.org/x/tools/internal/astutil"
 	"golang.org/x/tools/internal/imports"
 	"golang.org/x/tools/internal/modindex"
 	"golang.org/x/tools/internal/stdlib"
@@ -142,12 +143,11 @@ func (c *completer) explicitPkgName(ctx context.Context, pkgname metadata.Packag
 
 // see if this path contains a usable import with explicit package name
 func (c *completer) tryPath(ctx context.Context, path metadata.PackagePath, pkgname, prefix string) bool {
-	packages := c.snapshot.MetadataGraph().ForPackagePath
-	ids := []metadata.PackageID{}
-	for _, pkg := range packages[path] { // could there ever be more than one?
-		ids = append(ids, pkg.ID) // pkg.ID. ID: "math/rand" but Name: "rand"
+	mp := c.snapshot.MetadataGraph().NarrowestForPath(path)
+	if mp == nil || mp.ForTest != "" {
+		return false
 	}
-	items := c.pkgIDmatches(ctx, ids, metadata.PackageName(pkgname), prefix)
+	items := c.pkgIDmatches(ctx, []metadata.PackageID{mp.ID}, metadata.PackageName(pkgname), prefix)
 	return c.scoreList(items)
 }
 
@@ -488,14 +488,12 @@ func funcParams(fd *ast.FuncDecl) []string {
 		cfg.Fprint(&buf, token.NewFileSet(), typ) // ignore error
 		params = append(params, buf.String())
 	}
-	for _, field := range fd.Type.Params.List {
-		if field.Names != nil {
-			for _, name := range field.Names {
-				param(name.Name, field.Type)
-			}
-		} else {
-			param("_", field.Type)
+	for id, field := range astutil.Fields(fd.Type.Params) {
+		name := "_"
+		if id != nil {
+			name = id.Name
 		}
+		param(name, field.Type)
 	}
 	return params
 }

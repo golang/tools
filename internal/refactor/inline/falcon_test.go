@@ -385,6 +385,32 @@ func TestFalconMisc(t *testing.T) {
 	_ = func() { _ = [1]int{}[x] }
 }`,
 		},
+		// The following three cases are regression tests for a crash (#83129).
+		// TODO(adonovan): falcon does not yet emit constraints for
+		// operands of type-parameter type, so e.g. f[int](1) in the
+		// map-key case would produce a duplicate key.
+		{
+			"Untyped constant converted to type parameter in shift (#83129).",
+			`func f[T ~int](n int, x T) T { return 1<<n + x }`,
+			`func _() { f[int](3, 1) }`,
+			`func _() { _ = 1<<3 + int(1) }`,
+		},
+		{
+			"Untyped constant converted to type parameter in map key (#83129).",
+			`func f[T ~int](x T) { _ = map[T]int{1: 0, x: 1} }`,
+			`func _() { f[int](2) }`,
+			`func _() { _ = map[int]int{1: 0, int(2): 1} }`,
+		},
+		{
+			"Untyped constant converted to type parameter in switch case (#83129).",
+			`func f[T ~int](x, y T) { switch x { case 1, y: } }`,
+			`func _() { f[int](0, 2) }`,
+			`func _() {
+	switch int(0) {
+	case 1, int(2):
+	}
+}`,
+		},
 		{
 			"Falcon violation rejects only the constant arguments (x, z).",
 			`func f(x, y, z string) string { return x[:2] + y + z[:2] }; var b string`,
@@ -392,6 +418,30 @@ func TestFalconMisc(t *testing.T) {
 			`func _() {
 	x, z := "a", "c"
 	_ = x[:2] + b + z[:2]
+}`,
+		},
+	})
+}
+
+func TestFalconTypeParamArrayIndex(t *testing.T) {
+	// A constant index into an operand whose type is a type parameter
+	// must be less than the length of every array (or *array) in its
+	// type set, even if the type set has no core type.
+	runTests(t, []testcase{
+		{
+			"Index of mixed array/slice type parameter (in range).",
+			`func f[P *[4]int | []int | A5](p P, i int) int { return p[i] }; type A5 [5]int`,
+			`func _() { var a *[4]int; f[*[4]int](a, 3) }`,
+			`func _() { var a *[4]int; _ = (*[4]int)(a)[3] }`,
+		},
+		{
+			"Index of mixed array/slice type parameter (out of range).",
+			`func f[P *[4]int | []int | A5](p P, i int) int { return p[i] }; type A5 [5]int`,
+			`func _() { var a *[4]int; f[*[4]int](a, 4) }`,
+			`func _() {
+	var a *[4]int
+	i := 4
+	_ = (*[4]int)(a)[i]
 }`,
 		},
 	})

@@ -346,6 +346,14 @@ type Interface interface {
 	// called on a path that has not already been loaded.
 	Modules(context.Context, ModulesArgs) (ModulesResult, error)
 
+	// Inspect: Return structured data about a definition location
+	//
+	// This command is similar to Go's hover result but instead returns
+	// the info in a structured form.
+	//
+	// This command is experimental and intended for internal use only.
+	Inspect(context.Context, InspectArgs) (InspectResult, error)
+
 	// ResolveTarget: Resolve a target query to it's definition.
 	//
 	// This command will resolve targets for the closest & longest matching
@@ -362,13 +370,10 @@ type Interface interface {
 	// ModifyTags: Add or remove struct tags on a given node.
 	ModifyTags(context.Context, ModifyTagsArgs, *protocol.InteractiveParams) (Action, error)
 
-	// MoveType: Move a type declaration to a different package.
-	MoveType(context.Context, MoveTypeArgs) error
-
 	// ImplementInterface: Add methods to a type to implement an interface.
 	ImplementInterface(context.Context, ImplementInterfaceArgs, *protocol.InteractiveParams) (Action, error)
 
-	// MoveDeclaration: Move a declaration to a different file.
+	// MoveDeclaration: Move declarations to a different file.
 	MoveDeclaration(context.Context, MoveDeclarationArgs, *protocol.InteractiveParams) (Action, error)
 
 	// DragonSlayer: Slay the dragon
@@ -521,7 +526,7 @@ type DebuggingArgs struct {
 	// If Addr specifies a port, only the daemon will be able to bind to that
 	// port, and each intermediate gopls instance will fail to start debugging.
 	// For this reason it is recommended not to specify a port (or equivalently,
-	// to specify ":0").
+	// to specify "localhost:0").
 	//
 	// If the server was already debugging this field has no effect, and the
 	// result will contain the previously configured debug URL(s).
@@ -954,18 +959,22 @@ type LSPArgs struct {
 	Param  json.RawMessage `json:"param"`
 }
 
-// MoveTypeArgs specifies a "move type" refactoring to perform.
-type MoveTypeArgs struct {
-	// The location of the type to move.
-	Location protocol.Location
-	// TODO(mkalil): Determine format of the parameter that specifies where to
-	// move the type to.
-}
-
 // MoveDeclarationArgs specifies a "move declaration" refactoring to perform.
 type MoveDeclarationArgs struct {
-	// The location of the declaration to move.
-	Location protocol.Location
+	// The locations of the declarations to move, which must all be in the same
+	// package (specifically, the narrowest package containing all locations, if
+	// it exists). An empty range (a cursor) selects the package-level
+	// declaration enclosing it. A non-empty range selects each package-level
+	// declaration it overlaps, ignoring imports; but a range within a single
+	// declaration selects it only if the range covers the declaration or lies
+	// within its name, and selects nothing if it is within some other part of
+	// it, such as a struct field or a function body.
+	Locations []protocol.Location
+
+	// The destination file of the move. If set, the declarations are moved to
+	// this file; otherwise, the command asks the user for the destination
+	// through an interactive dialog.
+	Destination protocol.DocumentURI `json:",omitempty"`
 }
 
 // ResolveTargetParams are the arguments for the ResolveTarget command.
@@ -1002,4 +1011,54 @@ type TargetMatch struct {
 	// is an internal utility command to map the target symbol position to
 	// LSP protocol locations.
 	Location protocol.Location `json:"location"`
+}
+
+// InspectArgs are the arguments for the Inspect command.
+type InspectArgs struct {
+	// Location of the identifier to inspect. It may be the declaring
+	// identifier or a reference to it.
+	//
+	// TODO: non-identifier locations (literals, import paths, package
+	// clause, doc links) return partial results; define behavior.
+	Location protocol.Location `json:"location"`
+
+	// IncludeSource determines if various src code fields are returned.
+	IncludeSource bool `json:"includeSource"`
+
+	// Markdown determines whether the output `FullDocumentation` is in markdown.
+	Markdown bool `json:"markdown"`
+}
+
+// InspectResult is the result of the Inspect command.
+type InspectResult struct {
+	// Synopsis is a single sentence Synopsis of the symbol's documentation.
+	Synopsis string `json:"synopsis"`
+
+	// FullDocumentation is the symbol's full documentation.
+	FullDocumentation string `json:"fullDocumentation"`
+
+	// Signature is the symbol's Signature.
+	//
+	// This is typically the "code" used when `IncludeSource == false`.
+	Signature string `json:"signature"`
+
+	// Declaration contains a version of the declaration node for the target.
+	//
+	// Only set if `IncludeSource == true`, this contains the full code
+	// (without doc comments) for the definition of the target.
+	Declaration string `json:"declaration"`
+
+	// Methods is the list of descriptions of methods of a type,
+	// omitting any that are obvious from typeDecl.
+	// It is "" for a non-type.
+	//
+	// Requires `IncludeSource == true`
+	Methods string `json:"methods"`
+
+	// PromotedFields is the list of descriptions of accessible
+	// fields of a (struct) type that were promoted through an
+	// embedded field.
+	//
+	// Requires `IncludeSource == true`
+	PromotedFields string `json:"promotedFields"`
 }

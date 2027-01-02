@@ -28,6 +28,8 @@ import (
 	"golang.org/x/tools/gopls/internal/protocol"
 	"golang.org/x/tools/gopls/internal/util/bug"
 	"golang.org/x/tools/gopls/internal/util/safetoken"
+	"golang.org/x/tools/internal/collection/set"
+	"golang.org/x/tools/internal/cursorutil"
 	"golang.org/x/tools/internal/event"
 	"golang.org/x/tools/internal/moreiters"
 	"golang.org/x/tools/internal/typesinternal"
@@ -361,8 +363,14 @@ func implementsObj(info *types.Info, cur inspector.Cursor) (types.Object, error)
 	// intervals to queries, you could ask about the method set of a
 	// subexpression such as x.f().)
 	// [Note that this process has begun; see #69058.]
-	id, ok := cur.Node().(*ast.Ident)
-	if !ok {
+	var id *ast.Ident
+	switch n := cur.Node().(type) {
+	case *ast.Ident:
+		id = n
+	case *ast.CallExpr:
+		id = typesinternal.UsedIdent(info, n.Fun)
+	}
+	if id == nil {
 		return nil, ErrNoIdentFound
 	}
 
@@ -435,8 +443,7 @@ func localImplementations(ctx context.Context, snapshot *cache.Snapshot, pkg *ca
 
 	// Scan through all type declarations in the syntax.
 	for _, pgf := range pkg.CompiledGoFiles() {
-		for cur := range pgf.Cursor().Preorder((*ast.TypeSpec)(nil)) {
-			spec := cur.Node().(*ast.TypeSpec)
+		for spec := range cursorutil.PreorderFor[*ast.TypeSpec](pgf.Cursor()) {
 			if spec.Name == id {
 				continue // avoid self-comparison of query type
 			}
@@ -826,7 +833,7 @@ func unify(x, y types.Type, unifier map[*types.TypeParam]types.Type) bool {
 func typeParams(t types.Type) iter.Seq[*types.TypeParam] {
 
 	return func(yield func(*types.TypeParam) bool) {
-		seen := map[*types.TypeParam]bool{} // yield each type param only once
+		seen := make(set.Set[*types.TypeParam]) // yield each type param only once
 
 		// tps(t) yields each TypeParam in t and returns false to stop.
 		var tps func(types.Type) bool
@@ -835,10 +842,9 @@ func typeParams(t types.Type) iter.Seq[*types.TypeParam] {
 
 			switch t := t.(type) {
 			case *types.TypeParam:
-				if seen[t] {
+				if !seen.Insert(t) {
 					return true
 				}
-				seen[t] = true
 				return yield(t)
 
 			case *types.Basic:
@@ -929,10 +935,10 @@ var (
 //     (a) the "func" token of each FuncType that is not part of
 //     Func{Decl,Lit}. These are analogous to interface{...} types.
 //
-//     (b) the "(" paren of each dynamic call on a value of an
-//     abstract function type. These are analogous to references to
-//     interface method names, but no names are involved, which has
-//     historically made them hard to search for.
+//     (b) the "(" paren (or called identifier) of each dynamic call on
+//     a value of an abstract function type. These are analogous to
+//     references to interface method names, but no names are required,
+//     which has historically made them hard to search for.
 //
 // An Implementations query on a location in set 1 returns set 2,
 // and vice versa.
@@ -975,9 +981,13 @@ func implFuncs(pkg *cache.Package, curSel inspector.Cursor, start, end token.Pos
 				// Report uses of corresponding function types.
 				switch n := n.(type) {
 				case *ast.FuncDecl:
-					return funcUses(pkg, info.Defs[n.Name].Type())
+					if obj := info.Defs[n.Name]; obj != nil {
+						return funcUses(pkg, obj.Type())
+					}
 				case *ast.FuncLit:
-					return funcUses(pkg, info.TypeOf(n.Type))
+					if t := info.TypeOf(n.Type); t != nil {
+						return funcUses(pkg, t)
+					}
 				}
 			}
 
@@ -985,18 +995,24 @@ func implFuncs(pkg *cache.Package, curSel inspector.Cursor, start, end token.Pos
 			if n.Func.IsValid() && inToken(n.Func, "func", start, end) && !beneathFuncDef(cur) {
 				// Case 2a: function type.
 				// Report declarations of corresponding concrete functions.
-				return funcDefs(pkg, info.TypeOf(n))
+				if t := info.TypeOf(n); t != nil {
+					return funcDefs(pkg, t)
+				}
 			}
 
 		case *ast.CallExpr:
-			if inToken(n.Lparen, "(", start, end) {
-				t := dynamicFuncCallType(info, n)
-				if t == nil {
-					return nil, fmt.Errorf("not a dynamic function call")
+			if t := dynamicFuncCallType(info, n); t != nil {
+				// Matching on id (e.g. f in f() or s.f()) does not conflict with
+				// method-set queries even when id's type has methods (like
+				// http.HandlerFunc), because id denotes a *types.Var and
+				// implementsObj only accepts *types.TypeName and methods.
+				id := typesinternal.UsedIdent(info, n.Fun)
+				if inToken(n.Lparen, "(", start, end) ||
+					(id != nil && inToken(id.Pos(), id.Name, start, end)) {
+					// Case 2b: dynamic call of function value.
+					// Report declarations of corresponding concrete functions.
+					return funcDefs(pkg, t)
 				}
-				// Case 2b: dynamic call of function value.
-				// Report declarations of corresponding concrete functions.
-				return funcDefs(pkg, t)
 			}
 		}
 	}
@@ -1060,7 +1076,9 @@ func funcDefs(pkg *cache.Package, t types.Type) ([]protocol.Location, error) {
 			var ftyp types.Type
 			switch fn := fn.(type) {
 			case *ast.FuncDecl:
-				ftyp = pkg.TypesInfo().Defs[fn.Name].Type()
+				if obj := pkg.TypesInfo().Defs[fn.Name]; obj != nil {
+					ftyp = obj.Type()
+				}
 			case *ast.FuncLit:
 				ftyp = pkg.TypesInfo().TypeOf(fn)
 			}
@@ -1104,7 +1122,7 @@ func beneathFuncDef(cur inspector.Cursor) bool {
 // Tested via ../test/marker/testdata/implementation/signature.txt.
 func dynamicFuncCallType(info *types.Info, call *ast.CallExpr) types.Type {
 	if typesinternal.ClassifyCall(info, call) == typesinternal.CallDynamic {
-		if tv, ok := info.Types[call.Fun]; ok {
+		if tv, ok := info.Types[call.Fun]; ok && tv.Type != types.Typ[types.Invalid] {
 			return tv.Type.Underlying()
 		}
 	}
