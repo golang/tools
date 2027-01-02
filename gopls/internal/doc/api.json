@@ -1792,7 +1792,7 @@
 						},
 						{
 							"Name": "\"structtag\"",
-							"Doc": "check that struct field tags conform to reflect.StructTag.Get\n\nAlso report certain struct tags (json, xml) used with unexported fields.\n",
+							"Doc": "check that struct field tags conform to reflect.StructTag.Get\n\nAlso report certain struct tags (json, xml) used with unexported fields.\n\nAlso report json and xml tags that set the name of a field when they were almost certainly meant to do something else: a tag such as \"-,omitempty\", which gives the field the name \"-\" instead of omitting it, and the tag \"omitempty\", which gives the field the name \"omitempty\" instead of setting that option.\n",
 							"Default": "true",
 							"Status": ""
 						},
@@ -3831,7 +3831,7 @@
 		},
 		{
 			"Name": "structtag",
-			"Doc": "check that struct field tags conform to reflect.StructTag.Get\n\nAlso report certain struct tags (json, xml) used with unexported fields.",
+			"Doc": "check that struct field tags conform to reflect.StructTag.Get\n\nAlso report certain struct tags (json, xml) used with unexported fields.\n\nAlso report json and xml tags that set the name of a field when they\nwere almost certainly meant to do something else: a tag such as\n\"-,omitempty\", which gives the field the name \"-\" instead of omitting\nit, and the tag \"omitempty\", which gives the field the name\n\"omitempty\" instead of setting that option.",
 			"URL": "https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/structtag",
 			"Default": true
 		},

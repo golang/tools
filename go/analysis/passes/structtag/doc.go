@@ -10,4 +10,10 @@
 // structtag: check that struct field tags conform to reflect.StructTag.Get
 //
 // Also report certain struct tags (json, xml) used with unexported fields.
+//
+// Also report json and xml tags that set the name of a field when they
+// were almost certainly meant to do something else: a tag such as
+// "-,omitempty", which gives the field the name "-" instead of omitting
+// it, and the tag "omitempty", which gives the field the name
+// "omitempty" instead of setting that option.
 package structtag
